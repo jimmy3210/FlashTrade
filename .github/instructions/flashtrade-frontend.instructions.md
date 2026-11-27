@@ -9,7 +9,7 @@ applyTo:
 
 # 前端开发指令
 
-- 保持客户端边界：Flutter 客户端和 Web 管理端均调用 QuickTrade 后端 API；不得从客户端直接调用券商 API。
+- 保持客户端边界：Flutter 客户端和 Web 管理端均调用 FlashTrade 后端 API；不得从客户端直接调用券商 API。
 - Flutter 代码沿用现有 Riverpod providers、Dio API 客户端、`go_router` 路由、安全令牌存储、本地化和生成模型模式。Widget 应聚焦于界面展示与用户交互。
 - Web 管理端沿用现有 Vue 3 `<script setup>`、TypeScript、路由结构及 Axios/API 封装。API 类型和错误处理应与相邻代码保持一致。
 - 前端是展示与交互层，不是授权边界；路由守卫、隐藏按钮和客户端校验只改善 UX，Java API 必须独立执行认证、角色/租户 Scope、资源归属、输入校验、风控和审计。不要在前端复制权威业务规则。

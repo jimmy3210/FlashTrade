@@ -21,7 +21,7 @@
       <template v-else>
         <el-alert
           v-if="form.apiEnvironment === 'LIVE'"
-          title="LIVE 账户不能通过管理端编辑。请使用受控的后端运维流程；前端限制不能替代服务端保护。"
+          title="此账户调用真实券商 API。更改环境只影响未来请求，不会迁移券商账户或撤销既有订单。"
           type="error"
           show-icon
           :closable="false"
@@ -29,7 +29,7 @@
         />
         <el-alert
           v-else
-          title="账户环境保持不变；该页面不会将账户切换到 LIVE。"
+          title="环境由平台管理员控制；切换到 LIVE 前需确认账户所有者授权及生产准入。"
           type="info"
           show-icon
           :closable="false"
@@ -76,14 +76,17 @@
             />
           </el-form-item>
           <el-form-item label="API 环境">
-            <el-tag :type="isLive ? 'danger' : 'success'">{{ form.apiEnvironment }}</el-tag>
+            <el-select v-model="form.apiEnvironment">
+              <el-option v-if="isTastytrade" label="MOCK（本地测试桩）" value="MOCK" />
+              <el-option label="SANDBOX（券商测试环境）" value="SANDBOX" />
+              <el-option label="LIVE（真实券商）" value="LIVE" />
+            </el-select>
           </el-form-item>
           <el-form-item>
             <el-button @click="cancel">返回</el-button>
             <el-button
               type="primary"
               :loading="saving"
-              :disabled="isLive"
               @click="save"
             >
               保存
@@ -98,7 +101,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 
 interface UserOption {
@@ -122,6 +125,7 @@ const users = ref<UserOption[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
+const originalApiEnvironment = ref('SANDBOX')
 const form = ref({
   userId: null as number | null,
   brokerName: '',
@@ -133,6 +137,7 @@ const form = ref({
 })
 
 const isLive = computed(() => form.value.apiEnvironment === 'LIVE')
+const isTastytrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'TASTYTRADE')
 const maskedAccountNo = computed(() => {
   const accountNo = form.value.accountNo
   return accountNo.length <= 4 ? '••••' : `${'•'.repeat(Math.min(accountNo.length - 4, 8))}${accountNo.slice(-4)}`
@@ -164,6 +169,7 @@ const loadData = async () => {
       devAccountId: account.devAccountId,
       apiEnvironment: account.apiEnvironment || 'SANDBOX'
     }
+    originalApiEnvironment.value = form.value.apiEnvironment
   } catch (error) {
     loadError.value = `加载账户信息失败：${String(error)}`
   } finally {
@@ -172,12 +178,24 @@ const loadData = async () => {
 }
 
 const save = async () => {
-  if (saving.value || isLive.value) return
+  if (saving.value) return
   const id = Number(route.params.id)
   const brokerName = form.value.brokerName.trim()
   if (!Number.isInteger(id) || id <= 0 || !form.value.userId || !brokerName) {
     ElMessage.warning('请检查账户和用户信息')
     return
+  }
+
+  if (form.value.apiEnvironment === 'LIVE' && originalApiEnvironment.value !== 'LIVE') {
+    try {
+      await ElMessageBox.confirm(
+        'LIVE 将使此绑定账户访问真实券商 API。请确认账户所有者授权、Production Secret 和生产准入均已完成。',
+        '切换到真实券商账户',
+        { type: 'warning', confirmButtonText: '确认切换 LIVE', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
   }
 
   saving.value = true

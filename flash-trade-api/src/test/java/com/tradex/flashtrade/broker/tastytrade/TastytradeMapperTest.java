@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
+import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrder;
 
 class TastytradeMapperTest {
@@ -30,5 +32,286 @@ class TastytradeMapperTest {
         PlaceOrderResult r3 = mapper.toPlaceOrderResult(o3);
         assertFalse(r3.isSuccess());
         assertEquals("REJECTED", r3.getMessage());
+
+        TastytradeOrder routed = new TastytradeOrder();
+        routed.setId("o-4");
+        routed.setStatus("Routed");
+        assertTrue(mapper.toPlaceOrderResult(routed).isSuccess());
+    }
+
+    @Test
+    void mapsTastytradeOrderLegsAndFillsFromBrokerFieldNames() throws Exception {
+        String json = """
+                {
+                  "data": {
+                    "items": [{
+                      "id": "order-1",
+                      "status": "Filled",
+                      "received-at": "2026-11-22T12:00:00Z",
+                      "legs": [{
+                        "instrument-type": "Equity",
+                        "symbol": "AAPL",
+                        "action": "Buy to Open",
+                        "quantity": "2"
+                      }],
+                      "fills": [{
+                        "fill-id": "fill-1",
+                        "quantity": "2",
+                        "price": "190.25",
+                        "executed-at": "2026-11-22T12:00:01Z"
+                      }]
+                    }]
+                  }
+                }
+                """;
+        var client = new TastytradeRestClient(null, new TastytradeProperties(), null);
+        var parseOrders = TastytradeRestClient.class.getDeclaredMethod("parseOrders",
+                com.fasterxml.jackson.databind.JsonNode.class);
+        parseOrders.setAccessible(true);
+        var response = (com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrdersResponse)
+                parseOrders.invoke(client, new ObjectMapper().readTree(json));
+
+        var order = mapper.toOrders(response).get(0);
+        assertEquals("AAPL", order.getSymbol());
+        assertEquals("BUY", order.getSide());
+        assertEquals(com.tradex.flashtrade.entity.PositionEffect.OPEN, order.getPositionEffect());
+        assertEquals(0, order.getQuantity().compareTo(new java.math.BigDecimal("2")));
+
+        var trades = mapper.toTrades(response);
+        assertEquals(1, trades.size());
+        assertEquals("fill-1", trades.get(0).getExternalTradeId());
+        assertEquals("order-1", trades.get(0).getExternalOrderId());
+        assertEquals("BUY", trades.get(0).getSide());
+        assertEquals(0, trades.get(0).getPrice().compareTo(new java.math.BigDecimal("190.25")));
+        assertEquals(null, trades.get(0).getCommission());
+    }
+
+    @Test
+    void normalizesProviderOrderStatusForUnifiedSync() {
+        TastytradeOrder routed = new TastytradeOrder();
+        routed.setStatus("Routed");
+
+        assertEquals("PENDING", mapper.toOrder(routed).getStatus());
+    }
+
+    @Test
+    void mapsExpiredOrderStatusToUnifiedExpiredState() {
+        TastytradeOrder expired = new TastytradeOrder();
+        expired.setStatus("Expired");
+
+        assertEquals("EXPIRED", mapper.toOrder(expired).getStatus());
+    }
+
+    @Test
+    void mapsLongAndShortPositionsUsingOfficialFieldsAndMultiplier() throws Exception {
+        String json = """
+                {"data":{"items":[
+                  {
+                    "symbol":"AAPL",
+                    "quantity":"2",
+                    "quantity-direction":"Long",
+                    "average-open-price":"180",
+                    "mark":"190",
+                    "multiplier":1
+                  },
+                  {
+                    "symbol":"AAPL  261120P00180000",
+                    "quantity":"1",
+                    "quantity-direction":"Short",
+                    "average-open-price":"5",
+                    "mark-price":"4",
+                    "multiplier":100
+                  }
+                ]}}
+                """;
+        var client = new TastytradeRestClient(null, new TastytradeProperties(), null);
+        var parser = TastytradeRestClient.class.getDeclaredMethod(
+                "parsePositions", com.fasterxml.jackson.databind.JsonNode.class);
+        parser.setAccessible(true);
+        var response = (com.tradex.flashtrade.broker.tastytrade.dto.TastytradePositionsResponse)
+                parser.invoke(client, new ObjectMapper().readTree(json));
+
+        var portfolio = mapper.toPortfolio(response, "account-1");
+
+        assertEquals(2, portfolio.getPositions().size());
+        assertEquals(0, portfolio.getPositions().get(0).getQuantity()
+                .compareTo(new java.math.BigDecimal("2")));
+        assertEquals(0, portfolio.getPositions().get(0).getMarketValue()
+                .compareTo(new java.math.BigDecimal("380")));
+        assertEquals(0, portfolio.getPositions().get(0).getUnrealizedPnl()
+                .compareTo(new java.math.BigDecimal("20")));
+        assertEquals(0, portfolio.getPositions().get(1).getQuantity()
+                .compareTo(new java.math.BigDecimal("-1")));
+        assertEquals(0, portfolio.getPositions().get(1).getMarketValue()
+                .compareTo(new java.math.BigDecimal("-400")));
+        assertEquals(0, portfolio.getPositions().get(1).getUnrealizedPnl()
+                .compareTo(new java.math.BigDecimal("100")));
+        assertEquals(0, portfolio.getTotalMarketValue()
+                .compareTo(new java.math.BigDecimal("-20")));
+    }
+
+    @Test
+    void mapsFillsFromEachOrderLegWithoutFlatteningComplexOrders() throws Exception {
+        String json = """
+                {
+                  "data": {
+                    "items": [{
+                      "id": "complex-order-1",
+                      "status": "Filled",
+                      "legs": [
+                        {
+                          "instrument-type": "Equity",
+                          "symbol": "AAPL",
+                          "action": "Buy to Open",
+                          "quantity": "1",
+                          "fills": [{
+                            "fill-id": "fill-equity",
+                            "quantity": "1",
+                            "price": "190.25",
+                            "executed-at": "2026-11-22T12:00:01Z"
+                          }]
+                        },
+                        {
+                          "instrument-type": "Equity Option",
+                          "symbol": "AAPL  261120C00200000",
+                          "action": "Sell to Open",
+                          "quantity": "1",
+                          "fills": [{
+                            "fill-id": "fill-option",
+                            "quantity": "1",
+                            "price": "4.50",
+                            "executed-at": "2026-11-22T12:00:02Z"
+                          }]
+                        }
+                      ]
+                    }]
+                  }
+                }
+                """;
+        var client = new TastytradeRestClient(null, new TastytradeProperties(), null);
+        var parseOrders = TastytradeRestClient.class.getDeclaredMethod("parseOrders",
+                com.fasterxml.jackson.databind.JsonNode.class);
+        parseOrders.setAccessible(true);
+        var response = (com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrdersResponse)
+                parseOrders.invoke(client, new ObjectMapper().readTree(json));
+
+        var trades = mapper.toTrades(response);
+
+        assertEquals(2, trades.size());
+        assertEquals("fill-equity", trades.get(0).getExternalTradeId());
+        assertEquals("AAPL", trades.get(0).getSymbol());
+        assertEquals("BUY", trades.get(0).getSide());
+        assertEquals("fill-option", trades.get(1).getExternalTradeId());
+        assertEquals("AAPL  261120C00200000", trades.get(1).getSymbol());
+        assertEquals("SELL", trades.get(1).getSide());
+    }
+
+    @Test
+    void mapsTradeTransactionsAndIgnoresNonTradeLedgerEntries() throws Exception {
+        String json = """
+                [
+                  {
+                    "id": 12345,
+                    "transaction-type": "Trade",
+                    "transaction-sub-type": "Buy to Open",
+                    "symbol": "AAPL  261120C00200000",
+                    "action": "Buy to Open",
+                    "quantity": "2",
+                    "price": "4.50",
+                    "commission": "-1.30",
+                    "executed-at": "2026-01-02T15:04:05Z",
+                    "order-id": 67890
+                  },
+                  {
+                    "id": 12346,
+                    "transaction-type": "Money Movement",
+                    "symbol": "USD",
+                    "quantity": "100",
+                    "price": "1"
+                  },
+                  {
+                    "id": 12347,
+                    "transaction-type": "Trade",
+                    "action": "Unknown",
+                    "symbol": "AAPL",
+                    "quantity": "1",
+                    "price": "1"
+                  }
+                ]
+                """;
+        var transactions = new ObjectMapper().readValue(json,
+                new com.fasterxml.jackson.core.type.TypeReference<
+                        java.util.List<com.tradex.flashtrade.broker.tastytrade.dto.TastytradeTransaction>>() {});
+
+        var trades = mapper.toTrades("account-1", transactions);
+
+        assertEquals(1, trades.size());
+        assertEquals("account-1:12345", trades.get(0).getExternalTradeId());
+        assertEquals("67890", trades.get(0).getExternalOrderId());
+        assertEquals("AAPL  261120C00200000", trades.get(0).getSymbol());
+        assertEquals("BUY", trades.get(0).getSide());
+        assertEquals(0, trades.get(0).getQuantity().compareTo(new java.math.BigDecimal("2")));
+        assertEquals(0, trades.get(0).getCommission().compareTo(new java.math.BigDecimal("-1.30")));
+        assertEquals(java.time.LocalDateTime.of(2026, 1, 2, 15, 4, 5), trades.get(0).getTradedAt());
+    }
+
+    @Test
+    void mapsCustomerAccountCandidatesWithoutBalanceFields() throws Exception {
+        String json = """
+                [{
+                  "account": {
+                    "account-number": "5WT00001",
+                    "nickname": "Individual",
+                    "margin-or-cash": "Margin",
+                    "net-liquidating-value": "999999"
+                  },
+                  "authority-level": "owner"
+                }]
+                """;
+        var accounts = new ObjectMapper().readValue(json,
+                new com.fasterxml.jackson.core.type.TypeReference<
+                        java.util.List<com.tradex.flashtrade.broker.tastytrade.dto.TastytradeCustomerAccountItem>>() {});
+
+        var candidates = mapper.toAccountCandidates(accounts);
+
+        assertEquals(1, candidates.size());
+        assertEquals("5WT00001", candidates.get(0).accountNo());
+        assertEquals("Individual", candidates.get(0).nickname());
+        assertEquals("MARGIN", candidates.get(0).accountType());
+        assertEquals("owner", candidates.get(0).authorityLevel());
+    }
+
+    @Test
+    void mapsBalanceSnapshotToTheMinimalBrokerModel() throws Exception {
+        String json = """
+                [{
+                  "account-number": "5WT00001",
+                  "snapshot-date": "2026-01-02",
+                  "time-of-day": "EOD",
+                  "currency": "USD",
+                  "cash-balance": "7218.997",
+                  "net-liquidating-value": "32520.734",
+                  "cash-available-to-withdraw": "22828.53",
+                  "equity-buying-power": "45657.048",
+                  "derivative-buying-power": "22828.524",
+                  "available-trading-funds": "50000"
+                }]
+                """;
+        var snapshots = new ObjectMapper().readValue(json,
+                new com.fasterxml.jackson.core.type.TypeReference<
+                        java.util.List<com.tradex.flashtrade.broker.tastytrade.dto.TastytradeBalanceSnapshot>>() {});
+
+        var mapped = mapper.toBalanceSnapshots("5WT00001", snapshots);
+
+        assertEquals(1, mapped.size());
+        assertEquals("5WT00001", mapped.get(0).accountId());
+        assertEquals("TASTYTRADE", mapped.get(0).brokerName());
+        assertEquals(java.time.LocalDate.of(2026, 1, 2), mapped.get(0).snapshotDate());
+        assertEquals("EOD", mapped.get(0).timeOfDay());
+        assertEquals("USD", mapped.get(0).currency());
+        assertEquals(0, mapped.get(0).netLiquidatingValue().compareTo(
+                new java.math.BigDecimal("32520.734")));
+        assertEquals(0, mapped.get(0).cashBalance().compareTo(
+                new java.math.BigDecimal("7218.997")));
     }
 }

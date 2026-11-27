@@ -2,7 +2,7 @@
 
 ## 目的
 
-本计划文档用于把当前系统中三大模块：`flash-trade-api`、`flash-trade-app`、`flash-trade-web` 对齐成一个统一的 QuickTrade V1 平台。要求：
+本计划文档用于把当前系统中三大模块：`flash-trade-api`、`flash-trade-app`、`flash-trade-web` 对齐成一个统一的 FlashTrade V1 平台。要求：
 
 - `flash-trade-app` 现有功能完整保留并接入统一后端接口；
 - `flash-trade-web` 现有功能完整保留，但需要映射成本系统的业务模型；
@@ -39,13 +39,13 @@
 ## 保留原则
 
 - `flash-trade-app` 现有功能不删减。任何功能调整只能增加或优化，不可砍掉已存在业务模块。
-- `flash-trade-web` 现有功能全部保留，并映射到当前 QuickTrade 系统模型。若部分功能名或路径与系统有差异，优先以业务等价方式对齐。
+- `flash-trade-web` 现有功能全部保留，并映射到当前 FlashTrade 系统模型。若部分功能名或路径与系统有差异，优先以业务等价方式对齐。
 - `flash-trade-api` 作为统一接口层，要兼容 App 的交易、行情与账户接口，同时兼容 Web 的管理/用户接口。
 
 ## 参考文档
 
-- `docs/QuickTrade V1设计文档（copliot整理）/03-功能清单.md`
-- `docs/QuickTrade V1设计文档（copliot整理）/09-接口设计说明.md`
+- `docs/FlashTrade V1设计文档（copliot整理）/03-功能清单.md`
+- `docs/FlashTrade V1设计文档（copliot整理）/09-接口设计说明.md`
 - `flash-trade-app/lib/features/desktop/desktop_dashboard.dart`
 - `flash-trade-app/lib/app.dart`
 - `flash-trade-app/lib/features/*`

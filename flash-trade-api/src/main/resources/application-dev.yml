@@ -85,7 +85,7 @@ app:
 
   # CORS 允许来源（逗号分隔）
   cors:
-    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5174}
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5174,http://127.0.0.1:5174}
 
   # 登录尝试次数限制
   rate-limit:

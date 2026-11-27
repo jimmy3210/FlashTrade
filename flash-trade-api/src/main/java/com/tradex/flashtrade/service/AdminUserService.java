@@ -281,6 +281,16 @@ public class AdminUserService {
                     "VALUES (?, ?, ?, 'CASH', 'ACTIVE', NULL, 'SANDBOX', NOW())",
                     userId, brokerId, accountUserId);
         }
+
+        List<Map<String, Object>> accounts = jdbc.queryForList(
+                "SELECT id FROM t_broker_account WHERE user_id = ? AND broker_id = ? AND account_no = ?",
+                userId, brokerId, accountUserId);
+        if (accounts.size() != 1) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "无法唯一确定用户关联的券商账户");
+        }
+        Long accountId = ((Number) accounts.get(0).get("id")).longValue();
+        jdbc.update("UPDATE users SET current_broker_account_id = ? WHERE id = ?", accountId, userId);
     }
 
     private UserAdminDto mapUserRow(java.sql.ResultSet rs) throws java.sql.SQLException {

@@ -12,8 +12,12 @@
       <button type="button" @click="fetchPositions">重试</button>
     </div>
 
-    <div v-else-if="Object.keys(groupedPositions).length === 0">
-      <div class="empty-state">暂无仓位数据</div>
+    <div
+      v-else-if="Object.keys(groupedPositions).length === 0"
+      class="empty-state"
+      role="status"
+    >
+      暂无仓位数据
     </div>
 
     <div v-else>
@@ -251,6 +255,18 @@ onMounted(fetchPositions)
   color: #b91c1c;
   background: #fef2f2;
   border: 1px solid #fecaca;
+}
+
+.empty-state {
+  display: grid;
+  min-height: 220px;
+  place-items: center;
+  padding: 24px;
+  color: #64748b;
+  text-align: center;
+  background: #fff;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
 }
 
 .user-block {

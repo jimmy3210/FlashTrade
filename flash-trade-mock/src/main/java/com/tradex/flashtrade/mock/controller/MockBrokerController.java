@@ -3,11 +3,13 @@ package com.tradex.flashtrade.mock.controller;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -56,11 +58,14 @@ public class MockBrokerController {
     }
 
     @PostMapping({"/accounts/{accountId}/orders", "/{brokerName}/accounts/{accountId}/orders"})
-    public ResponseEntity<MockOrderResponse> placeOrder(@PathVariable(required = false) String brokerName,
-                                                        @PathVariable String accountId,
-                                                        @RequestBody MockOrderRequest request) {
+    public ResponseEntity<?> placeOrder(@PathVariable(required = false) String brokerName,
+                                        @PathVariable String accountId,
+                                        @RequestHeader(value = "X-Mock-Scenario", required = false) String scenario,
+                                        @Valid @RequestBody MockOrderRequest request) {
         String effectiveBroker = brokerName == null ? "DEFAULT" : brokerName.toUpperCase();
-        return ResponseEntity.ok(brokerMockService.placeOrder(effectiveBroker, accountId, request));
+        BrokerMockService.MockScenarioResult result =
+                brokerMockService.placeOrder(effectiveBroker, accountId, request, scenario);
+        return ResponseEntity.status(result.status()).body(result.body());
     }
 
     @PostMapping({"/accounts/{accountId}/orders/{orderId}/cancel", "/{brokerName}/accounts/{accountId}/orders/{orderId}/cancel"})

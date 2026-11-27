@@ -37,12 +37,17 @@ public class UserDetailsServiceImpl implements UserDetailsService {
             log.warn("User account disabled during authentication username={}", username);
         }
 
-        return org.springframework.security.core.userdetails.User.builder()
+        return JwtUserDetails.builder()
+                .id(user.getId())
                 .username(user.getUsername())
                 .password(user.getPasswordHash())
+                .role(user.getRole().name())
+                .identityType("TRADER")
                 .authorities(List.of(new SimpleGrantedAuthority(user.getRole().name())))
-                .disabled(!user.isEnabled())
-                .accountLocked(!user.isEnabled())
+                .enabled(user.isEnabled())
+                .accountNonLocked(user.isEnabled())
+                .accountNonExpired(true)
+                .credentialsNonExpired(true)
                 .build();
     }
 }

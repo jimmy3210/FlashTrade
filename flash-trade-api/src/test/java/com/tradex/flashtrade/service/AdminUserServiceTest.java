@@ -75,6 +75,9 @@ class AdminUserServiceTest {
                 .thenReturn(List.of(Map.of("id", 4L, "broker_code", "SCHWAB", "broker_name", "Schwab")));
         when(jdbc.queryForObject(contains("FROM t_broker_account"), eq(Integer.class), eq(12L)))
                 .thenReturn(1);
+        when(jdbc.queryForList(contains("SELECT id FROM t_broker_account"),
+                eq(12L), eq(4L), eq("account-1")))
+                .thenReturn(List.of(Map.of("id", 44L)));
 
         UserCreateRequest request = new UserCreateRequest();
         request.setUsername("operator-updated");
@@ -91,11 +94,13 @@ class AdminUserServiceTest {
         service.updateUser(12L, request);
 
         ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
-        verify(jdbc).update(contains("UPDATE users"), arguments.capture());
+        verify(jdbc).update(contains("UPDATE users SET username"), arguments.capture());
         assertThat(arguments.getValue()).containsExactly("operator-updated", 7L, "ROLE_ADMIN", true, 12L);
         verify(jdbc).update(
                 contains("api_environment = COALESCE(api_environment, 'SANDBOX')"),
                 eq(4L), eq("account-1"), eq(12L));
+        verify(jdbc).update(
+                "UPDATE users SET current_broker_account_id = ? WHERE id = ?", 44L, 12L);
         verify(passwordEncoder, never()).encode(anyString());
         verify(auditLogger).logOperation(
                 isNull(),

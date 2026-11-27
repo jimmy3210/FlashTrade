@@ -1,19 +1,20 @@
 package com.tradex.flashtrade.mock.service;
 
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
-import com.tradex.flashtrade.mock.dto.MockOrderRequest;
 import com.tradex.flashtrade.mock.dto.MockOrderResponse;
 import com.tradex.flashtrade.mock.dto.MockPosition;
 import com.tradex.flashtrade.mock.dto.MockTrade;
 import com.tradex.flashtrade.mock.dto.MockWatchlistItem;
 
 @Component
-public class TastytradeMockStrategy implements BrokerMockStrategy {
+public class TastytradeMockStrategy extends AbstractBrokerMockStrategy {
+
+    public TastytradeMockStrategy() {
+        super("TASTYTRADE", "tt-ord-");
+    }
 
     @Override
     public boolean supports(String brokerName) {
@@ -47,14 +48,4 @@ public class TastytradeMockStrategy implements BrokerMockStrategy {
         );
     }
 
-    @Override
-    public MockOrderResponse placeOrder(String accountId, MockOrderRequest request) {
-        return new MockOrderResponse("tt-ord-" + UUID.randomUUID().toString().substring(0, 8),
-                request.symbol(), request.side(), request.orderType(), request.quantity(), request.limitPrice(), "PENDING");
-    }
-
-    @Override
-    public Map<String, Object> cancelOrder(String accountId, String orderId) {
-        return Map.of("broker", "TASTYTRADE", "status", "CANCELLED", "orderId", orderId);
-    }
 }

@@ -72,7 +72,7 @@ class _SplashScreenState extends State<SplashScreen> {
             ),
             SizedBox(height: 8),
             Text(
-              'Stock Trading Platform',
+              '股票交易平台',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
             ),
             SizedBox(height: 36),

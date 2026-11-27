@@ -9,7 +9,7 @@
       </template>
 
       <el-alert
-        title="新账户固定使用 SANDBOX 环境。管理端前端限制不能替代后端环境校验。"
+        title="账户环境由管理员指定。LIVE 会调用真实券商账户；请确认账户所有者授权和生产准入已完成。"
         type="warning"
         show-icon
         :closable="false"
@@ -66,8 +66,12 @@
           <el-input-number v-model="form.devAccountId" :min="1" :precision="0" controls-position="right" />
           <span class="field-hint">可选；留空时不绑定开发者账号</span>
         </el-form-item>
-        <el-form-item label="API 环境">
-          <el-tag type="success">SANDBOX</el-tag>
+        <el-form-item label="API 环境" required>
+          <el-select v-model="form.apiEnvironment">
+            <el-option v-if="isTastytrade" label="MOCK（本地测试桩）" value="MOCK" />
+            <el-option label="SANDBOX（券商测试环境）" value="SANDBOX" />
+            <el-option label="LIVE（真实券商）" value="LIVE" />
+          </el-select>
         </el-form-item>
         <el-form-item>
           <el-button @click="cancel">取消</el-button>
@@ -81,9 +85,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 
 interface UserOption {
@@ -101,8 +105,10 @@ const form = ref({
   accountNo: '',
   accountType: 'CASH',
   status: 'ACTIVE',
-  devAccountId: null as number | null
+  devAccountId: null as number | null,
+  apiEnvironment: 'SANDBOX'
 })
+const isTastytrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'TASTYTRADE')
 
 const loadUsers = async () => {
   loadError.value = ''
@@ -124,13 +130,24 @@ const save = async () => {
     return
   }
 
+  if (form.value.apiEnvironment === 'LIVE') {
+    try {
+      await ElMessageBox.confirm(
+        'LIVE 将使此绑定账户访问真实券商 API。请确认账户所有者授权、Production Secret 和生产准入均已完成。',
+        '创建真实券商账户',
+        { type: 'warning', confirmButtonText: '确认创建 LIVE 账户', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+
   saving.value = true
   try {
     await request.post('/admin/broker-accounts', {
       ...form.value,
       brokerName,
-      accountNo,
-      apiEnvironment: 'SANDBOX'
+      accountNo
     })
     ElMessage.success('券商账户已创建')
     await router.push({ name: 'BrokerAccountList' })

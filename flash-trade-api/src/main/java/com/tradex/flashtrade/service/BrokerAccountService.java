@@ -11,7 +11,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.beans.factory.annotation.Autowired;
 
+import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.admin.BrokerAccountRequest;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -24,16 +26,28 @@ import jakarta.validation.constraints.NotNull;
 @Validated
 public class BrokerAccountService {
 
-    private static final List<String> VALID_ENVIRONMENTS = List.of("LIVE", "SANDBOX");
+    private static final List<String> VALID_ENVIRONMENTS = List.of("LIVE", "SANDBOX", "MOCK");
     private static final List<String> VALID_ACCOUNT_TYPES = List.of("CASH", "MARGIN");
     private static final List<String> VALID_STATUSES = List.of("ACTIVE", "SUSPENDED", "CLOSED");
 
     private final JdbcTemplate jdbc;
     private final TenantScopeService tenantScopeService;
+    private final BrokerConfigService brokerConfigService;
+
+    @Autowired
+    public BrokerAccountService(
+            JdbcTemplate jdbc,
+            TenantScopeService tenantScopeService,
+            BrokerConfigService brokerConfigService) {
+        this.jdbc = jdbc;
+        this.tenantScopeService = tenantScopeService;
+        this.brokerConfigService = brokerConfigService;
+    }
 
     public BrokerAccountService(JdbcTemplate jdbc, TenantScopeService tenantScopeService) {
         this.jdbc = jdbc;
         this.tenantScopeService = tenantScopeService;
+        this.brokerConfigService = null;
     }
 
     public List<BrokerAccountDto> listAccounts() {
@@ -117,14 +131,17 @@ public class BrokerAccountService {
      * 获取用户当前绑定的券商账户
      */
     public BrokerAccountDto getCurrentAccountForUser(@NotNull Long userId) {
-        OptionalLong companyScope = tenantScopeService.currentCompanyScope();
-        String sql = "SELECT a.id, a.user_id, u.username, a.broker_id, b.broker_code, b.broker_name, " +
-                     "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment " +
+        OptionalLong companyScope = tenantScopeService.currentCompanyScopeForUser(userId);
+        String sql = "SELECT a.id, u_bind.id AS user_id, u_bind.username, a.broker_id, " +
+                     "b.broker_code, b.broker_name, " +
+                     "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment, " +
+                     "u_bind.username AS current_binding_user " +
                      "FROM t_broker_account a " +
-                     "LEFT JOIN users u ON a.user_id = u.id " +
+                     "JOIN users u_owner ON a.user_id = u_owner.id " +
+                     "JOIN users u_bind ON a.id = u_bind.current_broker_account_id " +
                      "LEFT JOIN t_broker b ON a.broker_id = b.id " +
-                     "WHERE u.id = ? AND u.current_broker_account_id = a.id " +
-                     (companyScope.isPresent() ? "AND u.company_id = ?" : "");
+                     "WHERE u_bind.id = ? AND u_owner.company_id = u_bind.company_id " +
+                     (companyScope.isPresent() ? "AND u_bind.company_id = ?" : "");
         List<BrokerAccountDto> list = companyScope.isPresent()
                 ? jdbc.query(sql, this::mapRow, userId, companyScope.getAsLong())
                 : jdbc.query(sql, this::mapRow, userId);
@@ -132,6 +149,20 @@ public class BrokerAccountService {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户未绑定券商账户: " + userId);
         }
         return list.get(0);
+    }
+
+    public BrokerMode getTastytradeModeForAccount(String accountNo) {
+        List<String> environments = jdbc.query(
+                "SELECT a.api_environment FROM t_broker_account a " +
+                        "JOIN t_broker b ON a.broker_id = b.id " +
+                        "WHERE b.broker_code = 'TASTYTRADE' AND a.account_no = ?",
+                (rs, rowNum) -> rs.getString("api_environment"),
+                accountNo);
+        if (environments.size() != 1) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "Tastytrade 账户环境配置缺失或不唯一");
+        }
+        return toTastytradeMode(environments.get(0));
     }
 
     /**
@@ -143,10 +174,23 @@ public class BrokerAccountService {
         tenantScopeService.requirePlatformAdmin();
         validateUserId(userId);
         BrokerAccountDto account = getAccount(accountId);
+        requireTastytradeMode(account.getBrokerCode(), account.getApiEnvironment());
 
         // 验证账户必须为 ACTIVE 状态
         if (account.getStatus() != null && !account.getStatus().equals("ACTIVE")) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "券商账户非活跃状态，无法绑定: " + account.getStatus());
+        }
+
+        Integer sameCompanyAccount = jdbc.queryForObject(
+                "SELECT COUNT(1) FROM t_broker_account a " +
+                        "JOIN users u_owner ON a.user_id = u_owner.id " +
+                        "JOIN users u_target ON u_target.id = ? " +
+                        "WHERE a.id = ? AND u_owner.company_id IS NOT NULL " +
+                        "AND u_owner.company_id = u_target.company_id",
+                Integer.class, userId, accountId);
+        if (sameCompanyAccount == null || sameCompanyAccount == 0) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "券商账户与目标用户不属于同一公司");
         }
 
         // 检查该账户是否已被其他用户绑定
@@ -171,9 +215,22 @@ public class BrokerAccountService {
         if (request == null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "请求不能为空");
         }
+        String brokerName = request.getBrokerName() == null
+                ? "" : request.getBrokerName().trim().toUpperCase(Locale.ROOT);
+        if ("TASTYTRADE".equals(brokerName)
+                && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Tastytrade 账户必须明确指定 API 环境");
+        }
         String env = normalizeEnvironment(request.getApiEnvironment());
         if (!VALID_ENVIRONMENTS.contains(env)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "无效的 API 环境：" + request.getApiEnvironment());
+        }
+        if ("TASTYTRADE".equals(brokerName)) {
+            requireTastytradeMode(brokerName, env);
+        } else if ("MOCK".equals(env)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "MOCK 账户环境当前仅适用于 Tastytrade");
         }
         request.setApiEnvironment(env);
 
@@ -195,6 +252,27 @@ public class BrokerAccountService {
             return "LIVE";
         }
         return environment.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private void requireTastytradeMode(String brokerName, String environment) {
+        if (!"TASTYTRADE".equalsIgnoreCase(brokerName) || brokerConfigService == null) {
+            return;
+        }
+        brokerConfigService.requireAccountMode(brokerName, toTastytradeMode(environment));
+    }
+
+    private BrokerMode toTastytradeMode(String environment) {
+        if (environment == null) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "Tastytrade 账户缺少 API 环境配置");
+        }
+        return switch (environment.trim().toUpperCase(Locale.ROOT)) {
+            case "MOCK" -> BrokerMode.MOCK;
+            case "SANDBOX" -> BrokerMode.SANDBOX;
+            case "LIVE" -> BrokerMode.PRODUCTION;
+            default -> throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "Tastytrade 账户 API 环境无效");
+        };
     }
 
     private String normalizeAccountType(String accountType) {
@@ -229,9 +307,17 @@ public class BrokerAccountService {
         if (userId == null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "用户 ID 不能为空");
         }
-        Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM users WHERE id = ?", Integer.class, userId);
-        if (count == null || count == 0) {
+        List<Map<String, Object>> users = jdbc.queryForList(
+                "SELECT c.id AS active_company_id FROM users u " +
+                "LEFT JOIN t_company c ON c.id = u.company_id AND c.is_active = 1 " +
+                "WHERE u.id = ?",
+                userId);
+        if (users.isEmpty()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在: " + userId);
+        }
+        if (!(users.get(0).get("active_company_id") instanceof Number)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "用户未归属有效启用公司: " + userId);
         }
     }
 

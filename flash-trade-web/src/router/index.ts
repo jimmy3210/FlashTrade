@@ -145,12 +145,6 @@ const routes = [
                 name: 'AuditLogDashboard',
                 component: () => import("@/views/AuditLogDashboard.vue"),
                 meta: { title: '审计日志监控', requiresAuth: true }
-            },
-            {
-                path: 'scope-mappings',
-                name: 'ScopeMapping',
-                component: () => import("@/views/ScopeMapping.vue"),
-                meta: { title: '公司 Scope 映射', requiresAuth: true, requiresPlatformAdmin: true }
             }
         ]
     },
@@ -162,7 +156,7 @@ const routes = [
 ];
 
 const router = createRouter({
-    history: createWebHistory("/quicktrade/admin/"),
+    history: createWebHistory("/flashtrade/admin/"),
     routes
 });
 

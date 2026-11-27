@@ -51,10 +51,13 @@
 
 ### 1. 启动依赖服务（MySQL + Redis）
 
+以下命令均从仓库根目录 `FlashTrade` 执行，使用根目录统一 Compose 入口：
+
 ```bash
-cd docker
-docker compose up -d
+docker compose up -d mysql redis
 ```
+
+Compose 会在首次启动时自动创建 MySQL 和 Redis 数据卷；重复启动会继续使用已有数据。不要运行 `docker compose down -v`，该命令会删除这些卷及其中的数据。
 
 容器启动后自动创建以下数据库：
 
@@ -72,6 +75,7 @@ docker compose up -d
 ### 2. 启动应用（开发模式）
 
 ```bash
+cd flash-trade-api
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
@@ -84,7 +88,8 @@ http://localhost:8080/swagger-ui.html
 ### 4. 验证 Docker 服务状态
 
 ```bash
-cd docker
+# 从 flash-trade-api 目录返回仓库根目录
+cd ..
 docker compose ps
 ```
 
@@ -111,45 +116,21 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 
 2) 在 `docker-compose` 中同时运行应用（容器化开发）
 
-- 在 `flash-trade-api/docker/docker-compose.yml` 中启用 `flashtrade-api` 服务（已在仓库启用）。
-- 确保 `secrets` 文件存在（首次运行）：
-
-```powershell
-mkdir secrets
-echo flashtrade123 > .\secrets\db_password.txt
-echo somerandomjwtsecret > .\secrets\jwt_secret.txt
-```
+从仓库根目录使用统一 Compose 入口。所需本地 Secret 文件按[本地构建与启动手册](../docs/本地构建与启动手册.md)配置在 `flash-trade-api/docker/secrets/`；不要使用真实凭证或将 Secret 提交到仓库。
 
 ```bash
-cd docker
-docker compose up -d --build
+# 从仓库根目录执行
+docker compose up -d --build flashtrade-api
 docker compose logs -f flashtrade-api
 ```
 
-3) 手动将迁移 SQL 导入（当无法启动应用时）
+数据库结构由 Flyway 管理。需要单独运行本地迁移时，从仓库根目录执行：
 
 ```bash
-# 在 Linux/macOS
-cat src/main/resources/db/migration/V*.sql | docker exec -i flashtrade-mysql mysql -u flashtrade -pflashtrade123 flash_trade_dev
-
-# Windows PowerShell（示例）
-Get-Content .\src\main\resources\db\migration\V*.sql -Raw | docker exec -i flashtrade-mysql mysql -u flashtrade -pflashtrade123 flash_trade_dev
+docker compose run --rm flyway
 ```
 
-验证数据库与 Flyway 历史：
-
-```bash
-docker exec -it flashtrade-mysql mysql -u flashtrade -pflashtrade123 -e "USE flash_trade_dev; SHOW TABLES;"
-docker exec -it flashtrade-mysql mysql -u flashtrade -pflashtrade123 -e "SELECT * FROM flash_trade_dev.flyway_schema_history ORDER BY installed_rank DESC LIMIT 20;"
-```
-
-注意：MySQL 容器中 `/docker-entrypoint-initdb.d` 下的脚本（如 `init-db.sql`）仅在数据库卷首次创建时运行；若想重新运行，请在 `docker` 目录执行：
-
-```bash
-docker compose down -v
-docker compose up -d --build
-```
-
+不要手动按文件名批量导入迁移 SQL，这会绕过 Flyway 历史记录。初始化脚本只在首次创建数据库卷时运行；不要为重复初始化而删除包含数据的卷。
 
 ---
 

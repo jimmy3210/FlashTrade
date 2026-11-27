@@ -21,6 +21,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import com.tradex.flashtrade.broker.BrokerClient;
+import com.tradex.flashtrade.broker.tastytrade.TastytradeMarketStreamService;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.config.BrokerSyncProperties;
 
@@ -68,15 +69,18 @@ public class MarketSchedulerService {
     private final Map<String, BrokerClient> brokerMap;
     private final MarketDataService         marketDataService;
     private final ObjectProvider<MarketPushService> marketPushService;
+    private final ObjectProvider<TastytradeMarketStreamService> tastytradeMarketStreamService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public MarketSchedulerService(List<BrokerClient> brokerClients,
                                   BrokerSyncProperties syncProperties,
                                   MarketDataService marketDataService,
                                   ObjectProvider<MarketPushService> marketPushService,
+                                  ObjectProvider<TastytradeMarketStreamService> tastytradeMarketStreamService,
                                   org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.marketDataService  = marketDataService;
         this.marketPushService  = marketPushService;
+        this.tastytradeMarketStreamService = tastytradeMarketStreamService;
         this.jdbc               = jdbc;
         this.brokerMap = brokerClients.stream()
                 .collect(Collectors.toMap(BrokerClient::getBrokerName, Function.identity()));
@@ -202,6 +206,16 @@ public class MarketSchedulerService {
         boolean fetchLowPriority = (tick % 3 == 0);
 
         for (MarketAccount acc : accountPool) {
+            if ("TASTYTRADE".equalsIgnoreCase(acc.brokerName)) {
+                TastytradeMarketStreamService streamService = tastytradeMarketStreamService.getIfAvailable();
+                if (streamService != null && streamService.isEnabled()) {
+                    streamService.updateSubscriptions(acc.assignedSymbols);
+                    if (streamService.isStreaming()) {
+                        continue;
+                    }
+                }
+            }
+
             List<String> symbols = acc.assignedSymbols.stream()
                     .filter(s -> highPrioritySymbols.contains(s) || fetchLowPriority)
                     .collect(Collectors.toList());

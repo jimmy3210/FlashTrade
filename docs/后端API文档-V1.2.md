@@ -4,6 +4,8 @@
 **日期**: 2026-07-26  
 **状态**: 一对一绑定 + 交易端账户查询完整实现
 
+> **历史版本说明**：本文是 2026-07-26 的 V1.2 快照，不是当前 API 契约。尤其不要把旧示例中的 `LIVE` 默认值或客户端直连券商端点用于现行实现。当前 Tastytrade 环境由管理端券商账户的 `apiEnvironment` 选择（`MOCK`/`SANDBOX`/`LIVE`），并由服务端部署准入和对应 Secret 限制；参见 [Tastytrade 账户说明](./api/tastytrade/accounts.md)、[生产接入 Runbook](./api/tastytrade/production-setup.md) 和 [MOCK/Sandbox 测试说明](./api/tastytrade/mock-and-sandbox-test-plan.md)。
+
 **响应格式状态**：当前后端及 Flutter/Web 自有客户端已按 V1 `code/message/data` 契约迁移；`code` 使用稳定业务码，HTTP 状态独立表达，错误 `data` 包含 `fieldErrors` 和服务端生成/验证的 `traceId`。本文件中早期端点示例可能保留历史包装，实际响应以 API 规格书及运行代码为准。完整 API 回归和已部署调用方升级仍待验收。
 
 ---
@@ -11,7 +13,7 @@
 ## 📌 API 总览
 
 ### 基础信息
-- **基础 URL**: `http://localhost:8080/quicktrade/api`
+- **基础 URL**: `http://localhost:8080/api/v1`
 - **认证**: JWT Bearer Token (`Authorization: Bearer {token}`)
 - **响应格式**: JSON
 - **默认时区**: UTC (数据库 CURRENT_TIMESTAMP)
@@ -204,7 +206,7 @@ Authorization: Bearer {token}
 ```
 
 **关键字段说明**:
-- `apiEnvironment`: "LIVE" (生产环境) | "SANDBOX" (沙箱环境)
+- `apiEnvironment`: `"MOCK"`（仅本地模拟）| `"SANDBOX"`（沙箱）| `"LIVE"`（生产）；Tastytrade 账户必须由管理端显式设置
 - `currentBindingUsername`: 当前使用该账户的用户名（通常与 username 相同）
 - `status`: "ACTIVE" | "SUSPENDED" | "CLOSED"
 
@@ -301,7 +303,7 @@ Content-Type: application/json
   accountType?: "CASH" | "MARGIN";   // 账户类型 (default: CASH)
   status?: "ACTIVE" | "SUSPENDED" | "CLOSED";  // 状态 (default: ACTIVE)
   devAccountId?: number;             // 开发者账号 ID (optional)
-  apiEnvironment?: "LIVE" | "SANDBOX";  // API 环境 (default: LIVE)
+  apiEnvironment?: "MOCK" | "SANDBOX" | "LIVE";  // Tastytrade 必须显式指定；不默认 LIVE
 }
 ```
 
@@ -331,7 +333,7 @@ Content-Type: application/json
 - ✅ brokerName 必须匹配 t_broker 中的 broker_code 或 broker_name
 - ✅ accountNo 在同一券商内不能重复
 - ✅ devAccountId 必须属于该券商
-- ✅ apiEnvironment 只能是 "LIVE" 或 "SANDBOX"
+- ✅ Tastytrade 的 apiEnvironment 只能是 "MOCK"、"SANDBOX" 或 "LIVE"；创建时不可省略并隐式落到 LIVE
 - ✅ accountType 只能是 "CASH" 或 "MARGIN"
 
 ---
@@ -543,39 +545,6 @@ Authorization: Bearer {token}
 
 上述写操作仅允许 `ROLE_SUPER_ADMIN`。旧用户若 `company_id` 未完成可信映射，将不会出现在公司管理员的列表中。
 
-### 3.3A 旧数据公司 Scope 映射
-
-旧用户和旧券商账户若缺少可信公司归属，不自动获得任何公司 Scope。以下接口仅允许 `ROLE_SUPER_ADMIN`，并记录操作审计：
-
-```http
-GET /admin/company-mappings
-POST /admin/company-mappings/users/{id}
-POST /admin/company-mappings/accounts/{id}
-POST /admin/company-mappings/batch
-Authorization: Bearer {token}
-```
-
-映射旧用户：
-
-```json
-{"companyId":42}
-```
-
-映射旧券商账户所有者：
-
-```json
-{"userId":7}
-```
-
-目标用户必须已归属有效启用公司。批量接口逐项处理并返回成功或失败结果，不会因单项失败回滚其他成功项：
-
-```json
-{
-  "users":[{"userId":7,"companyId":42}],
-  "accounts":[{"accountId":9,"userId":7}]
-}
-```
-
 ### 3.4 用户响应字段
 
 成功响应使用统一的 `code/message/data` 契约；`data` 为 `UserAdminDto`：
@@ -610,7 +579,7 @@ interface BrokerAccountDto {
   accountNo: string;                       // 账户号 (券商账户编号)
   accountType: "CASH" | "MARGIN";          // 账户类型
   status: "ACTIVE" | "SUSPENDED" | "CLOSED";  // 账户状态
-  apiEnvironment: "LIVE" | "SANDBOX";      // API 环境
+  apiEnvironment: "MOCK" | "SANDBOX" | "LIVE"; // Tastytrade 账户环境；仅作展示，交易仍调用 FlashTrade API
   devAccountId?: number;                   // 开发者账号 ID
   currentBindingUsername?: string;         // 当前使用者用户名 (null=未绑定)
 }
@@ -706,7 +675,7 @@ LEFT JOIN users u_bind ON a.id = u_bind.current_broker_account_id  -- 使用者
 | 错误码 | HTTP | 说明 | 示例 |
 |--------|------|------|------|
 | RESOURCE_NOT_FOUND | 404 | 资源不存在 | 用户/账户 ID 不存在 |
-| INVALID_ARGUMENT | 400 | 参数不合法 | 环境值不是 LIVE/SANDBOX |
+| INVALID_ARGUMENT | 400 | 参数不合法 | Tastytrade 环境值不是 MOCK/SANDBOX/LIVE |
 | UNAUTHORIZED | 401 | 认证失败 | Token 无效或过期 |
 | FORBIDDEN | 403 | 权限不足 | 非 ADMIN 用户访问管理接口 |
 | CONFLICT | 409 | 业务冲突 | 账户已被他人绑定 |
@@ -723,7 +692,7 @@ LEFT JOIN users u_bind ON a.id = u_bind.current_broker_account_id  -- 使用者
 - ✅ BrokerAccountDto 新增 `currentBindingUsername` 字段
 
 ### v1.1 (2026-07-24) - API 环境支持
-- ✅ 所有账户 CRUD 端点支持 `apiEnvironment` (LIVE/SANDBOX)
+- ✅ 账户 CRUD 的环境字段须按实际券商契约处理；Tastytrade 使用 MOCK/SANDBOX/LIVE，且不存在默认 LIVE
 - ✅ 数据库 V17 迁移
 
 ### v1.0 (2026-07-20) - 初始版本

@@ -2,6 +2,7 @@ package com.tradex.flashtrade.dto.portfolio;
 
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
+import com.tradex.flashtrade.entity.PositionEffect;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
@@ -18,6 +19,8 @@ public class OrderResponse {
     private String symbol;
     @Schema(description = "买卖方向", example = "BUY")
     private OrderSide side;
+    @Schema(description = "开平仓意图", example = "OPEN")
+    private PositionEffect positionEffect;
     @Schema(description = "委托数量", example = "100")
     private BigDecimal quantity;
     @Schema(description = "委托价格", example = "150.00")
@@ -40,6 +43,7 @@ public class OrderResponse {
         this.accountId       = b.accountId;
         this.symbol          = b.symbol;
         this.side            = b.side;
+        this.positionEffect  = b.positionEffect;
         this.quantity        = b.quantity;
         this.price           = b.price;
         this.status          = b.status;
@@ -55,6 +59,7 @@ public class OrderResponse {
     public String getAccountId()          { return accountId; }
     public String getSymbol()             { return symbol; }
     public OrderSide getSide()            { return side; }
+    public PositionEffect getPositionEffect() { return positionEffect; }
     public BigDecimal getQuantity()       { return quantity; }
     public BigDecimal getPrice()          { return price; }
     public OrderStatus getStatus()        { return status; }
@@ -68,6 +73,7 @@ public class OrderResponse {
         private String accountId;
         private String symbol;
         private OrderSide side;
+        private PositionEffect positionEffect;
         private BigDecimal quantity;
         private BigDecimal price;
         private OrderStatus status;
@@ -80,6 +86,7 @@ public class OrderResponse {
         public Builder accountId(String v)          { this.accountId       = v; return this; }
         public Builder symbol(String v)             { this.symbol          = v; return this; }
         public Builder side(OrderSide v)            { this.side            = v; return this; }
+        public Builder positionEffect(PositionEffect v) { this.positionEffect = v; return this; }
         public Builder quantity(BigDecimal v)       { this.quantity        = v; return this; }
         public Builder price(BigDecimal v)          { this.price           = v; return this; }
         public Builder status(OrderStatus v)        { this.status          = v; return this; }

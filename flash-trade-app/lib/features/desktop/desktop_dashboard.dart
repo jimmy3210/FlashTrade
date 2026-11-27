@@ -2,9 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:window_manager/window_manager.dart';
 import '../../core/constants/app_colors.dart';
-import '../auth/presentation/logout_action.dart';
 import '../../features/orders/domain/models.dart';
 import '../../features/orders/providers/orders_provider.dart';
 import '../../features/portfolio/domain/models.dart';
@@ -13,6 +11,7 @@ import '../../features/stock/domain/stock_suggestion.dart';
 import '../../features/stock/providers/stock_provider.dart';
 import '../../features/trade/providers/trade_provider.dart';
 import '../../features/watchlist/domain/watchlist_item.dart';
+import '../../features/watchlist/domain/market_quote.dart';
 import '../../features/watchlist/providers/watchlist_provider.dart';
 import '../../l10n/app_localizations.dart';
 
@@ -27,7 +26,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedSymbol = '';
-  String _currentView = 'dashboard'; // 当前视图
+  final String _currentView = 'dashboard'; // 当前视图
 
   @override
   void initState() {
@@ -53,19 +52,13 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
     });
   }
 
-  void _switchView(String view) {
-    setState(() {
-      _currentView = view;
-    });
-  }
-
   void _openTrade(String side) {
     if (_selectedSymbol.isEmpty) return;
     ref.read(selectedSymbolProvider.notifier).state = _selectedSymbol;
     ref.read(tradeFormProvider.notifier).setSymbol(_selectedSymbol);
     ref.read(tradeFormProvider.notifier).setSide(side);
     ref.read(tradeFormProvider.notifier).setOrderType('MARKET');
-    context.go('/home/trade');
+    context.go('/home/quick-trade');
   }
 
   Future<void> _addSelectedSymbolToWatchlist() async {
@@ -94,6 +87,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
     required AsyncValue<List<OrderResponse>> ordersAsync,
     required AsyncValue<List<AssetViewResponse>> assetViewAsync,
     required AsyncValue<List<WatchlistItem>> watchlistAsync,
+    required AsyncValue<Map<String, MarketQuote>> marketQuotesAsync,
     required String searchQuery,
     required void Function(String) onSelectSymbol,
     required Set<String> watchlistSymbols,
@@ -107,6 +101,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
               flex: 22,
               child: _WatchListPanel(
                 watchlistAsync: watchlistAsync,
+                marketQuotesAsync: marketQuotesAsync,
                 searchQuery: searchQuery,
                 selectedSymbol: selectedSymbol,
                 onSelectSymbol: onSelectSymbol,
@@ -161,13 +156,12 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
         );
 
       default:
-        return const Center(child: Text('Unknown view'));
+        return const Center(child: Text('页面不存在'));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
     final positionsAsync = ref.watch(positionsProvider);
     final assetViewAsync = ref.watch(assetViewProvider);
     final ordersAsync = ref.watch(ordersProvider);
@@ -176,6 +170,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
         : const AsyncValue.data(<StockSuggestion>[]);
 
     final watchlistAsync = ref.watch(watchlistProvider);
+    final marketQuotesAsync = ref.watch(marketQuotesProvider);
     final selectedSymbol = _selectedSymbol.isNotEmpty
         ? _selectedSymbol
         : assetViewAsync.maybeWhen(
@@ -200,299 +195,50 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
 
     return Scaffold(
       backgroundColor: AppColors.primaryBg,
-      body: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Listener(
-              onPointerDown: (_) => windowManager.startDragging(),
-              child: Container(
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: AppColors.cardBg,
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(color: AppColors.border, width: 1),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: Image.asset(
-                        'assets/icons/ft_icon.png',
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      l10n.appName,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 18,
-                      ),
-                    ),
-                    const SizedBox(width: 15),
-                    SizedBox(
-                      width: 220,
-                      child: Container(
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: AppColors.secondaryBg,
-                          borderRadius: BorderRadius.circular(5),
-                          border: Border.all(color: AppColors.border, width: 1),
-                        ),
-                        child: TextField(
-                          controller: _searchController,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 13,
-                          ),
-                          decoration: InputDecoration(
-                            hintText: l10n.desktopSearchStocksHint,
-                            hintStyle: const TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 13,
-                            ),
-                            prefixIcon: const Icon(
-                              Icons.search,
-                              size: 20,
-                              color: AppColors.textSecondary,
-                            ),
-                            border: InputBorder.none,
-                            contentPadding: const EdgeInsets.symmetric(
-                              vertical: 6,
-                              horizontal: 10,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    _TopInfoColumn(label: l10n.desktopMarket, value: '—'),
-                    const _StatusDivider(),
-                    _TopInfoColumn(label: l10n.desktopBuyingPower, value: '—'),
-                    const _StatusDivider(),
-                    _TopInfoColumn(label: l10n.desktopCash, value: '—'),
-                    Flexible(child: SizedBox(width: 200)),
-                    IconButton(
-                      onPressed: null,
-                      icon: const Icon(
-                        Icons.notifications_none,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    const _StatusDivider(),
-                    IconButton(
-                      onPressed: null,
-                      icon: const Icon(
-                        Icons.settings,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    const _StatusDivider(),
-                    const SizedBox(width: 15),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.secondaryBg,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Row(
-                        children: [
-                          const CircleAvatar(
-                            radius: 14,
-                            backgroundColor: AppColors.accent,
-                            child: Icon(
-                              Icons.person,
-                              size: 16,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            l10n.loginUsername,
-                            style: const TextStyle(
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 50),
-                    const _WindowControls(),
-                  ],
-                ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_searchQuery.isNotEmpty)
+            _SearchSuggestionPanel(
+              searchResults: suggestionsAsync,
+              onSelectSymbol: _selectSymbol,
+              onAddToWatchlist: _addSymbolToWatchlist,
+              watchlistSymbols: watchlistAsync.maybeWhen(
+                data: (items) => items.map((item) => item.symbol).toSet(),
+                orElse: () => <String>{},
               ),
             ),
-            const SizedBox(height: 5),
-            if (_searchQuery.isNotEmpty)
-              _SearchSuggestionPanel(
-                searchResults: suggestionsAsync,
-                onSelectSymbol: _selectSymbol,
-                onAddToWatchlist: _addSymbolToWatchlist,
-                watchlistSymbols: watchlistAsync.maybeWhen(
-                  data: (items) => items.map((item) => item.symbol).toSet(),
-                  orElse: () => <String>{},
-                ),
-              ),
-            const SizedBox(height: 5),
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _SideBarMenu(
-                    currentView: _currentView,
-                    onViewChange: _switchView,
-                  ),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: _buildViewContent(
-                            view: _currentView,
-                            selectedSymbol: selectedSymbol,
-                            selectedAsset: selectedAsset,
-                            estimatedAmount: estimatedAmount,
-                            isSelectedSymbolInWatchlist:
-                                isSelectedSymbolInWatchlist,
-                            positionsAsync: positionsAsync,
-                            ordersAsync: ordersAsync,
-                            assetViewAsync: assetViewAsync,
-                            watchlistAsync: watchlistAsync,
-                            searchQuery: _searchQuery,
-                            onSelectSymbol: _selectSymbol,
-                            watchlistSymbols: watchlistAsync.maybeWhen(
-                              data: (items) =>
-                                  items.map((item) => item.symbol).toSet(),
-                              orElse: () => <String>{},
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        const _BottomStatusBar(),
-                      ],
+          const SizedBox(height: 5),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _buildViewContent(
+                    view: _currentView,
+                    selectedSymbol: selectedSymbol,
+                    selectedAsset: selectedAsset,
+                    estimatedAmount: estimatedAmount,
+                    isSelectedSymbolInWatchlist: isSelectedSymbolInWatchlist,
+                    positionsAsync: positionsAsync,
+                    ordersAsync: ordersAsync,
+                    assetViewAsync: assetViewAsync,
+                    watchlistAsync: watchlistAsync,
+                    marketQuotesAsync: marketQuotesAsync,
+                    searchQuery: _searchQuery,
+                    onSelectSymbol: _selectSymbol,
+                    watchlistSymbols: watchlistAsync.maybeWhen(
+                      data: (items) => items.map((item) => item.symbol).toSet(),
+                      orElse: () => <String>{},
                     ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 5),
+                const _BottomStatusBar(),
+              ],
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _WindowControls extends StatefulWidget {
-  const _WindowControls();
-
-  @override
-  State<_WindowControls> createState() => _WindowControlsState();
-}
-
-class _WindowControlsState extends State<_WindowControls> {
-  bool _isMaximized = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadWindowState();
-  }
-
-  Future<void> _loadWindowState() async {
-    final maximized = await windowManager.isMaximized();
-    if (!mounted) return;
-    setState(() {
-      _isMaximized = maximized;
-    });
-  }
-
-  Future<void> _toggleMaximize() async {
-    if (_isMaximized) {
-      await windowManager.unmaximize();
-    } else {
-      await windowManager.maximize();
-    }
-    if (!mounted) return;
-    setState(() {
-      _isMaximized = !_isMaximized;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _WindowIconButton(
-          icon: Icons.remove,
-          tooltip: '最小化',
-          onPressed: () async {
-            await windowManager.minimize();
-          },
-        ),
-        const SizedBox(width: 8),
-        _WindowIconButton(
-          icon: _isMaximized
-              ? Icons.crop_square
-              : Icons.check_box_outline_blank,
-          tooltip: _isMaximized ? '恢复' : '最大化',
-          onPressed: _toggleMaximize,
-        ),
-        const SizedBox(width: 8),
-        _WindowIconButton(
-          icon: Icons.close,
-          tooltip: '关闭',
-          onPressed: () async {
-            await windowManager.close();
-          },
-          iconColor: AppColors.loss,
-        ),
-      ],
-    );
-  }
-}
-
-class _WindowIconButton extends StatelessWidget {
-  const _WindowIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.iconColor = AppColors.textSecondary,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final Future Function() onPressed;
-  final Color iconColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkResponse(
-        onTap: onPressed,
-        radius: 20,
-        borderRadius: BorderRadius.circular(5),
-        splashColor: AppColors.accent.withValues(alpha: 0.15),
-        child: Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: AppColors.secondaryBg,
-            borderRadius: BorderRadius.circular(5),
-            border: Border.all(color: AppColors.border),
           ),
-          child: Icon(icon, size: 18, color: iconColor),
-        ),
+        ],
       ),
     );
   }
@@ -525,7 +271,7 @@ class _SearchSuggestionPanel extends StatelessWidget {
               border: Border.all(color: AppColors.border),
             ),
             child: const Text(
-              'No results',
+              '没有搜索结果',
               style: TextStyle(color: AppColors.textSecondary),
             ),
           );
@@ -634,7 +380,7 @@ class _SearchSuggestionPanel extends StatelessWidget {
           border: Border.all(color: AppColors.border),
         ),
         child: const Text(
-          'Searching...',
+          '搜索中…',
           style: TextStyle(color: AppColors.textSecondary),
         ),
       ),
@@ -647,207 +393,9 @@ class _SearchSuggestionPanel extends StatelessWidget {
           border: Border.all(color: AppColors.border),
         ),
         child: Text(
-          'Search failed: ${error.toString()}',
+          '搜索失败，请稍后重试',
           style: const TextStyle(color: AppColors.textSecondary),
         ),
-      ),
-    );
-  }
-}
-
-class _TopInfoColumn extends StatelessWidget {
-  const _TopInfoColumn({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 11,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SideBarNavIcon extends StatelessWidget {
-  const _SideBarNavIcon({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    required this.active,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: label,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 30,
-        borderRadius: BorderRadius.circular(5),
-        splashColor: AppColors.accent.withValues(alpha: 0.15),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: active
-                ? AppColors.accent.withValues(alpha: 0.2)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                color: active ? AppColors.accent : AppColors.textSecondary,
-                size: 24,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  color: active ? AppColors.accent : AppColors.textSecondary,
-                  fontSize: 9,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SideBarLogout extends ConsumerWidget {
-  const _SideBarLogout();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final logoutLabel = AppLocalizations.of(context).homeLogout;
-    return Tooltip(
-      message: logoutLabel,
-      child: InkResponse(
-        onTap: () async {
-          await logoutAndNavigate(context, ref);
-        },
-        radius: 30,
-        borderRadius: BorderRadius.circular(5),
-        splashColor: AppColors.loss.withValues(alpha: 0.15),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(5)),
-          child: Column(
-            children: [
-              Icon(Icons.logout, color: AppColors.loss, size: 24),
-              const SizedBox(height: 4),
-              Text(
-                logoutLabel,
-                style: const TextStyle(
-                  color: AppColors.loss,
-                  fontSize: 9,
-                  fontWeight: FontWeight.normal,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SideBarMenu extends StatelessWidget {
-  const _SideBarMenu({required this.currentView, required this.onViewChange});
-
-  final String currentView;
-  final Function(String) onViewChange;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-
-    return Container(
-      width: 64,
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(
-        color: AppColors.cardBg,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: AppColors.border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(60),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Column(
-            children: [
-              _SideBarNavIcon(
-                icon: Icons.dashboard,
-                label: l10n.navHome,
-                active: currentView == 'dashboard',
-                onTap: () => onViewChange('dashboard'),
-              ),
-              const SizedBox(height: 5),
-              _SideBarNavIcon(
-                icon: Icons.pie_chart_outline,
-                label: l10n.navPortfolio,
-                active: currentView == 'portfolio',
-                onTap: () => onViewChange('portfolio'),
-              ),
-              const SizedBox(height: 5),
-              _SideBarNavIcon(
-                icon: Icons.add_circle_outline,
-                label: l10n.navTrade,
-                active: currentView == 'trade',
-                onTap: () => onViewChange('trade'),
-              ),
-              const SizedBox(height: 5),
-              _SideBarNavIcon(
-                icon: Icons.history,
-                label: l10n.navOrders,
-                active: currentView == 'orders',
-                onTap: () => onViewChange('orders'),
-              ),
-            ],
-          ),
-          const _SideBarLogout(),
-        ],
       ),
     );
   }
@@ -856,12 +404,14 @@ class _SideBarMenu extends StatelessWidget {
 class _WatchListPanel extends StatelessWidget {
   const _WatchListPanel({
     required this.watchlistAsync,
+    required this.marketQuotesAsync,
     required this.searchQuery,
     required this.selectedSymbol,
     required this.onSelectSymbol,
   });
 
   final AsyncValue<List<WatchlistItem>> watchlistAsync;
+  final AsyncValue<Map<String, MarketQuote>> marketQuotesAsync;
   final String searchQuery;
   final String selectedSymbol;
   final Function(String) onSelectSymbol;
@@ -898,7 +448,7 @@ class _WatchListPanel extends StatelessWidget {
               ),
               error: (_, _) => Center(
                 child: Text(
-                  'Unable to load watchlist',
+                  '自选股加载失败',
                   style: const TextStyle(color: AppColors.textSecondary),
                 ),
               ),
@@ -921,8 +471,8 @@ class _WatchListPanel extends StatelessWidget {
                   return Center(
                     child: Text(
                       searchQuery.isNotEmpty
-                          ? 'No assets matching "$searchQuery"'
-                          : 'No assets available',
+                          ? '没有找到匹配“$searchQuery”的自选股'
+                          : '暂无自选股',
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
                   );
@@ -934,6 +484,8 @@ class _WatchListPanel extends StatelessWidget {
                         .map(
                           (item) => _WatchListRow(
                             item: item,
+                            quote: marketQuotesAsync
+                                .value?[item.symbol.toUpperCase()],
                             isSelected: item.symbol == selectedSymbol,
                             onTap: () => onSelectSymbol(item.symbol),
                           ),
@@ -957,44 +509,54 @@ class _WatchListHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8.0),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 30,
-            child: Text(
-              'Symbol',
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+      child: const SizedBox(
+        height: 28,
+        child: Row(
+          children: [
+            Expanded(
+              flex: 28,
+              child: Text(
+                '股票代码',
+                maxLines: 1,
+                overflow: TextOverflow.visible,
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-          Expanded(
-            flex: 45,
-            child: Text(
-              'Name',
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+            Expanded(
+              flex: 37,
+              child: Text(
+                '公司名称',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+                textAlign: TextAlign.left,
               ),
-              textAlign: TextAlign.left,
             ),
-          ),
-          Expanded(
-            flex: 25,
-            child: Text(
-              'Exchange',
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+            Expanded(
+              flex: 35,
+              child: Text(
+                '交易所',
+                maxLines: 1,
+                overflow: TextOverflow.visible,
+                softWrap: false,
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+                textAlign: TextAlign.right,
               ),
-              textAlign: TextAlign.right,
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1003,11 +565,13 @@ class _WatchListHeader extends StatelessWidget {
 class _WatchListRow extends StatelessWidget {
   const _WatchListRow({
     required this.item,
+    required this.quote,
     required this.isSelected,
     required this.onTap,
   });
 
   final WatchlistItem item;
+  final MarketQuote? quote;
   final bool isSelected;
   final VoidCallback onTap;
 
@@ -1049,13 +613,29 @@ class _WatchListRow extends StatelessWidget {
             ),
             Expanded(
               flex: 25,
-              child: Text(
-                item.exchange,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 12,
-                ),
-                textAlign: TextAlign.right,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    item.exchange,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 12,
+                    ),
+                    textAlign: TextAlign.right,
+                  ),
+                  if (quote?.lastPrice != null)
+                    Text(
+                      quote!.lastPrice!.toStringAsFixed(2),
+                      style: const TextStyle(
+                        color: AppColors.accent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.right,
+                    ),
+                ],
               ),
             ),
           ],
@@ -1129,7 +709,7 @@ class _QuotePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final symbol = selectedSymbol.isNotEmpty ? selectedSymbol : 'N/A';
+    final symbol = selectedSymbol.isNotEmpty ? selectedSymbol : '未选择股票';
     final price = asset != null
         ? NumberFormat.currency(
             symbol: '\$',
@@ -1169,7 +749,7 @@ class _QuotePanel extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '$symbol · QuickTrade',
+                              '$symbol · FlashTrade',
                               style: const TextStyle(
                                 color: AppColors.textPrimary,
                                 fontSize: 18,
@@ -1561,7 +1141,7 @@ class _PositionsPanel extends StatelessWidget {
               ),
               error: (_, _) => Center(
                 child: Text(
-                  'Unable to load positions',
+                  '持仓加载失败',
                   style: const TextStyle(color: AppColors.textSecondary),
                 ),
               ),
@@ -1569,7 +1149,7 @@ class _PositionsPanel extends StatelessWidget {
                 if (positions.isEmpty) {
                   return Center(
                     child: Text(
-                      'No positions available',
+                      '暂无持仓',
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
                   );
@@ -1596,10 +1176,10 @@ class _PositionsPanel extends StatelessWidget {
                       fontSize: 13,
                     ),
                     columns: const [
-                      DataColumn(label: Text('代码')),
+                      DataColumn(label: Text('股票代码')),
                       DataColumn(label: Text('数量')),
                       DataColumn(label: Text('市值')),
-                      DataColumn(label: Text('損益')),
+                      DataColumn(label: Text('盈亏比例')),
                     ],
                     rows: positions
                         .map(
@@ -1736,7 +1316,7 @@ class _OrdersPanel extends StatelessWidget {
               ),
               error: (_, _) => Center(
                 child: Text(
-                  'Unable to load orders',
+                  '订单加载失败',
                   style: const TextStyle(color: AppColors.textSecondary),
                 ),
               ),
@@ -1744,7 +1324,7 @@ class _OrdersPanel extends StatelessWidget {
                 if (orders.isEmpty) {
                   return Center(
                     child: Text(
-                      'No active orders',
+                      '暂无未完成订单',
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
                   );
@@ -1771,7 +1351,7 @@ class _OrdersPanel extends StatelessWidget {
                       fontSize: 13,
                     ),
                     columns: const [
-                      DataColumn(label: Text('代码')),
+                      DataColumn(label: Text('股票代码')),
                       DataColumn(label: Text('方向')),
                       DataColumn(label: Text('数量')),
                       DataColumn(label: Text('价格')),
@@ -2207,10 +1787,10 @@ class _PortfolioView extends StatelessWidget {
                       const SizedBox(height: 16),
                       DataTable(
                         columns: const [
-                          DataColumn(label: Text('代码')),
+                          DataColumn(label: Text('股票代码')),
                           DataColumn(label: Text('数量')),
                           DataColumn(label: Text('市值')),
-                          DataColumn(label: Text('损益')),
+                          DataColumn(label: Text('盈亏比例')),
                         ],
                         rows: positions
                             .map(
@@ -2306,7 +1886,7 @@ class _OrdersView extends StatelessWidget {
                 return SingleChildScrollView(
                   child: DataTable(
                     columns: const [
-                      DataColumn(label: Text('代码')),
+                      DataColumn(label: Text('股票代码')),
                       DataColumn(label: Text('方向')),
                       DataColumn(label: Text('数量')),
                       DataColumn(label: Text('价格')),

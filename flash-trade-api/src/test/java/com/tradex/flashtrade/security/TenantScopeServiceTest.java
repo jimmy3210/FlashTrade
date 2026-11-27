@@ -81,6 +81,27 @@ class TenantScopeServiceTest {
         verify(jdbc, never()).queryForObject(anyString(), eq(Long.class), any(Object[].class));
     }
 
+    @Test
+    void traderCanResolveTheirOwnAccountWithoutAdminCompanyScope() {
+        authenticate("trader", "ROLE_TRADER");
+        when(jdbc.queryForObject(anyString(), eq(Long.class), eq("trader"))).thenReturn(12L);
+
+        assertThat(tenantScopeService.currentCompanyScopeForUser(12L)).isEmpty();
+        verify(jdbc).queryForObject(
+                org.mockito.ArgumentMatchers.contains("enabled = 1"),
+                eq(Long.class),
+                eq("trader"));
+    }
+
+    @Test
+    void traderCannotResolveAnotherUsersAccount() {
+        authenticate("trader", "ROLE_TRADER");
+        when(jdbc.queryForObject(anyString(), eq(Long.class), eq("trader"))).thenReturn(12L);
+
+        assertThatThrownBy(() -> tenantScopeService.currentCompanyScopeForUser(91L))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
     private void authenticate(String username, String authority) {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(

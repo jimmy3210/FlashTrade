@@ -44,6 +44,19 @@ public class AuthService {
         }
         return null;
     }
+
+    public String getCurrentIdentityType() {
+        try {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null
+                    && authentication.getPrincipal() instanceof JwtUserDetails userDetails) {
+                return userDetails.getIdentityType();
+            }
+        } catch (Exception e) {
+            log.debug("Failed to get current identity type", e);
+        }
+        return "UNKNOWN";
+    }
     
     /**
      * 判断是否为管理员

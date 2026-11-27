@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tradex.flashtrade.config.SecurityConfig;
 import com.tradex.flashtrade.entity.Role;
 import com.tradex.flashtrade.entity.User;
+import com.tradex.flashtrade.entity.AdminUser;
 import com.tradex.flashtrade.exception.GlobalExceptionHandler;
 import com.tradex.flashtrade.repository.UserRepository;
+import com.tradex.flashtrade.repository.AdminUserRepository;
 import com.tradex.flashtrade.security.ClientIpResolver;
 import com.tradex.flashtrade.security.JwtAuthenticationFilter;
 import com.tradex.flashtrade.security.JwtTokenProvider;
@@ -33,6 +35,8 @@ import jakarta.servlet.http.Cookie;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import com.tradex.flashtrade.security.AdminUserDetailsService;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -65,6 +69,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         SecurityConfig.class,
         JwtAuthenticationFilter.class,
         UserDetailsServiceImpl.class,
+        AdminUserDetailsService.class,
         AuthService.class,
         TokenBlacklistService.class,
         AuthSessionIntegrationTest.JwtTokenProviderTestConfiguration.class
@@ -117,6 +122,12 @@ class AuthSessionIntegrationTest {
     private UserRepository userRepository;
 
     @MockitoBean
+    private AdminUserRepository adminUserRepository;
+
+    @MockitoBean
+    private PasswordEncoder passwordEncoder;
+
+    @MockitoBean
     private RedisTemplate<String, String> redisTemplate;
 
     @MockitoBean
@@ -135,6 +146,16 @@ class AuthSessionIntegrationTest {
         user.setRole(Role.ROLE_TRADER);
         user.setEnabled(true);
         when(userRepository.findByUsername(USERNAME)).thenReturn(Optional.of(user));
+
+        AdminUser admin = new AdminUser();
+        admin.setId(200L);
+        admin.setUsername(USERNAME);
+        admin.setPasswordHash("test-admin-password-hash");
+        admin.setRole(Role.ROLE_ADMIN);
+        admin.setEnabled(true);
+        when(adminUserRepository.findByUsername(USERNAME)).thenReturn(Optional.of(admin));
+        when(passwordEncoder.matches("test-password", "test-password-hash")).thenReturn(true);
+        when(passwordEncoder.matches("test-password", "test-admin-password-hash")).thenReturn(true);
 
         when(authenticationManager.authenticate(any()))
                 .thenReturn(new UsernamePasswordAuthenticationToken(
@@ -180,6 +201,9 @@ class AuthSessionIntegrationTest {
         assertThat(jwtTokenProvider.validateToken(accessToken)).isTrue();
         assertThat(jwtTokenProvider.validateToken(refreshToken)).isTrue();
         assertThat(jwtTokenProvider.getUsernameFromToken(refreshToken)).isEqualTo(USERNAME);
+        assertThat(jwtTokenProvider.getAudience(refreshToken))
+                .isEqualTo(JwtTokenProvider.TRADER_AUDIENCE);
+        assertThat(jwtTokenProvider.getTokenType(refreshToken)).isEqualTo("refresh");
 
         MvcResult refreshResult = mockMvc.perform(post(REFRESH_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -283,10 +307,23 @@ class AuthSessionIntegrationTest {
 
         String accessToken = tokenFrom(loginResult, "accessToken");
         String refreshToken = cookieValue(loginResult, REFRESH_COOKIE);
+        assertThat(jwtTokenProvider.getAudience(refreshToken))
+                .isEqualTo(JwtTokenProvider.ADMIN_AUDIENCE);
+        assertThat(jwtTokenProvider.getTokenType(refreshToken)).isEqualTo("refresh");
         String refreshSetCookie = setCookieHeader(loginResult, REFRESH_COOKIE);
         assertThat(jwtTokenProvider.validateToken(refreshToken)).isTrue();
         assertThat(refreshSetCookie)
                 .contains("Secure", "HttpOnly", "SameSite=Strict", "Path=/api/v1/auth/web");
+
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk());
+
+        MvcResult authenticatedCsrfResult = mockMvc.perform(get(WEB_CSRF_PATH))
+                .andExpect(status().isOk())
+                .andReturn();
+        csrfToken = cookieValue(authenticatedCsrfResult, CSRF_COOKIE);
+        csrfCookie = new Cookie(CSRF_COOKIE, csrfToken);
 
         MvcResult refreshResult = mockMvc.perform(post(WEB_REFRESH_PATH)
                         .cookie(csrfCookie, new Cookie(REFRESH_COOKIE, refreshToken))

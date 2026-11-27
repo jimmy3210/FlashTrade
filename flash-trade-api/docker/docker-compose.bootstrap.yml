@@ -1,0 +1,31 @@
+name: flashtrade-production
+
+secrets:
+  bootstrap_admin_password:
+    file: ${BOOTSTRAP_ADMIN_PASSWORD_SECRET_FILE:-./secrets/bootstrap_admin_password.txt}
+
+services:
+  flashtrade-api:
+    environment: !override
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/flash_trade_prod?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Tokyo&allowPublicKeyRetrieval=true&useSSL=false
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: flash_trade_prod
+      DB_USERNAME: flashtrade
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      SPRING_DATA_REDIS_SSL_ENABLED: "false"
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      APP_BROKER_ALLOWED_MODES: MOCK
+      APP_SECURITY_WEB_AUTH_REFRESH_COOKIE_SECURE: "true"
+      BOOTSTRAP_SUPER_ADMIN_ENABLED: "true"
+      BOOTSTRAP_SUPER_ADMIN_USERNAME: ${BOOTSTRAP_SUPER_ADMIN_USERNAME:?Set BOOTSTRAP_SUPER_ADMIN_USERNAME}
+      BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE: /run/secrets/bootstrap_admin_password
+    secrets: !override
+      - db_password
+      - redis_password
+      - jwt_secret
+      - bootstrap_admin_password

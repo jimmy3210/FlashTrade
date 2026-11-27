@@ -2,14 +2,36 @@
 # 激活的 profile 由环境变量 SPRING_PROFILES_ACTIVE 控制，默认使用 dev
 app:
   broker:
-    # 当前仅允许 Mock。Sandbox/Production 需在各自验收阶段单独开放。
+    # 默认仅允许 Mock；生产模式需通过生产 profile 的 provider 白名单单独开放。
     allowed-modes: MOCK
+  tastytrade:
+    base-url: ${TASTYTRADE_PRODUCTION_BASE_URL:${TASTYTRADE_BASE_URL:https://api.tastyworks.com}}
+    client-id: ${TASTYTRADE_CLIENT_ID:}
+    client-secret: ${TASTYTRADE_PRODUCTION_CLIENT_SECRET:${TASTYTRADE_CLIENT_SECRET:}}
+    refresh-token: ${TASTYTRADE_PRODUCTION_REFRESH_TOKEN:${TASTYTRADE_REFRESH_TOKEN:}}
+    sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}
+    sandbox-client-secret: ${TASTYTRADE_SANDBOX_CLIENT_SECRET:}
+    sandbox-refresh-token: ${TASTYTRADE_SANDBOX_REFRESH_TOKEN:}
+    request-limit:
+      global-read-per-second: ${TASTYTRADE_RATE_LIMIT_GLOBAL_READ_PER_SECOND:10}
+      account-read-per-second: ${TASTYTRADE_RATE_LIMIT_ACCOUNT_READ_PER_SECOND:5}
+      market-data-per-second: ${TASTYTRADE_RATE_LIMIT_MARKET_DATA_PER_SECOND:3}
+      authentication-per-second: ${TASTYTRADE_RATE_LIMIT_AUTHENTICATION_PER_SECOND:2}
+      order-read-interval-seconds: ${TASTYTRADE_RATE_LIMIT_ORDER_READ_INTERVAL_SECONDS:3}
+      positions-read-interval-seconds: ${TASTYTRADE_RATE_LIMIT_POSITIONS_READ_INTERVAL_SECONDS:3}
+      max-wait-millis: ${TASTYTRADE_RATE_LIMIT_MAX_WAIT_MILLIS:5000}
+      retry-base-delay-millis: ${TASTYTRADE_RATE_LIMIT_RETRY_BASE_DELAY_MILLIS:1000}
+    market-stream:
+      enabled: ${TASTYTRADE_MARKET_STREAM_ENABLED:false}
+    account-stream:
+      enabled: ${TASTYTRADE_ACCOUNT_STREAM_ENABLED:false}
   security:
     # Empty by default: forwarding headers are ignored until trusted proxy CIDRs are configured.
     trusted-proxies: ${APP_SECURITY_TRUSTED_PROXIES:}
     bootstrap-super-admin:
       enabled: ${BOOTSTRAP_SUPER_ADMIN_ENABLED:false}
       username: ${BOOTSTRAP_SUPER_ADMIN_USERNAME:}
+      password-file: ${BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE:}
 
 spring:
   application:

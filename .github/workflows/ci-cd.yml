@@ -1,6 +1,8 @@
 name: CI and Container Release
 
 on:
+  schedule:
+    - cron: "17 3 * * 1"
   pull_request:
     branches:
       - main

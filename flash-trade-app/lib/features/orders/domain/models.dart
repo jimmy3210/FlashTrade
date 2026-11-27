@@ -1,9 +1,11 @@
 class OrderResponse {
   const OrderResponse({
     required this.id,
+    required this.externalOrderId,
     required this.symbol,
     required this.side,
-    required this.orderType,
+    this.positionEffect,
+    this.orderType,
     required this.quantity,
     this.price,
     required this.status,
@@ -11,20 +13,24 @@ class OrderResponse {
   });
 
   final String id;
+  final String externalOrderId;
   final String symbol;
   final String side;
-  final String orderType;
-  final int quantity;
+  final String? positionEffect;
+  final String? orderType;
+  final double quantity;
   final double? price;
   final String status;
   final String createdAt;
 
   factory OrderResponse.fromJson(Map<String, dynamic> json) => OrderResponse(
-    id: json['id'] as String,
+    id: (json['id'] ?? json['externalOrderId']).toString(),
+    externalOrderId: json['externalOrderId'] as String,
     symbol: json['symbol'] as String,
     side: json['side'] as String,
-    orderType: json['orderType'] as String,
-    quantity: (json['quantity'] as num).toInt(),
+    positionEffect: json['positionEffect'] as String?,
+    orderType: json['orderType'] as String?,
+    quantity: (json['quantity'] as num).toDouble(),
     price: json['price'] != null ? (json['price'] as num).toDouble() : null,
     status: json['status'] as String,
     createdAt: json['createdAt'] as String? ?? '',

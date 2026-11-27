@@ -11,7 +11,7 @@
       <el-alert
         class="readonly-notice"
         :title="modeNoticeTitle"
-        description="运行模式由后端部署允许集合与有效配置决定；页面只展示服务端返回的模式，不提供模式切换，也不回显 API 地址或凭证。"
+        description="此处展示全局运行配置，不决定 Tastytrade 单账户环境。Tastytrade 按用户绑定账户的 API 环境路由；LIVE 还需部署准入及 Production Secret。页面不回显 API 地址或凭证。"
         :type="modeNoticeType"
         show-icon
         :closable="false"
@@ -37,7 +37,7 @@
         empty-text="暂无券商配置"
       >
         <el-table-column prop="brokerName" label="券商" min-width="130" />
-        <el-table-column label="运行模式" min-width="130">
+        <el-table-column label="全局运行模式" min-width="130">
           <template #default="{ row }: { row: BrokerConfig }">
             <el-tag :type="modeTagType(row)">
               {{ modeLabel(row.mode) }}
@@ -91,7 +91,9 @@ const modeNoticeTitle = computed(() => {
     return '券商模式与 Mock 标志不一致，请检查服务端配置'
   }
   if (configs.value.every(config => config.mode === 'MOCK' && config.mockEnabled)) {
-    return '当前所有券商均使用 Mock，不会调用外部 API。'
+    return configs.value.some(config => config.brokerName === 'TASTYTRADE')
+      ? '全局模式为 Mock；Tastytrade 仍可能按绑定账户环境调用外部 API。'
+      : '当前全局券商模式均为 Mock。'
   }
   return '存在非 Mock 模式；实际外部请求仍由服务端部署策略控制'
 })
@@ -101,9 +103,10 @@ const modeNoticeType = computed<'success' | 'warning' | 'error'>(() => {
   if (loading.value || !hasLoaded.value || configs.value.length === 0) return 'warning'
   if (configs.value.some(config => !isKnownMode(config.mode))) return 'error'
   if (configs.value.some(config => (config.mode === 'MOCK') !== config.mockEnabled)) return 'error'
-  return configs.value.every(config => config.mode === 'MOCK' && config.mockEnabled)
-    ? 'success'
-    : 'warning'
+  if (configs.value.every(config => config.mode === 'MOCK' && config.mockEnabled)) {
+    return configs.value.some(config => config.brokerName === 'TASTYTRADE') ? 'warning' : 'success'
+  }
+  return 'warning'
 })
 
 const isKnownMode = (mode: string) => mode === 'MOCK' || mode === 'SANDBOX' || mode === 'PRODUCTION'
@@ -123,6 +126,9 @@ const isBrokerConfig = (value: unknown): value is BrokerConfig => {
 const brokerRequestDescription = (config: BrokerConfig) => {
   if (!isKnownMode(config.mode)) return '未知模式，无法确认请求行为'
   if ((config.mode === 'MOCK') !== config.mockEnabled) return '模式与 Mock 标志不一致'
+  if (config.brokerName === 'TASTYTRADE') {
+    return '按绑定账户的 MOCK / SANDBOX / LIVE 环境路由'
+  }
   if (config.mode === 'MOCK') return '本地/隔离 Mock，不发起外部请求'
   return '非 Mock；请求行为受服务端部署策略控制'
 }

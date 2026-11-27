@@ -24,8 +24,6 @@ secrets:
     file: ./secrets/schwab_client_id.txt
   schwab_client_secret:
     file: ./secrets/schwab_client_secret.txt
-  tastytrade_api_key:
-    file: ./secrets/tastytrade_api_key.txt
 
 services:
 
@@ -50,7 +48,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - bash -c 'echo > /dev/tcp/127.0.0.1/8888'
+        - bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8888; printf "GET /actuator/health HTTP/1.0\r\n\r\n" >&3; IFS= read -r status <&3; [[ "$$status" == *" 200 "* ]]'
       interval: 15s
       timeout: 5s
       retries: 5
@@ -129,9 +127,6 @@ services:
       # DB_PASSWORD will be provided via secret at runtime if available; fallback handled by app config
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      # Tastytrade API Key will be injected via Docker secret mounted at /run/secrets/tastytrade_api_key
-      # To expose as Spring property `app.tastytrade.api-key`, set APP_TASTYTRADE_API_KEY in .env or env here.
-      # Example: APP_TASTYTRADE_API_KEY: "${APP_TASTYTRADE_API_KEY:-}"
     secrets:
       - db_password
       - jwt_secret
@@ -146,6 +141,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /actuator/health HTTP/1.0\r\n\r\n" >&3; IFS= read -r status <&3; [[ "$$status" == *" 200 "* ]]'
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
     networks:
       - flashtrade-network
 
@@ -176,6 +179,12 @@ services:
       SERVER_PORT: 8090
     ports:
       - "8090:8090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8090/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     networks:
       - flashtrade-network
 
@@ -190,7 +199,14 @@ services:
     ports:
       - "5174:5174"
     depends_on:
-      - flashtrade-api
+      flashtrade-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5174/flashtrade/admin/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - flashtrade-network
 
@@ -199,9 +215,5 @@ networks:
     driver: bridge
 
 volumes:
-  mysql_data:
-    name: docker_mysql_data
-    external: true
-  redis_data:
-    name: docker_redis_data
-    external: true
+  mysql_data: {}
+  redis_data: {}

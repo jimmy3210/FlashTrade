@@ -27,6 +27,9 @@ public interface TradeRepository extends JpaRepository<Trade, Long> {
     /** Upsert 用：按外部 tradeId + 券商名查询 */
     Optional<Trade> findByExternalTradeIdAndBrokerName(String externalTradeId, String brokerName);
 
+    Optional<Trade> findFirstByUserIdAndAccountIdAndBrokerNameOrderByTradedAtDesc(
+            Long userId, String accountId, String brokerName);
+
     /** 聚合用：按用户 + 账户查询全部成交 */
     List<Trade> findByUserIdAndAccountIdOrderByTradedAtAsc(Long userId, String accountId);
 

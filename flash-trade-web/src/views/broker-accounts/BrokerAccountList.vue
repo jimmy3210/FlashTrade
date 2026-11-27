@@ -13,7 +13,7 @@
 
       <el-alert
         class="environment-notice"
-        title="当前仅使用本地或隔离 Mock。新建账户默认 SANDBOX；LIVE 账户不能通过此列表触发交易。"
+        title="账户环境由管理员配置并随用户绑定生效：MOCK、SANDBOX 或 LIVE。LIVE 会访问真实券商 API。"
         type="info"
         show-icon
         :closable="false"
@@ -31,6 +31,7 @@
         <el-form-item label="API 环境">
           <el-select v-model="environmentFilter" class="filter-select">
             <el-option label="全部环境" value="all" />
+            <el-option label="MOCK" value="MOCK" />
             <el-option label="SANDBOX" value="SANDBOX" />
             <el-option label="LIVE" value="LIVE" />
           </el-select>
@@ -87,7 +88,7 @@
         </el-table-column>
         <el-table-column label="API 环境" width="120">
           <template #default="{ row }: { row: BrokerAccount }">
-            <el-tag :type="row.apiEnvironment === 'SANDBOX' ? 'success' : 'warning'">
+            <el-tag :type="environmentType(row.apiEnvironment)">
               {{ row.apiEnvironment || '未知' }}
             </el-tag>
           </template>
@@ -221,6 +222,12 @@ const accountStatusLabel = (status: string) => ({
   SUSPENDED: '暂停',
   CLOSED: '已关闭'
 }[status] ?? status)
+
+const environmentType = (environment: string) => ({
+  MOCK: 'info',
+  SANDBOX: 'success',
+  LIVE: 'danger'
+}[environment] ?? 'warning')
 
 const isUpdating = (id: number) => updatingIds.value.has(id)
 

@@ -31,11 +31,15 @@ POST https://api.cert.tastyworks.com/oauth/token
 
 ### 请求体
 
-```text
-grant_type=refresh_token
-refresh_token=<refresh_token>
-client_secret=<client_secret>
+```json
+{
+  "grant_type": "refresh_token",
+  "refresh_token": "<refresh_token>",
+  "client_secret": "<client_secret>"
+}
 ```
+
+请求需设置 `Content-Type: application/json` 和 `User-Agent: product/version`。个人 Grant 仅能访问该用户自己的账户；若要为其他用户提供授权，需先完成 Tastytrade 第三方应用认证。
 
 ### 响应示例
 
@@ -43,8 +47,7 @@ client_secret=<client_secret>
 {
   "access_token": "eyJhbGciOi...",
   "token_type": "Bearer",
-  "expires_in": 900,
-  "refresh_token": "..."
+  "expires_in": 900
 }
 ```
 
@@ -57,7 +60,9 @@ User-Agent: your-client/1.0
 
 ## 6. 注意事项
 
+- FlashTrade 仅使用 OAuth2；不支持已停用的旧 Session/API Key Bearer 登录方式
 - Access Token 通常 15 分钟有效
 - 失效后需要重新获取
+- Refresh Token 长期有效；刷新不会轮换 Refresh Token
 - `client_secret` 需要妥善保管
 - 建议先在 Sandbox 环境测试

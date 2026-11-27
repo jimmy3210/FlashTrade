@@ -36,10 +36,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginPassword => 'Password';
 
   @override
+  String get loginRememberUsername => 'Remember username';
+
+  @override
   String get loginButton => 'Sign In';
 
   @override
-  String get loginDemoHint => 'Local testing: use seeded admin account (admin / admin123). Demo autofill removed.';
+  String get loginDemoHint =>
+      'Local testing: use the seeded administrator username ft_x7pL2mK9 and the locally configured password. Demo autofill removed.';
 
   @override
   String get loginErrorEmpty => 'Please enter username and password';

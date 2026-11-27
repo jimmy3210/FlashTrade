@@ -8,7 +8,7 @@
       <section class="intro-panel" aria-labelledby="product-name">
         <header class="brand">
           <img class="brand-mark" :src="adminIcon" alt="" />
-          <span class="brand-name">QuickTrade</span>
+          <span class="brand-name">FlashTrade</span>
         </header>
 
         <div class="intro-copy">
@@ -128,13 +128,13 @@ const password = ref("");
 const showPassword = ref(false);
 const isSubmitting = ref(false);
 const loginError = ref("");
-const adminIcon = `${import.meta.env.BASE_URL}quicktrade-admin.svg`;
-const visualUrl = `${import.meta.env.BASE_URL}quicktrade-market-visual.svg`;
+const adminIcon = `${import.meta.env.BASE_URL}flashtrade-admin.svg`;
+const visualUrl = `${import.meta.env.BASE_URL}flashtrade-market-visual.svg`;
 const route = useRoute();
 const router = useRouter();
 
 onMounted(() => {
-  document.title = "QuickTrade · 管理端登录";
+  document.title = "FlashTrade · 管理端登录";
   document.body.classList.add("login-shell");
 });
 

@@ -1,14 +1,11 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
-import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
-import com.tradex.flashtrade.broker.dto.BrokerPosition;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.config.BrokerSyncProperties;
 import com.tradex.flashtrade.config.BrokerSyncProperties.AccountMapping;
 import com.tradex.flashtrade.entity.*;
 import com.tradex.flashtrade.repository.OrderRepository;
-import com.tradex.flashtrade.repository.PositionRepository;
 import com.tradex.flashtrade.repository.TradeRepository;
 import com.tradex.flashtrade.repository.UserRepository;
 import org.slf4j.Logger;
@@ -18,16 +15,18 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
 /**
  * 券商数据同步服务
  * <p>
- * 职责：将 BrokerService 获取的持仓、委托、成交数据<br>
- * 定期同步到本地 MySQL 数据库（positions / orders / trades 表）。
+ * 职责：同步成交记录，并更新本系统下单记录的券商状态；不持久化券商持仓和其他来源的订单副本。
  * <p>
  * 配置示例（application-dev.yml）：
  * <pre>{@code
@@ -49,7 +48,6 @@ public class BrokerSyncService {
     private final BrokerSyncProperties    properties;
     private final BrokerService           brokerService;
     private final UserRepository          userRepository;
-    private final PositionRepository      positionRepository;
     private final OrderRepository         orderRepository;
     private final TradeRepository         tradeRepository;
     private final Executor                executor;
@@ -57,14 +55,12 @@ public class BrokerSyncService {
     public BrokerSyncService(BrokerSyncProperties properties,
                              BrokerService brokerService,
                              UserRepository userRepository,
-                             PositionRepository positionRepository,
                              OrderRepository orderRepository,
                              TradeRepository tradeRepository,
                              @Qualifier("brokerTaskExecutor") Executor executor) {
         this.properties         = properties;
         this.brokerService      = brokerService;
         this.userRepository     = userRepository;
-        this.positionRepository = positionRepository;
         this.orderRepository    = orderRepository;
         this.tradeRepository    = tradeRepository;
         this.executor           = executor;
@@ -109,43 +105,8 @@ public class BrokerSyncService {
         log.debug("Syncing broker={} accountId={} userId={}",
                 mapping.getBrokerName(), mapping.getAccountId(), mapping.getUserId());
 
-        syncPositions(user, mapping);
         syncOrders(user, mapping);
         syncTrades(user, mapping);
-    }
-
-    // -------------------------------------------------------------------------
-    //  持仓同步
-    // -------------------------------------------------------------------------
-
-    private void syncPositions(User user, AccountMapping mapping) {
-        BrokerPortfolio portfolio;
-        try {
-            portfolio = brokerService.getPortfolio(mapping.getBrokerName(), mapping.getAccountId());
-        } catch (Exception e) {
-            log.warn("Cannot fetch portfolio from broker={}: {}", mapping.getBrokerName(), e.getMessage());
-            return;
-        }
-
-        for (BrokerPosition bp : portfolio.getPositions()) {
-            Position pos = positionRepository
-                    .findByUserIdAndAccountIdAndSymbolAndBrokerName(
-                            user.getId(), mapping.getAccountId(), bp.getSymbol(), mapping.getBrokerName())
-                    .orElse(new Position());
-
-            pos.setUser(user);
-            pos.setAccountId(mapping.getAccountId());
-            pos.setSymbol(bp.getSymbol());
-            pos.setQuantity(bp.getQuantity());
-            pos.setAverageCost(bp.getAverageCost());
-            pos.setCurrentPrice(bp.getCurrentPrice());
-            pos.setMarketValue(bp.getMarketValue());
-            pos.setUnrealizedPnl(bp.getUnrealizedPnl());
-            pos.setBrokerName(mapping.getBrokerName());
-
-            positionRepository.save(pos);
-        }
-        log.debug("Synced {} position(s) for broker={}", portfolio.getPositions().size(), mapping.getBrokerName());
     }
 
     // -------------------------------------------------------------------------
@@ -161,27 +122,41 @@ public class BrokerSyncService {
             return;
         }
 
+        int updatedOrderCount = 0;
         for (BrokerOrder bo : brokerOrders) {
-            Order order = (bo.getExternalOrderId() != null)
-                    ? orderRepository.findByExternalOrderIdAndBrokerName(
-                            bo.getExternalOrderId(), mapping.getBrokerName())
-                        .orElse(new Order())
-                    : new Order();
-
-            order.setUser(user);
-            order.setAccountId(mapping.getAccountId());
-            order.setSymbol(bo.getSymbol());
-            order.setSide(OrderSide.valueOf(bo.getSide()));
-            order.setQuantity(bo.getQuantity());
-            order.setPrice(bo.getPrice());
-            order.setStatus(OrderStatus.valueOf(bo.getStatus()));
-            order.setBrokerName(mapping.getBrokerName());
-            order.setExternalOrderId(bo.getExternalOrderId());
-            order.setFilledAt(bo.getFilledAt());
-
+            if (bo == null || bo.getExternalOrderId() == null || bo.getExternalOrderId().isBlank()) {
+                continue;
+            }
+            OrderStatus status = parseOrderStatus(bo.getStatus());
+            if (status == null) {
+                log.warn("Skipping broker order with unsupported status broker={}",
+                        mapping.getBrokerName());
+                continue;
+            }
+            Order order = orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
+                    user.getId(), mapping.getAccountId(), mapping.getBrokerName(), bo.getExternalOrderId())
+                    .orElse(null);
+            if (order == null || order.getBrokerAccountId() == null) {
+                continue;
+            }
+            order.setStatus(status);
+            if (bo.getFilledAt() != null) {
+                order.setFilledAt(bo.getFilledAt());
+            }
             orderRepository.save(order);
+            updatedOrderCount++;
         }
-        log.debug("Synced {} order(s) for broker={}", brokerOrders.size(), mapping.getBrokerName());
+        log.debug("Updated {} system order status(es) for broker={}",
+                updatedOrderCount, mapping.getBrokerName());
+    }
+
+    private OrderStatus parseOrderStatus(String status) {
+        if (status == null || status.isBlank()) return null;
+        try {
+            return OrderStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -189,9 +164,26 @@ public class BrokerSyncService {
     // -------------------------------------------------------------------------
 
     private void syncTrades(User user, AccountMapping mapping) {
+        boolean incrementalSync;
+        try {
+            incrementalSync = brokerService.supportsIncrementalTradeSync(mapping.getBrokerName());
+        } catch (Exception e) {
+            log.warn("Cannot resolve trade sync strategy for broker={}: {}",
+                    mapping.getBrokerName(), e.getMessage());
+            return;
+        }
+        LocalDate startDate = incrementalSync
+                ? tradeRepository.findFirstByUserIdAndAccountIdAndBrokerNameOrderByTradedAtDesc(
+                        user.getId(), mapping.getAccountId(), mapping.getBrokerName())
+                    .map(Trade::getTradedAt)
+                    .map(tradedAt -> tradedAt.toLocalDate().minusDays(2))
+                    .orElse(null)
+                : null;
         List<BrokerTrade> brokerTrades;
         try {
-            brokerTrades = brokerService.getTrades(mapping.getBrokerName(), mapping.getAccountId());
+            brokerTrades = incrementalSync
+                    ? brokerService.getTradesSince(mapping.getBrokerName(), mapping.getAccountId(), startDate)
+                    : brokerService.getTrades(mapping.getBrokerName(), mapping.getAccountId());
         } catch (Exception e) {
             log.warn("Cannot fetch trades from broker={}: {}", mapping.getBrokerName(), e.getMessage());
             return;
@@ -210,7 +202,7 @@ public class BrokerSyncService {
             trade.setSide(OrderSide.valueOf(bt.getSide()));
             trade.setQuantity(bt.getQuantity());
             trade.setPrice(bt.getPrice());
-            trade.setCommission(bt.getCommission());
+            trade.setCommission(bt.getCommission() != null ? bt.getCommission() : BigDecimal.ZERO);
             trade.setBrokerName(mapping.getBrokerName());
             trade.setExternalTradeId(bt.getExternalTradeId());
             trade.setTradedAt(bt.getTradedAt() != null ? bt.getTradedAt() : LocalDateTime.now());

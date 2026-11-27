@@ -1,0 +1,19 @@
+spring:
+  main:
+    web-application-type: none
+  flyway:
+    enabled: false
+
+app:
+  broker-sync:
+    enabled: false
+  local-seed:
+    frontend-test-user:
+      username: ft_frontend_test
+      password-file: /run/secrets/frontend_test_user_password
+    admin-password-reset:
+      password-file: /run/secrets/local_admin_password
+
+flashtrade:
+  fix:
+    enabled: false

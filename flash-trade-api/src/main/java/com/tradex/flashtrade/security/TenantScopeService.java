@@ -8,6 +8,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
+import java.util.Objects;
 import java.util.OptionalLong;
 
 @Service
@@ -32,12 +33,12 @@ public class TenantScopeService {
         try {
             Long companyId = jdbc.queryForObject(
                     """
-                    SELECT u.company_id
-                    FROM users u
-                    JOIN t_company c ON c.id = u.company_id AND c.is_active = 1
-                    WHERE u.username = ?
-                      AND u.enabled = 1
-                      AND u.role IN ('ROLE_ADMIN', 'ROLE_COMPANY_ADMIN')
+                    SELECT au.company_id
+                    FROM admin_users au
+                    JOIN t_company c ON c.id = au.company_id AND c.is_active = 1
+                    WHERE au.username = ?
+                      AND au.enabled = 1
+                      AND au.role IN ('ROLE_ADMIN', 'ROLE_COMPANY_ADMIN')
                     """,
                     Long.class,
                     authentication.getName());
@@ -48,6 +49,31 @@ public class TenantScopeService {
         } catch (EmptyResultDataAccessException exception) {
             throw new AccessDeniedException("Company scope is not assigned", exception);
         }
+    }
+
+    public OptionalLong currentCompanyScopeForUser(Long userId) {
+        Authentication authentication = currentAuthentication();
+        if (hasAuthority(authentication, "ROLE_SUPER_ADMIN")) {
+            return OptionalLong.empty();
+        }
+        if (hasAuthority(authentication, "ROLE_ADMIN")
+                || hasAuthority(authentication, "ROLE_COMPANY_ADMIN")) {
+            return currentCompanyScope();
+        }
+
+        Long authenticatedUserId;
+        try {
+            authenticatedUserId = jdbc.queryForObject(
+                    "SELECT id FROM users WHERE username = ? AND enabled = 1",
+                    Long.class,
+                    authentication.getName());
+        } catch (EmptyResultDataAccessException exception) {
+            throw new AccessDeniedException("User account access is restricted", exception);
+        }
+        if (!Objects.equals(authenticatedUserId, userId)) {
+            throw new AccessDeniedException("User account access is restricted");
+        }
+        return OptionalLong.empty();
     }
 
     public void assertCompanyAccess(Long companyId) {

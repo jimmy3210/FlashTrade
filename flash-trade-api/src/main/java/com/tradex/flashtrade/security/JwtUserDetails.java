@@ -23,6 +23,7 @@ public class JwtUserDetails implements UserDetails {
     private String username;
     private String password;
     private String role;
+    private String identityType;
     private Collection<? extends GrantedAuthority> authorities;
     private boolean enabled;
     private boolean accountNonLocked;

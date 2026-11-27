@@ -28,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>订阅目标格式：
  * <ul>
  *   <li>行情订阅：STOMP destination = {@code /topic/market/{symbol}}（如 /topic/market/AAPL）</li>
- *   <li>资产视图：STOMP destination = {@code /topic/portfolio}（全量推送，无需单独管理）</li>
+ *   <li>资产推送：STOMP destination = {@code /user/queue/positions} 或 {@code /user/queue/portfolio}</li>
  * </ul>
  */
 @Service

@@ -18,6 +18,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -134,13 +135,14 @@ public class TastyworksMapper {
 
     private String normalizeStatus(String status) {
         if (status == null) return null;
-        return switch (status) {
-            case "Received"   -> "PENDING";
-            case "Live"       -> "PENDING";
-            case "Filled"     -> "FILLED";
-            case "Cancelled"  -> "CANCELLED";
-            case "Rejected"   -> "REJECTED";
-            default           -> status.toUpperCase();
+        return switch (status.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_')) {
+            case "received", "live", "routed", "working", "pending" -> "PENDING";
+            case "filled", "executed" -> "FILLED";
+            case "partially_filled", "partial_filled", "partiallyfilled" -> "PARTIALLY_FILLED";
+            case "cancelled", "canceled" -> "CANCELLED";
+            case "expired" -> "EXPIRED";
+            case "rejected" -> "REJECTED";
+            default -> status.trim().toUpperCase(Locale.ROOT);
         };
     }
 

@@ -111,14 +111,13 @@ npm run dev
 
 ## Docker 本地运行
 
-后端仓库内已提供 `docker/docker-compose.yml` 文件，可快速启动依赖服务：
+仓库根目录的 `docker-compose.yml` 是本地开发环境统一入口，并复用 `flash-trade-api/docker/docker-compose.yml` 中的服务定义。从仓库根目录启动：
 
 ```bash
-cd flash-trade-api/docker
 docker compose up -d
 ```
 
-如果要同时启动后端服务，可在 Docker Compose 中启用 API 服务并执行：
+构建并启动 API、Web、Mock 及其依赖：
 
 ```bash
 docker compose up -d --build
@@ -126,12 +125,12 @@ docker compose up -d --build
 
 ### Docker 组成与使用说明（本地开发）
 
-仓库内的 `flash-trade-api/docker/docker-compose.yml`（或根目录下的 `docker/`）定义了用于本地开发的服务集合。常见服务与说明：
+`docker-compose.yml` 通过 Compose `include` 引入 `flash-trade-api/docker/docker-compose.yml`。常见服务与说明：
 
 - `flashtrade-mysql`（MySQL）
 	- 镜像示例：`mysql:8.0`
 	- 端口映射：宿主 `3308` -> 容器 `3306`（示例，可见 compose 文件）
-	- 数据卷：持久化数据库数据（如 `./mysql_data:/var/lib/mysql`）
+	- 数据卷：由当前 Compose 项目管理的命名卷，持久化数据库数据
 	- 初始化脚本：`docker/init-db.sql`（仅在首次创建卷时执行）
 	- 常见 env：`MYSQL_ROOT_PASSWORD`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE`
 
@@ -146,8 +145,9 @@ docker compose up -d --build
 	- 依赖：MySQL 与 Redis 服务，使用 compose 内服务名或环境变量进行连接
 	- profile：可通过 `SPRING_PROFILES_ACTIVE=dev` 或对应 `application-*.yml` 管理运行时配置
 
-- `flashtrade-web`（管理后台， 可选）
+- `flashtrade-admin`（Vue 管理后台）
 	- 用于本地调试管理界面；生产环境一般构建后将静态文件部署到后端静态目录
+	- 本地端口：`5174`
 
 - `flashtrade-mock`（模拟服务）
 	- 模拟券商或外部 API，用于离线开发与集成测试
@@ -160,30 +160,21 @@ docker compose up -d --build
 常用命令示例：
 
 ```bash
-# 启动依赖服务（MySQL + Redis）
-cd flash-trade-api/docker
-docker compose up -d
-
-# 构建并启动包含后端的完整环境
+# 从仓库根目录启动完整环境
 docker compose up -d --build
 
 # 查看某个服务日志
 docker compose logs -f flashtrade-api
 
-# 停止并删除容器和卷（注意：会删除数据卷）
-docker compose down -v
+# 停止并删除容器（保留数据卷）
+docker compose down
 ```
 
-如果需要重新执行初始化脚本（例如 `init-db.sql`），请先删除卷再重建：
-
-```bash
-docker compose down -v
-docker compose up -d --build
-```
+Compose 会在首次启动时自动创建 MySQL 和 Redis 数据卷；普通 `docker compose down` 会保留它们。**不要运行 `docker compose down -v`**，该命令会删除这些卷及其中的数据。数据卷不是备份；重要数据应另行备份。
 
 安全与部署注意事项：
 
-- 开发环境可以使用 `docker/.env` 或 `docker/secrets` 存放明文密码，但**切勿**将这些文件提交到 Git。
+- 开发环境可在 `flash-trade-api/docker/.env` 或 `flash-trade-api/docker/secrets/` 放置本地 Secret，但**切勿**将这些文件提交到 Git。
 - 生产环境请使用云提供商或 Kubernetes Secret 进行密钥管理，并禁止自动执行本地 `init-db.sql` 以避免误覆盖数据。
 - 如果你希望在容器中直接构建并托管前端，可在 `flash-trade-web` 构建后将 `dist/` 内容复制到 `flash-trade-api/src/main/resources/static/admin`，或在 compose 中添加静态服务器服务。
 

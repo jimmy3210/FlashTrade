@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
 class TradeControllerTest {
 
     private static final String USERNAME = "trader";
-    private static final String ACCOUNT_ID = "account-1";
+    private static final Long ACCOUNT_ID = 101L;
 
     @Mock
     private TradeExecutionService tradeExecutionService;

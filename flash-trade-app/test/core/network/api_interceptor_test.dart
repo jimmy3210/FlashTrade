@@ -403,6 +403,69 @@ void main() {
     );
 
     test(
+      'retries logout once with the refreshed access and refresh tokens',
+      () async {
+        storedTokens['flash_trade_access_token'] = 'expired-access-token';
+        storedTokens['flash_trade_refresh_token'] = 'valid-refresh-token';
+        final requestAuthorizationHeaders = <String?>[];
+        final requestBodies = <Map<String, dynamic>>[];
+        var refreshRequestCount = 0;
+        var logoutRequestCount = 0;
+
+        final refreshDio = Dio()
+          ..httpClientAdapter = _CallbackAdapter((options) async {
+            refreshRequestCount++;
+            return _jsonResponse({
+              'code': 'SUCCESS',
+              'message': 'ok',
+              'data': {
+                'accessToken': 'new-access-token',
+                'refreshToken': 'new-refresh-token',
+              },
+            });
+          });
+        final dio = Dio(BaseOptions(baseUrl: ApiConstants.baseUrl));
+        dio.httpClientAdapter = _CallbackAdapter((options) async {
+          logoutRequestCount++;
+          requestAuthorizationHeaders.add(
+            options.headers['Authorization'] as String?,
+          );
+          requestBodies.add(Map<String, dynamic>.from(options.data as Map));
+          if (logoutRequestCount == 1) {
+            return _jsonResponse({
+              'code': 'UNAUTHORIZED',
+              'message': 'access token expired',
+              'data': {'fieldErrors': [], 'traceId': 'trace-logout'},
+            }, statusCode: 401);
+          }
+          return _jsonResponse({
+            'code': 'SUCCESS',
+            'message': 'ok',
+            'data': null,
+          });
+        });
+        dio.interceptors.add(ApiInterceptor(dio, refreshDio: refreshDio));
+
+        final response = await dio.post(
+          ApiConstants.logout,
+          data: {'refreshToken': 'valid-refresh-token'},
+        );
+
+        expect(response.data, isNull);
+        expect(logoutRequestCount, 2);
+        expect(refreshRequestCount, 1);
+        expect(requestAuthorizationHeaders, [
+          'Bearer expired-access-token',
+          'Bearer new-access-token',
+        ]);
+        expect(requestBodies, [
+          {'refreshToken': 'valid-refresh-token'},
+          {'refreshToken': 'new-refresh-token'},
+        ]);
+      },
+    );
+
+    test(
       'does not automatically retry order submissions after refresh',
       () async {
         storedTokens['flash_trade_access_token'] = 'expired-access-token';

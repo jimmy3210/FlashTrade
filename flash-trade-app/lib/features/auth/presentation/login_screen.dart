@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:window_manager/window_manager.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/storage/secure_storage.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/tech_background.dart';
 import '../domain/auth_state.dart';
@@ -24,6 +25,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _rememberUsername = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRememberedUsername();
+  }
+
+  Future<void> _loadRememberedUsername() async {
+    final username = await SecureStorageService.getRememberedUsername();
+    if (!mounted || username == null || username.isEmpty) return;
+    setState(() {
+      _usernameController.text = username;
+      _rememberUsername = true;
+    });
+  }
 
   @override
   void dispose() {
@@ -34,9 +51,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
+    final username = _usernameController.text.trim();
+    if (_rememberUsername) {
+      await SecureStorageService.saveRememberedUsername(username);
+    } else {
+      await SecureStorageService.clearRememberedUsername();
+    }
     await ref
         .read(authProvider.notifier)
-        .login(_usernameController.text.trim(), _passwordController.text);
+        .login(username, _passwordController.text);
   }
 
   Future<void> _exitApp() async {
@@ -53,6 +76,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final isLoading = ref.watch(authProvider).isLoading;
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
     ref.listen<AsyncValue<AuthState>>(authProvider, (_, next) {
       next.whenOrNull(
@@ -77,22 +102,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       body: Stack(
         children: [
           const Positioned.fill(child: TechBackground()),
-          Positioned(
-            top: 16,
-            right: 16,
-            child: IconButton(
-              onPressed: _exitApp,
-              tooltip: '退出',
-              icon: const Icon(Icons.close, color: AppColors.textPrimary),
-              style: IconButton.styleFrom(
-                backgroundColor: AppColors.cardBg.withValues(alpha: 0.7),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  side: const BorderSide(color: AppColors.border),
+          if (!isDesktop)
+            Positioned(
+              top: 16,
+              right: 16,
+              child: IconButton(
+                onPressed: _exitApp,
+                tooltip: '退出',
+                icon: const Icon(Icons.close, color: AppColors.textPrimary),
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.cardBg.withValues(alpha: 0.7),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    side: const BorderSide(color: AppColors.border),
+                  ),
                 ),
               ),
             ),
-          ),
           SafeArea(
             child: Center(
               child: ConstrainedBox(
@@ -202,7 +228,43 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ? l10n.loginErrorEmpty
                                   : null,
                             ),
-                            const SizedBox(height: 28),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: InkWell(
+                                onTap: () => setState(
+                                  () => _rememberUsername = !_rememberUsername,
+                                ),
+                                borderRadius: BorderRadius.circular(4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Checkbox(
+                                      value: _rememberUsername,
+                                      onChanged: (value) => setState(
+                                        () =>
+                                            _rememberUsername = value ?? false,
+                                      ),
+                                      activeColor: AppColors.accent,
+                                      side: const BorderSide(
+                                        color: AppColors.textSecondary,
+                                      ),
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    Text(
+                                      l10n.loginRememberUsername,
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             SizedBox(
                               height: 52,
                               child: ElevatedButton(

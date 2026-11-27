@@ -10,7 +10,7 @@ const apiProxy = () => ({
 export default defineConfig(() => {
   return {
     plugins: [vue()],
-    base: '/quicktrade/admin/',
+    base: '/flashtrade/admin/',
 
     resolve: {
       alias: {

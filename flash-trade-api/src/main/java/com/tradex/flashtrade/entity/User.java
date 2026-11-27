@@ -21,7 +21,7 @@ public class User {
     @Column(nullable = false, length = 20)
     private Role role;
 
-    @Column(name = "company_id")
+    @Column(name = "company_id", nullable = false)
     private Long companyId;
 
     @Column(nullable = false)

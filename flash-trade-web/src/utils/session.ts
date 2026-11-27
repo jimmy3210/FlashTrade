@@ -15,7 +15,6 @@ const refreshPath = '/api/v1/auth/web/refresh'
 const logoutPath = '/api/v1/auth/web/logout'
 
 let accessToken: string | null = null
-let csrfInitialized = false
 let refreshInFlight: Promise<string> | null = null
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -48,9 +47,7 @@ const getAccessTokenFromResponse = (response: AxiosResponse<unknown>): string =>
 }
 
 const ensureCsrfCookie = async (): Promise<void> => {
-    if (csrfInitialized) return
     unwrapResponse(await webAuthClient.get(csrfPath))
-    csrfInitialized = true
 }
 
 export const getAccessToken = (): string | null => accessToken
@@ -115,6 +112,5 @@ export const revokeCurrentSession = async (): Promise<void> => {
         }
     } finally {
         clearAccessToken()
-        csrfInitialized = false
     }
 }

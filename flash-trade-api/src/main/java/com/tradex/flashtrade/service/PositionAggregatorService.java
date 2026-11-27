@@ -1,12 +1,14 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.dto.portfolio.PositionView;
+import com.tradex.flashtrade.dto.portfolio.OrderResponse;
+import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.entity.Order;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
+import com.tradex.flashtrade.entity.PositionEffect;
 import com.tradex.flashtrade.entity.Trade;
 import com.tradex.flashtrade.repository.OrderRepository;
-import com.tradex.flashtrade.repository.PositionRepository;
 import com.tradex.flashtrade.repository.TradeRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,12 +32,12 @@ import java.util.stream.Collectors;
  * <h3>计算规则</h3>
  * <ul>
  *   <li>netQuantity = Σ BUY成交量 - Σ SELL成交量</li>
- *   <li>avgCost = Σ(BUY价×BUY量) / Σ BUY量（全量加权平均）</li>
- *   <li>realizedPnl = Σ(SELL价×SELL量) - Σ SELL量 × avgCost</li>
+ *   <li>avgCost = 当前方向开仓成交金额 / 当前方向开仓成交量</li>
+ *   <li>realizedPnl = 按当前净仓方向估算的平仓盈亏</li>
  *   <li>unrealizedPnl = (lastPrice - avgCost) × netQuantity</li>
  *   <li>totalQuantity = Σ 所有成交量（BUY + SELL，用于手续费统计）</li>
  *   <li>pendingBuy / pendingSell 来自 OPEN 状态委托</li>
- *   <li>availableQuantity = max(0, netQuantity - pendingSell)</li>
+ *   <li>availableQuantity = max(0, |netQuantity| - 未成交平仓量)</li>
  *   <li>隔夜持仓的浮动盈亏按当前市价实时重算，不累加历史</li>
  * </ul>
  */
@@ -49,16 +51,13 @@ public class PositionAggregatorService {
 
     private final TradeRepository    tradeRepository;
     private final OrderRepository    orderRepository;
-    private final PositionRepository positionRepository;
     private final MarketDataService  marketDataService;
 
     public PositionAggregatorService(TradeRepository tradeRepository,
                                      OrderRepository orderRepository,
-                                     PositionRepository positionRepository,
                                      MarketDataService marketDataService) {
         this.tradeRepository    = tradeRepository;
         this.orderRepository    = orderRepository;
-        this.positionRepository = positionRepository;
         this.marketDataService  = marketDataService;
     }
 
@@ -85,6 +84,92 @@ public class PositionAggregatorService {
     public List<PositionView> aggregateByAccount(Long userId, String accountId) {
         List<Trade> trades = tradeRepository.findByUserIdAndAccountIdOrderByTradedAtAsc(userId, accountId);
         return buildViews(userId, accountId, trades);
+    }
+
+    public List<PositionView> aggregateLive(
+            Long userId,
+            String accountId,
+            List<PositionResponse> livePositions,
+            List<OrderResponse> liveOrders) {
+        Map<String, PositionView> historicalBySymbol = aggregateByAccount(userId, accountId).stream()
+                .collect(Collectors.toMap(PositionView::getSymbol, view -> view, (first, ignored) -> first));
+        Map<String, List<OrderResponse>> activeOrdersBySymbol = liveOrders.stream()
+                .filter(order -> OPEN_STATUSES.contains(order.getStatus()))
+                .collect(Collectors.groupingBy(OrderResponse::getSymbol));
+
+        List<PositionView> result = new ArrayList<>();
+        for (PositionResponse position : livePositions) {
+            PositionView view = historicalBySymbol.get(position.getSymbol());
+            if (view == null) {
+                view = new PositionView();
+                view.setAccountId(accountId);
+                view.setSymbol(position.getSymbol());
+                view.setTotalQuantity(BigDecimal.ZERO);
+                view.setRealizedPnl(BigDecimal.ZERO);
+            }
+
+            BigDecimal quantity = position.getQuantity();
+            BigDecimal averageCost = position.getAverageCost() != null
+                    ? position.getAverageCost()
+                    : view.getAvgCost() == null ? BigDecimal.ZERO : view.getAvgCost();
+
+            BigDecimal pendingBuy = BigDecimal.ZERO;
+            BigDecimal pendingSell = BigDecimal.ZERO;
+            BigDecimal pendingClosingQuantity = BigDecimal.ZERO;
+            for (OrderResponse order : activeOrdersBySymbol.getOrDefault(position.getSymbol(), List.of())) {
+                BigDecimal orderQuantity = order.getQuantity();
+                if (order.getSide() == OrderSide.BUY) {
+                    pendingBuy = pendingBuy.add(orderQuantity);
+                } else {
+                    pendingSell = pendingSell.add(orderQuantity);
+                }
+                boolean closesLong = quantity.signum() > 0
+                        && order.getPositionEffect() == PositionEffect.CLOSE
+                        && order.getSide() == OrderSide.SELL;
+                boolean closesShort = quantity.signum() < 0
+                        && order.getPositionEffect() == PositionEffect.CLOSE
+                        && order.getSide() == OrderSide.BUY;
+                if (closesLong || closesShort) {
+                    pendingClosingQuantity = pendingClosingQuantity.add(orderQuantity);
+                }
+            }
+
+            BigDecimal lastPrice = marketDataService.getLastPrice(position.getSymbol());
+            if (lastPrice == null || lastPrice.signum() <= 0) {
+                lastPrice = position.getCurrentPrice() != null
+                        ? position.getCurrentPrice()
+                        : averageCost;
+            }
+            BigDecimal unrealizedPnl = position.getUnrealizedPnl() != null
+                    ? position.getUnrealizedPnl()
+                    : lastPrice.subtract(averageCost).multiply(quantity);
+            BigDecimal realizedPnl = view.getRealizedPnl() == null
+                    ? BigDecimal.ZERO
+                    : view.getRealizedPnl();
+            BigDecimal marketValue = position.getMarketValue() != null
+                    ? position.getMarketValue()
+                    : lastPrice.multiply(quantity);
+
+            view.setAccountId(accountId);
+            view.setBrokerName(position.getBrokerName());
+            view.setSymbol(position.getSymbol());
+            view.setNetQuantity(quantity);
+            view.setPendingBuy(pendingBuy);
+            view.setPendingSell(pendingSell);
+            view.setAvailableQuantity(quantity.abs().subtract(pendingClosingQuantity).max(BigDecimal.ZERO));
+            view.setAvgCost(averageCost.setScale(4, RoundingMode.HALF_UP));
+            view.setRealizedPnl(realizedPnl.setScale(4, RoundingMode.HALF_UP));
+            view.setUnrealizedPnl(unrealizedPnl.setScale(4, RoundingMode.HALF_UP));
+            view.setTotalPnl(realizedPnl.add(unrealizedPnl).setScale(4, RoundingMode.HALF_UP));
+            view.setLastPrice(lastPrice.setScale(4, RoundingMode.HALF_UP));
+            view.setMarketValue(marketValue.setScale(4, RoundingMode.HALF_UP));
+            view.setCostValue(averageCost.multiply(quantity.abs()).setScale(4, RoundingMode.HALF_UP));
+            view.setUpdateTime(System.currentTimeMillis());
+            result.add(view);
+        }
+
+        result.sort((first, second) -> first.getSymbol().compareTo(second.getSymbol()));
+        return result;
     }
 
     // -------------------------------------------------------------------------
@@ -117,11 +202,11 @@ public class PositionAggregatorService {
             BigDecimal totalBuyQty     = BigDecimal.ZERO;
             BigDecimal totalSellAmount = BigDecimal.ZERO;
             BigDecimal totalSellQty    = BigDecimal.ZERO;
-            int        totalQuantity   = 0;
+            BigDecimal totalQuantity   = BigDecimal.ZERO;
 
             for (Trade t : symbolTrades) {
                 BigDecimal qty = t.getQuantity().abs();
-                totalQuantity += qty.intValue();
+                totalQuantity = totalQuantity.add(qty);
 
                 if (t.getSide() == OrderSide.BUY) {
                     totalBuyQty    = totalBuyQty.add(qty);
@@ -132,60 +217,66 @@ public class PositionAggregatorService {
                 }
             }
 
-            // avgCost = Σ(BUY价×BUY量) / Σ BUY量
-            BigDecimal avgCost = totalBuyQty.compareTo(BigDecimal.ZERO) > 0
-                    ? totalBuyAmount.divide(totalBuyQty, 4, RoundingMode.HALF_UP)
+            // netQuantity = BUY量 - SELL量
+            BigDecimal netQuantity = totalBuyQty.subtract(totalSellQty);
+            BigDecimal costQuantity = netQuantity.signum() < 0 ? totalSellQty : totalBuyQty;
+            BigDecimal costAmount = netQuantity.signum() < 0 ? totalSellAmount : totalBuyAmount;
+            BigDecimal avgCost = costQuantity.compareTo(BigDecimal.ZERO) > 0
+                    ? costAmount.divide(costQuantity, 4, RoundingMode.HALF_UP)
                     : BigDecimal.ZERO;
 
-            // netQuantity = BUY量 - SELL量
-            int netQuantity = totalBuyQty.subtract(totalSellQty).intValue();
-
-            // realizedPnl = Σ SELL成交额 - Σ SELL量 × avgCost
-            BigDecimal realizedPnl = totalSellAmount.subtract(
-                    totalSellQty.multiply(avgCost));
+            BigDecimal realizedPnl = netQuantity.signum() < 0
+                    ? totalBuyQty.multiply(avgCost).subtract(totalBuyAmount)
+                    : totalSellAmount.subtract(totalSellQty.multiply(avgCost));
 
             // 获取未成交委托
-            int pendingBuy  = 0;
-            int pendingSell = 0;
+            BigDecimal pendingBuy  = BigDecimal.ZERO;
+            BigDecimal pendingSell = BigDecimal.ZERO;
+            BigDecimal pendingClosingQuantity = BigDecimal.ZERO;
             try {
                 List<Order> openOrders = orderRepository
                         .findByUserIdAndAccountIdAndStatusInOrderByCreatedAtDesc(
                                 userId, accountId, OPEN_STATUSES);
                 for (Order o : openOrders) {
                     if (!symbol.equals(o.getSymbol())) continue;
-                    int qty = o.getQuantity().intValue();
-                    if (o.getSide() == OrderSide.BUY)  pendingBuy  += qty;
-                    else                               pendingSell += qty;
+                    BigDecimal qty = o.getQuantity();
+                    if (o.getSide() == OrderSide.BUY)  pendingBuy  = pendingBuy.add(qty);
+                    else                               pendingSell = pendingSell.add(qty);
+                    boolean closesLong = netQuantity.signum() > 0
+                            && o.getPositionEffect() == PositionEffect.CLOSE
+                            && o.getSide() == OrderSide.SELL;
+                    boolean closesShort = netQuantity.signum() < 0
+                            && o.getPositionEffect() == PositionEffect.CLOSE
+                            && o.getSide() == OrderSide.BUY;
+                    if (closesLong || closesShort) {
+                        pendingClosingQuantity = pendingClosingQuantity.add(qty);
+                    }
                 }
             } catch (Exception e) {
                 log.warn("查询未成交委托失败 userId={} accountId={} symbol={}: {}",
                          userId, accountId, symbol, e.getMessage());
             }
 
-            int availableQuantity = Math.max(0, netQuantity - pendingSell);
+            BigDecimal availableQuantity = netQuantity.abs()
+                    .subtract(pendingClosingQuantity)
+                    .max(BigDecimal.ZERO);
 
-            // 获取最新市场价：优先 Redis 行情，fallback 到 positions 表 currentPrice
+            // 获取最新市场价；行情缺失时以成本价作为估算基准。
             BigDecimal lastPrice = marketDataService.getLastPrice(symbol);
             if (lastPrice == null || lastPrice.compareTo(BigDecimal.ZERO) == 0) {
-                lastPrice = positionRepository
-                        .findByUserIdAndAccountIdAndSymbolOrderBySymbolAsc(userId, accountId, symbol)
-                        .stream()
-                        .findFirst()
-                        .map(p -> p.getCurrentPrice())
-                        .filter(p -> p != null && p.compareTo(BigDecimal.ZERO) > 0)
-                        .orElse(avgCost);  // 最终 fallback：用成本价
+                lastPrice = avgCost;
             }
 
             // unrealizedPnl = (lastPrice - avgCost) × netQuantity（不累加历史）
             BigDecimal unrealizedPnl = BigDecimal.ZERO;
-            if (netQuantity > 0 && lastPrice.compareTo(BigDecimal.ZERO) > 0) {
+            if (netQuantity.signum() != 0 && lastPrice.compareTo(BigDecimal.ZERO) > 0) {
                 unrealizedPnl = lastPrice.subtract(avgCost)
-                        .multiply(BigDecimal.valueOf(netQuantity));
+                        .multiply(netQuantity);
             }
 
             BigDecimal totalPnl   = realizedPnl.add(unrealizedPnl);
-            BigDecimal marketValue = lastPrice.multiply(BigDecimal.valueOf(Math.max(0, netQuantity)));
-            BigDecimal costValue   = avgCost.multiply(BigDecimal.valueOf(Math.max(0, netQuantity)));
+            BigDecimal marketValue = lastPrice.multiply(netQuantity);
+            BigDecimal costValue   = avgCost.multiply(netQuantity.abs());
 
             // 获取 brokerName（从任意一笔成交记录取）
             String brokerName = symbolTrades.isEmpty() ? "" : symbolTrades.get(0).getBrokerName();

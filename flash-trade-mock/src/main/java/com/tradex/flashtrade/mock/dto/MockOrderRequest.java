@@ -1,13 +1,15 @@
 package com.tradex.flashtrade.mock.dto;
 
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
 
 public record MockOrderRequest(
         @NotBlank String symbol,
-        @NotBlank String side,
-        @NotBlank String orderType,
-        @Positive int quantity,
-        Double limitPrice
+        @NotBlank @Pattern(regexp = "BUY|SELL", message = "must be BUY or SELL") String side,
+        @NotBlank @Pattern(regexp = "MARKET|LIMIT", message = "must be MARKET or LIMIT") String orderType,
+        @Min(value = 1, message = "must be at least 1") int quantity,
+        @DecimalMin(value = "0.01", message = "must be at least 0.01") Double limitPrice
 ) {
 }

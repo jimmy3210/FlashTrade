@@ -13,6 +13,10 @@ public interface BrokerMockStrategy {
 
     boolean supports(String brokerName);
 
+    default boolean isFallback() {
+        return false;
+    }
+
     List<MockPosition> getPositions(String accountId);
 
     List<MockOrderResponse> getOrders(String accountId);

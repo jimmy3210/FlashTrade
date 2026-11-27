@@ -41,6 +41,10 @@ public class LoginLog {
     
     @Column(name = "user_id")
     private Long userId;
+
+    @Column(name = "identity_type", nullable = false, length = 16)
+    @Builder.Default
+    private String identityType = "UNKNOWN";
     
     @Column(name = "login_status", nullable = false, length = 20)
     private String loginStatus;

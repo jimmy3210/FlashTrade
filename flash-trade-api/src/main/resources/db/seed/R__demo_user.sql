@@ -18,20 +18,13 @@ WHERE NOT EXISTS (
     SELECT 1 FROM t_group WHERE company_id = @company_id AND name = 'Management Group'
 );
 
-INSERT INTO users (username, password_hash, role, enabled)
-SELECT 'ft_x7pL2mK9', '$2b$12$nU8udV8VODIgiE/WYeoEbOaCa63GksEtyuBgwQLkofEQygha1pJJS', 'ROLE_ADMIN', 1
+INSERT INTO admin_users (username, password_hash, role, company_id, enabled)
+SELECT 'ft_x7pL2mK9', '$2b$12$nU8udV8VODIgiE/WYeoEbOaCa63GksEtyuBgwQLkofEQygha1pJJS', 'ROLE_ADMIN', @company_id, 1
 WHERE NOT EXISTS (
-    SELECT 1 FROM users WHERE username = 'ft_x7pL2mK9'
+    SELECT 1 FROM admin_users WHERE username = 'ft_x7pL2mK9'
 );
 
-UPDATE users
-SET password_hash = '$2b$12$nU8udV8VODIgiE/WYeoEbOaCa63GksEtyuBgwQLkofEQygha1pJJS',
-    role = 'ROLE_ADMIN',
-    enabled = 1,
-    updated_at = NOW()
-WHERE username = 'ft_x7pL2mK9';
-
-UPDATE users
+UPDATE admin_users
 SET enabled = 0,
     updated_at = NOW()
 WHERE username = 'admin';

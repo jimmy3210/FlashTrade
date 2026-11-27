@@ -52,7 +52,7 @@ __VLS_asFunctionalElement1(__VLS_intrinsics.div, __VLS_intrinsics.div)({
 __VLS_asFunctionalElement1(__VLS_intrinsics.img)({
     ...{ class: "logo" },
     src: "@/assets/daiwa.png",
-    alt: "QuickTrade Logo",
+    alt: "FlashTrade Logo",
 });
 /** @type {__VLS_StyleScopedClasses['logo']} */ ;
 __VLS_asFunctionalElement1(__VLS_intrinsics.h2, __VLS_intrinsics.h2)({

@@ -8,40 +8,34 @@
           {{ logoutLoading ? '正在退出…' : '退出' }}
         </button>
       </div>
-      <nav aria-label="管理导航">
+      <nav class="sidebar-nav" aria-label="管理导航">
         <ul class="nav-list">
-          <li>
-            <router-link to="/dashboard/overview" class="nav-link">运营概览</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/positions" class="nav-link">在仓管理</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/orders" class="nav-link">订单管理</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/users" class="nav-link">用户管理</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/companies" class="nav-link">公司管理</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/broker-accounts" class="nav-link">券商账户</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/user-broker-binding" class="nav-link">账户绑定</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/brokers" class="nav-link">券商配置</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/risk" class="nav-link">账户风控</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/audit-logs" class="nav-link">审计日志</router-link>
-          </li>
-          <li>
-            <router-link to="/dashboard/scope-mappings" class="nav-link">Scope 映射</router-link>
+          <li v-for="section in navSections" :key="section.id" class="nav-section">
+            <button
+              type="button"
+              class="nav-section-toggle"
+              :aria-controls="`nav-${section.id}`"
+              :aria-expanded="!collapsedSections[section.id]"
+              @click="toggleSection(section.id)"
+            >
+              <span>{{ section.label }}</span>
+              <span
+                class="nav-chevron"
+                :class="{ 'is-expanded': !collapsedSections[section.id] }"
+                aria-hidden="true"
+              >
+                ⌄
+              </span>
+            </button>
+            <ul
+              :id="`nav-${section.id}`"
+              v-show="!collapsedSections[section.id]"
+              class="nav-sublist"
+            >
+              <li v-for="item in section.items" :key="item.to">
+                <router-link :to="item.to" class="nav-link">{{ item.label }}</router-link>
+              </li>
+            </ul>
           </li>
         </ul>
       </nav>
@@ -60,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { revokeCurrentSession } from "@/utils/session";
@@ -68,6 +62,74 @@ import { revokeCurrentSession } from "@/utils/session";
 const router = useRouter();
 const route = useRoute();
 const logoutLoading = ref(false);
+
+const navSections = [
+  {
+    id: "workspace",
+    label: "工作台",
+    items: [{ to: "/dashboard/overview", label: "运营概览" }]
+  },
+  {
+    id: "trading",
+    label: "交易管理",
+    items: [
+      { to: "/dashboard/positions", label: "在仓管理" },
+      { to: "/dashboard/orders", label: "订单管理" }
+    ]
+  },
+  {
+    id: "organization",
+    label: "用户与组织",
+    items: [
+      { to: "/dashboard/users", label: "用户管理" },
+      { to: "/dashboard/companies", label: "公司管理" }
+    ]
+  },
+  {
+    id: "brokers",
+    label: "券商与账户",
+    items: [
+      { to: "/dashboard/broker-accounts", label: "券商账户" },
+      { to: "/dashboard/user-broker-binding", label: "账户绑定" },
+      { to: "/dashboard/brokers", label: "券商配置" }
+    ]
+  },
+  {
+    id: "risk-audit",
+    label: "风控与审计",
+    items: [
+      { to: "/dashboard/risk", label: "账户风控" },
+      { to: "/dashboard/audit-logs", label: "审计日志" }
+    ]
+  }
+];
+
+const sectionForPath = (path: string) =>
+  navSections.find((section) =>
+    section.items.some((item) => path === item.to || path.startsWith(`${item.to}/`))
+  );
+const collapsedSections = reactive<Record<string, boolean>>(
+  Object.fromEntries(
+    navSections.map((section) => [
+      section.id,
+      !section.items.some(
+        (item) => route.path === item.to || route.path.startsWith(`${item.to}/`)
+      )
+    ])
+  )
+);
+
+const toggleSection = (sectionId: string) => {
+  collapsedSections[sectionId] = !collapsedSections[sectionId];
+};
+
+watch(
+  () => route.path,
+  (path) => {
+    const activeSection = sectionForPath(path);
+    if (activeSection) collapsedSections[activeSection.id] = false;
+  }
+);
 
 // 页面标题
 const pageTitle = computed(() => route.meta.title || "风控管理");
@@ -119,6 +181,13 @@ const logout = async () => {
   margin-bottom: 40px;
 }
 
+.sidebar-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 .sidebar .logo {
   font-size: 24px;
   font-weight: bold;
@@ -145,15 +214,64 @@ const logout = async () => {
 .nav-list {
   list-style: none;
   padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.nav-list li {
-  margin-bottom: 20px;
+.nav-section {
+  margin: 0;
+}
+
+.nav-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 6px;
+  color: #dce5ed;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.3s, color 0.3s;
+}
+
+.nav-section-toggle:hover {
+  background: #34495e;
+  color: #fff;
+}
+
+.nav-section-toggle:focus-visible {
+  outline: 2px solid #42b883;
+  outline-offset: 2px;
+}
+
+.nav-chevron {
+  transition: transform 0.2s ease;
+}
+
+.nav-chevron.is-expanded {
+  transform: rotate(180deg);
+}
+
+.nav-sublist {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0 0 0 12px;
+}
+
+.nav-sublist li {
+  margin: 0 0 4px;
 }
 
 .nav-link {
   display: block;
-  padding: 10px 15px;
+  padding: 9px 12px;
   color: #fff;
   text-decoration: none;
   border-radius: 6px;
@@ -253,26 +371,47 @@ const logout = async () => {
     margin-bottom: 12px;
   }
 
+  .sidebar-nav {
+    flex: none;
+    overflow: visible;
+  }
+
   .sidebar .logo {
     margin: 0;
     font-size: 20px;
   }
 
   .nav-list {
-    display: flex;
-    gap: 6px;
+    flex-direction: column;
+    gap: 4px;
     margin: 0;
-    overflow-x: auto;
-    padding: 0 0 4px;
+    overflow: visible;
+    padding: 0;
   }
 
-  .nav-list li {
-    flex: 0 0 auto;
+  .nav-list > li {
+    position: static;
+    flex: none;
     margin: 0;
+  }
+
+  .nav-section-toggle {
+    width: 100%;
+    padding: 8px 10px;
+  }
+
+  .nav-sublist {
+    position: static;
+    min-width: 0;
+    margin: 4px 0 2px;
+    padding: 0 0 0 12px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
   }
 
   .nav-link {
-    padding: 8px 12px;
+    padding: 9px 12px;
     white-space: nowrap;
   }
 

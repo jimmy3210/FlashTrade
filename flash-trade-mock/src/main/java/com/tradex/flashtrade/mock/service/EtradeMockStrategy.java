@@ -1,19 +1,20 @@
 package com.tradex.flashtrade.mock.service;
 
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
-import com.tradex.flashtrade.mock.dto.MockOrderRequest;
 import com.tradex.flashtrade.mock.dto.MockOrderResponse;
 import com.tradex.flashtrade.mock.dto.MockPosition;
 import com.tradex.flashtrade.mock.dto.MockTrade;
 import com.tradex.flashtrade.mock.dto.MockWatchlistItem;
 
 @Component
-public class EtradeMockStrategy implements BrokerMockStrategy {
+public class EtradeMockStrategy extends AbstractBrokerMockStrategy {
+
+    public EtradeMockStrategy() {
+        super("ETRADE", "etrade-ord-");
+    }
 
     @Override
     public boolean supports(String brokerName) {
@@ -44,14 +45,4 @@ public class EtradeMockStrategy implements BrokerMockStrategy {
                 new MockWatchlistItem("AMZN", "Amazon.com", 188.90, 0.74));
     }
 
-    @Override
-    public MockOrderResponse placeOrder(String accountId, MockOrderRequest request) {
-        return new MockOrderResponse("etrade-ord-" + UUID.randomUUID().toString().substring(0, 8),
-                request.symbol(), request.side(), request.orderType(), request.quantity(), request.limitPrice(), "PENDING");
-    }
-
-    @Override
-    public Map<String, Object> cancelOrder(String accountId, String orderId) {
-        return Map.of("broker", "ETRADE", "status", "CANCELLED", "orderId", orderId);
-    }
 }

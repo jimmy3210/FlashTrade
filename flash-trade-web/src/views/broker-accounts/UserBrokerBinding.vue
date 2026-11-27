@@ -6,7 +6,7 @@
     </div>
 
     <el-alert
-      title="管理端仅允许切换到 SANDBOX 账户。LIVE 账户需通过受控流程管理；前端限制不能替代后端授权与环境保护。"
+      title="绑定后，登录用户的请求将使用该账户配置的 MOCK、SANDBOX 或 LIVE 环境；LIVE 会访问真实券商 API。"
       type="warning"
       show-icon
       :closable="false"
@@ -66,7 +66,7 @@
           <p><strong>账户号：</strong>{{ maskAccount(currentBinding.accountNo) }}</p>
           <p><strong>账户类型：</strong>{{ currentBinding.accountType }}</p>
           <p><strong>API 环境：</strong>
-            <el-tag :type="currentBinding.apiEnvironment === 'SANDBOX' ? 'success' : 'danger'">
+            <el-tag :type="environmentType(currentBinding.apiEnvironment)">
               {{ currentBinding.apiEnvironment }}
             </el-tag>
           </p>
@@ -75,7 +75,7 @@
       </div>
 
       <div v-if="!bindingLoading && !bindingError" class="section">
-        <h3>切换为其他 SANDBOX 账户</h3>
+        <h3>切换为其他已配置环境的账户</h3>
         <el-table
           v-if="availableAccounts.length > 0"
           v-loading="bindingId !== null"
@@ -108,17 +108,17 @@
           <el-table-column prop="status" label="状态" width="110" />
           <el-table-column prop="apiEnvironment" label="API 环境" width="120">
             <template #default="{ row }: { row: BrokerAccount }">
-              <el-tag type="success">{{ row.apiEnvironment }}</el-tag>
+              <el-tag :type="environmentType(row.apiEnvironment)">{{ row.apiEnvironment }}</el-tag>
             </template>
           </el-table-column>
         </el-table>
-        <el-empty v-else description="没有可绑定的 SANDBOX 账户" />
+        <el-empty v-else description="没有可绑定的活跃账户" />
       </div>
 
       <el-alert
         v-if="bindingState === 'unbound' && !bindingLoading && !bindingError"
         title="该用户尚未绑定账户"
-        description="选择一个可用的 SANDBOX 账户进行绑定。"
+        description="选择一个活跃账户绑定；其环境配置将决定后端使用的券商 API 路由。"
         type="info"
         show-icon
         :closable="false"
@@ -170,7 +170,6 @@ const selectedUserName = computed(
 const availableAccounts = computed(() =>
   allAccounts.value.filter(account =>
     account.status === 'ACTIVE'
-    && account.apiEnvironment === 'SANDBOX'
     && (!account.currentBindingUsername || account.currentBindingUsername === selectedUserName.value)
   )
 )
@@ -197,6 +196,12 @@ const isNotFound = (error: unknown) => {
 
 const maskAccount = (accountNo: string) =>
   accountNo.length <= 4 ? '••••' : `${'•'.repeat(Math.min(accountNo.length - 4, 8))}${accountNo.slice(-4)}`
+
+const environmentType = (environment: string) => ({
+  MOCK: 'info',
+  SANDBOX: 'success',
+  LIVE: 'danger'
+}[environment] ?? 'warning')
 
 const loadPage = async () => {
   pageLoading.value = true
@@ -259,11 +264,11 @@ const bindAccount = async (account: BrokerAccount) => {
   const userId = selectedUserId.value
   try {
     await ElMessageBox.confirm(
-      `确认将用户“${selectedUserName.value}”绑定到账户 ${maskAccount(account.accountNo)}？`,
-      '切换 SANDBOX 账户',
+      `确认将用户“${selectedUserName.value}”绑定到 ${account.apiEnvironment} 账户 ${maskAccount(account.accountNo)}？`,
+      account.apiEnvironment === 'LIVE' ? '绑定真实券商账户' : '切换绑定账户',
       {
-        type: 'warning',
-        confirmButtonText: '确认切换',
+        type: account.apiEnvironment === 'LIVE' ? 'error' : 'warning',
+        confirmButtonText: account.apiEnvironment === 'LIVE' ? '确认绑定 LIVE' : '确认切换',
         cancelButtonText: '取消'
       }
     )

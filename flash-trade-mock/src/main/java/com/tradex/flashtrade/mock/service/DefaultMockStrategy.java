@@ -1,22 +1,28 @@
 package com.tradex.flashtrade.mock.service;
 
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
-import com.tradex.flashtrade.mock.dto.MockOrderRequest;
 import com.tradex.flashtrade.mock.dto.MockOrderResponse;
 import com.tradex.flashtrade.mock.dto.MockPosition;
 import com.tradex.flashtrade.mock.dto.MockTrade;
 import com.tradex.flashtrade.mock.dto.MockWatchlistItem;
 
 @Component
-public class DefaultMockStrategy implements BrokerMockStrategy {
+public class DefaultMockStrategy extends AbstractBrokerMockStrategy {
+
+    public DefaultMockStrategy() {
+        super("DEFAULT", "default-ord-");
+    }
 
     @Override
     public boolean supports(String brokerName) {
+        return "DEFAULT".equalsIgnoreCase(brokerName);
+    }
+
+    @Override
+    public boolean isFallback() {
         return true;
     }
 
@@ -40,14 +46,4 @@ public class DefaultMockStrategy implements BrokerMockStrategy {
         return List.of(new MockWatchlistItem("AAPL", "Apple Inc.", 193.26, 1.28));
     }
 
-    @Override
-    public MockOrderResponse placeOrder(String accountId, MockOrderRequest request) {
-        return new MockOrderResponse("default-ord-" + UUID.randomUUID().toString().substring(0, 8),
-                request.symbol(), request.side(), request.orderType(), request.quantity(), request.limitPrice(), "PENDING");
-    }
-
-    @Override
-    public Map<String, Object> cancelOrder(String accountId, String orderId) {
-        return Map.of("broker", "DEFAULT", "status", "CANCELLED", "orderId", orderId);
-    }
 }

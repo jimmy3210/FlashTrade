@@ -37,6 +37,10 @@ public class OperationLog {
     
     @Column(name = "operator_id")
     private Long operatorId;
+
+    @Column(name = "identity_type", nullable = false, length = 16)
+    @Builder.Default
+    private String identityType = "UNKNOWN";
     
     @Column(name = "operator_username", length = 100)
     private String operatorUsername;

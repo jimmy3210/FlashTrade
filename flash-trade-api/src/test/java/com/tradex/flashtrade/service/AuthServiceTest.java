@@ -20,6 +20,8 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import com.tradex.flashtrade.repository.AdminUserRepository;
 
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +39,8 @@ class AuthServiceTest {
     @Mock private TokenBlacklistService   tokenBlacklistService;
     @Mock private LoginRateLimiterService loginRateLimiter;
     @Mock private UserRepository          userRepository;
+    @Mock private AdminUserRepository     adminUserRepository;
+    @Mock private PasswordEncoder         passwordEncoder;
     @Mock private RedisTemplate<String, String> redisTemplate;
     @Mock private ValueOperations<String, String> valueOperations;
 
@@ -64,10 +68,10 @@ class AuthServiceTest {
     void login_success() {
         LoginRequest request = new LoginRequest("trader01", "password123");
 
-        when(authenticationManager.authenticate(any()))
-                .thenReturn(new UsernamePasswordAuthenticationToken("trader01", null));
-        when(jwtTokenProvider.generateAccessToken("trader01")).thenReturn("access-token");
-        when(jwtTokenProvider.generateRefreshToken("trader01")).thenReturn("refresh-token");
+        when(userRepository.findByUsername("trader01")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("password123", "$2a$10$hashed")).thenReturn(true);
+        when(jwtTokenProvider.generateAccessToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("access-token");
+        when(jwtTokenProvider.generateRefreshToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("refresh-token");
         when(jwtTokenProvider.getExpirationMs()).thenReturn(3_600_000L);
 
         LoginResponse response = authService.login(request, "127.0.0.1");
@@ -82,8 +86,8 @@ class AuthServiceTest {
     @DisplayName("登录失败：凭证错误时抛出 INVALID_CREDENTIALS")
     void login_invalidCredentials() {
         LoginRequest request = new LoginRequest("trader01", "wrong-pw");
-        when(authenticationManager.authenticate(any()))
-                .thenThrow(new BadCredentialsException("Bad credentials"));
+        when(userRepository.findByUsername("trader01")).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("wrong-pw", "$2a$10$hashed")).thenReturn(false);
 
         assertThatThrownBy(() -> authService.login(request, "127.0.0.1"))
                 .isInstanceOf(BusinessException.class)
@@ -104,11 +108,13 @@ class AuthServiceTest {
         when(valueOperations.setIfAbsent(anyString(), eq("1"), eq(3L), eq(TimeUnit.SECONDS)))
                 .thenReturn(true);
         when(jwtTokenProvider.validateToken(rt)).thenReturn(true);
+        when(jwtTokenProvider.getAudience(rt)).thenReturn(JwtTokenProvider.TRADER_AUDIENCE);
+        when(jwtTokenProvider.getTokenType(rt)).thenReturn("refresh");
         when(tokenBlacklistService.isBlacklisted(rt)).thenReturn(false);
         when(jwtTokenProvider.getUsernameFromToken(rt)).thenReturn("trader01");
         when(userRepository.findByUsername("trader01")).thenReturn(Optional.of(testUser));
-        when(jwtTokenProvider.generateAccessToken("trader01")).thenReturn("new-access-token");
-        when(jwtTokenProvider.generateRefreshToken("trader01")).thenReturn("new-refresh-token");
+        when(jwtTokenProvider.generateAccessToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("new-access-token");
+        when(jwtTokenProvider.generateRefreshToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("new-refresh-token");
         when(jwtTokenProvider.getExpirationMs()).thenReturn(3_600_000L);
         when(jwtTokenProvider.getRefreshExpirationMs()).thenReturn(604_800_000L);
 
@@ -136,6 +142,8 @@ class AuthServiceTest {
     void refreshToken_blacklisted() {
         String rt = "revoked-token";
         when(jwtTokenProvider.validateToken(rt)).thenReturn(true);
+        when(jwtTokenProvider.getAudience(rt)).thenReturn(JwtTokenProvider.TRADER_AUDIENCE);
+        when(jwtTokenProvider.getTokenType(rt)).thenReturn("refresh");
         when(tokenBlacklistService.isBlacklisted(rt)).thenReturn(true);
 
         assertThatThrownBy(() -> authService.refreshToken(rt))

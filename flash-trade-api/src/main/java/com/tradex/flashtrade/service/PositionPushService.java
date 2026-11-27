@@ -1,14 +1,23 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.dto.portfolio.PositionPushMessage;
+import com.tradex.flashtrade.dto.portfolio.OrderResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionView;
-import com.tradex.flashtrade.repository.PositionRepository;
+import com.tradex.flashtrade.entity.User;
+import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BusinessException;
+import com.tradex.flashtrade.exception.ErrorCode;
+import com.tradex.flashtrade.repository.UserRepository;
 import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.user.SimpUser;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
+import org.springframework.messaging.simp.user.SimpSubscription;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,43 +29,49 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class PositionPushService {
 
-    private static final String POSITION_TOPIC        = "/topic/positions";
-    private static final String PORTFOLIO_TOPIC        = "/topic/portfolio";
+    private static final Logger log = LoggerFactory.getLogger(PositionPushService.class);
+    private static final String POSITION_QUEUE        = "/queue/positions";
+    private static final String PORTFOLIO_QUEUE       = "/queue/portfolio";
     private static final long   DEBOUNCE_DELAY_MS     = 500;
 
-    private final SimpMessagingTemplate                        messagingTemplate;
-    private final PositionRepository                           positionRepository;
-    private final PortfolioService                             portfolioService;
-    private final PositionAggregatorService                    aggregatorService;
-    private final ScheduledExecutorService                     debounceExecutor;
+    private final SimpMessagingTemplate messagingTemplate;
+    private final SimpUserRegistry simpUserRegistry;
+    private final UserRepository userRepository;
+    private final TradeExecutionService tradeExecutionService;
+    private final PositionAggregatorService aggregatorService;
+    private final ScheduledExecutorService debounceExecutor;
     private final ConcurrentHashMap<Long, ScheduledFuture<?>> pendingPush;
 
     public PositionPushService(SimpMessagingTemplate messagingTemplate,
-                                PositionRepository positionRepository,
-                                PortfolioService portfolioService,
-                                PositionAggregatorService aggregatorService) {
-        this.messagingTemplate  = messagingTemplate;
-        this.positionRepository = positionRepository;
-        this.portfolioService   = portfolioService;
-        this.aggregatorService  = aggregatorService;
-        this.debounceExecutor   = Executors.newSingleThreadScheduledExecutor(
+                               SimpUserRegistry simpUserRegistry,
+                               UserRepository userRepository,
+                               TradeExecutionService tradeExecutionService,
+                               PositionAggregatorService aggregatorService) {
+        this.messagingTemplate = messagingTemplate;
+        this.simpUserRegistry = simpUserRegistry;
+        this.userRepository = userRepository;
+        this.tradeExecutionService = tradeExecutionService;
+        this.aggregatorService = aggregatorService;
+        this.debounceExecutor = Executors.newSingleThreadScheduledExecutor(
                 r -> new Thread(r, "position-debounce"));
-        this.pendingPush        = new ConcurrentHashMap<>();
+        this.pendingPush = new ConcurrentHashMap<>();
     }
 
     /**
-     * 每 30 秒将所有持仓广播到 /topic/positions
+     * 每 30 秒只向订阅私有队列的已认证用户推送其绑定账户数据。
      */
     @Scheduled(fixedDelayString = "${app.websocket.push-interval-ms:30000}")
-    @Transactional(readOnly = true)
-    public void broadcastAllPositions() {
-        List<PositionResponse> positions = positionRepository.findAll()
-                .stream()
-                .map(portfolioService::toPositionResponse)
-                .toList();
-
-        if (!positions.isEmpty()) {
-            messagingTemplate.convertAndSend(POSITION_TOPIC, new PositionPushMessage(positions));
+    public void pushLivePositionsToSubscribers() {
+        for (SimpUser simpUser : simpUserRegistry.getUsers()) {
+            boolean subscribed = simpUser.getSessions().stream()
+                    .flatMap(session -> session.getSubscriptions().stream())
+                    .map(SimpSubscription::getDestination)
+                    .anyMatch(destination -> ("/user" + POSITION_QUEUE).equals(destination)
+                            || ("/user" + PORTFOLIO_QUEUE).equals(destination));
+            if (subscribed) {
+                userRepository.findByUsername(simpUser.getName())
+                        .ifPresent(user -> pushPositionsForUser(user.getId()));
+            }
         }
     }
 
@@ -71,25 +86,36 @@ public class PositionPushService {
         }
         ScheduledFuture<?> future = debounceExecutor.schedule(() -> {
             pendingPush.remove(userId);
-            doPush(userId);
+            pushPositionsSafely(userId);
         }, DEBOUNCE_DELAY_MS, TimeUnit.MILLISECONDS);
         pendingPush.put(userId, future);
     }
 
-    @Transactional(readOnly = true)
     public void doPush(Long userId) {
-        List<PositionResponse> positions = positionRepository
-                .findByUserIdOrderBySymbolAsc(userId)
-                .stream()
-                .map(portfolioService::toPositionResponse)
-                .toList();
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RESOURCE_NOT_FOUND, "用户不存在"));
+        List<PositionResponse> positions = tradeExecutionService.getLivePositions(
+                user.getUsername(), null, null);
+        String accountId = tradeExecutionService.getAuthorizedAccountId(user.getUsername(), null);
+        List<OrderResponse> orders = tradeExecutionService.getLiveOrders(user.getUsername());
+        List<PositionView> views = aggregatorService.aggregateLive(
+                userId, accountId, positions, orders);
 
-        messagingTemplate.convertAndSend(POSITION_TOPIC, new PositionPushMessage(positions));
+        messagingTemplate.convertAndSendToUser(
+                user.getUsername(), POSITION_QUEUE, new PositionPushMessage(positions));
+        messagingTemplate.convertAndSendToUser(user.getUsername(), PORTFOLIO_QUEUE, views);
+    }
 
-        // 同时推送聚合资产视图（新增）
-        List<PositionView> views = aggregatorService.aggregate(userId);
-        if (!views.isEmpty()) {
-            messagingTemplate.convertAndSend(PORTFOLIO_TOPIC, views);
+    private void pushPositionsSafely(Long userId) {
+        try {
+            doPush(userId);
+        } catch (BrokerApiException exception) {
+            log.warn("Live position push failed broker={} statusCode={}",
+                    exception.getBrokerName(), exception.getStatusCode());
+        } catch (BusinessException exception) {
+            log.warn("Live position push skipped userId={} errorCode={}",
+                    userId, exception.getErrorCode().getCode());
         }
     }
 

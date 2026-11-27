@@ -3,7 +3,9 @@ package com.tradex.flashtrade.broker.dto;
 import java.math.BigDecimal;
 
 import com.tradex.flashtrade.entity.OrderSide;
+import com.tradex.flashtrade.entity.PositionEffect;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -18,6 +20,10 @@ public class OrderRequest {
 
     @NotNull(message = "买卖方向不能为空")
     private OrderSide side;           // BUY / SELL
+
+    @NotNull(message = "开仓或平仓意图不能为空")
+    @Schema(description = "开平仓意图；所有订单必须明确指定，券商不支持时由后端拒绝", example = "OPEN")
+    private PositionEffect positionEffect;
 
     @NotNull(message = "委托类型不能为空")
     private OrderType orderType;      // MARKET / LIMIT
@@ -40,6 +46,7 @@ public class OrderRequest {
 
     public String     getSymbol()        { return symbol; }
     public OrderSide  getSide()          { return side; }
+    public PositionEffect getPositionEffect() { return positionEffect; }
     public OrderType  getOrderType()     { return orderType; }
     public int        getQuantity()      { return quantity; }
     public BigDecimal getLimitPrice()    { return limitPrice; }
@@ -49,6 +56,7 @@ public class OrderRequest {
 
     public void setSymbol(String v)        { this.symbol = v; }
     public void setSide(OrderSide v)       { this.side = v; }
+    public void setPositionEffect(PositionEffect v) { this.positionEffect = v; }
     public void setOrderType(OrderType v)  { this.orderType = v; }
     public void setQuantity(int v)         { this.quantity = v; }
     public void setLimitPrice(BigDecimal v){ this.limitPrice = v; }

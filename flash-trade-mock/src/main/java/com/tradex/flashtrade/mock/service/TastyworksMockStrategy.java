@@ -1,18 +1,19 @@
 package com.tradex.flashtrade.mock.service;
 
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
-import com.tradex.flashtrade.mock.dto.MockOrderRequest;
 import com.tradex.flashtrade.mock.dto.MockOrderResponse;
 import com.tradex.flashtrade.mock.dto.MockPosition;
 import com.tradex.flashtrade.mock.dto.MockTrade;
 
 @Component
-public class TastyworksMockStrategy implements BrokerMockStrategy {
+public class TastyworksMockStrategy extends AbstractBrokerMockStrategy {
+
+    public TastyworksMockStrategy() {
+        super("TASTYWORKS", "tw-ord-");
+    }
 
     @Override
     public boolean supports(String brokerName) {
@@ -37,14 +38,4 @@ public class TastyworksMockStrategy implements BrokerMockStrategy {
         return List.of(new MockTrade("tw-trd-001", "TSLA", "SELL", 10, 248.00, "2026-07-14T08:15:00"));
     }
 
-    @Override
-    public MockOrderResponse placeOrder(String accountId, MockOrderRequest request) {
-        return new MockOrderResponse("tw-ord-" + UUID.randomUUID().toString().substring(0, 8),
-                request.symbol(), request.side(), request.orderType(), request.quantity(), request.limitPrice(), "PENDING");
-    }
-
-    @Override
-    public Map<String, Object> cancelOrder(String accountId, String orderId) {
-        return Map.of("broker", "TASTYWORKS", "status", "CANCELLED", "orderId", orderId);
-    }
 }

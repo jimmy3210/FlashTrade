@@ -14,7 +14,7 @@
 - SSR、Server Components、API 代理或其他服务端渲染层仅传递展示所需的最小 DTO；不得将服务端密钥、内部配置、其他用户数据或未授权字段放入 HTML、客户端 props、hydration payload、缓存或错误响应。涉及身份的数据须按用户隔离缓存或禁用共享缓存。
 - CORS 只是一项浏览器跨域策略，不是身份认证或 API 授权；生产配置不得使用宽泛来源/凭证组合。使用 Cookie 会话时须设计 CSRF 防护及 SameSite/Secure/HttpOnly 属性；使用 Token 时须控制存储、转发、有效期、刷新和撤销，不能声称 JWT 自带防重放能力。
 - 新增或引入 BFF/SSR 层须评审其令牌传递、请求目标限制、SSRF、CSRF、XSS、缓存隔离、错误脱敏、日志脱敏、依赖与部署边界；不得借此新增数据库直连或复制业务规则。架构选型依据实际威胁模型和团队运维能力，不以框架名称断言安全等级，也不隐含迁移到 Next.js。
-- QuickTrade V1 产品边界与 API、MCP 设计见 [V1 设计文档](../docs/QuickTrade%20V1%E8%AE%BE%E8%AE%A1%E6%96%87%E6%A1%A3%EF%BC%88copliot%E6%95%B4%E7%90%86%EF%BC%89/00-%E7%9B%AE%E5%BD%95%E7%B4%A2%E5%BC%95.md)；按具体任务查看其中的接口、架构及 [MCP 接入设计](../docs/QuickTrade%20V1%E8%AE%BE%E8%AE%A1%E6%96%87%E6%A1%A3%EF%BC%88copliot%E6%95%B4%E7%90%86%EF%BC%89/18-MCP%E6%8E%A5%E5%85%A5%E8%AE%BE%E8%AE%A1.md)。不要将设计文档中的规划误报为已实现能力。
+- FlashTrade V1 产品边界与 API、MCP 设计见 [V1 设计文档](../docs/FlashTrade%20V1%E8%AE%BE%E8%AE%A1%E6%96%87%E6%A1%A3%EF%BC%88copliot%E6%95%B4%E7%90%86%EF%BC%89/00-%E7%9B%AE%E5%BD%95%E7%B4%A2%E5%BC%95.md)；按具体任务查看其中的接口、架构及 [MCP 接入设计](../docs/FlashTrade%20V1%E8%AE%BE%E8%AE%A1%E6%96%87%E6%A1%A3%EF%BC%88copliot%E6%95%B4%E7%90%86%EF%BC%89/18-MCP%E6%8E%A5%E5%85%A5%E8%AE%BE%E8%AE%A1.md)。不要将设计文档中的规划误报为已实现能力。
 
 ## 技术栈与代码规范
 
@@ -22,9 +22,12 @@
 - Flutter 客户端使用 Dart/Flutter、Riverpod、Dio、go_router 和 `flutter_secure_storage`。遵循现有状态管理、路由、API 客户端和本地化方式；不要在 Widget 中复制业务规则或直接访问券商。
 - 管理端使用 Vue 3、TypeScript、Vite 和 Axios。沿用现有组件、路由、API 封装和类型定义；避免无关重构。
 - 修改 Flutter 或 Web 管理端时，遵循 `.github/instructions/flashtrade-frontend.instructions.md`；修改 Java API、服务、持久化或券商 Adapter 时，遵循 `.github/instructions/flashtrade-backend.instructions.md`。这些路径匹配指令与本文件共同生效。
+- 管理端首发保持独立 Vue 3 SPA，不因局部需求迁移到 Next.js/SSR/BFF；只有明确出现公开 SEO 门户，或必须由服务端聚合、裁剪多下游服务且通过 SSRF/CSRF/缓存隔离威胁评审后，才重新评估。
+- Cookie 会话上线前必须逐项确认管理端、API 与代理的站点/域名关系、跨域策略、`SameSite`、`Secure`、Cookie `Domain/Path`、CSRF Cookie 与请求头以及代理重写规则；域名配置不得扩大资源 Scope 或绕过后端授权。
+- Mock 服务不得乐观化失败语义；下单未知、幂等冲突、租户越权、停用账户、超时和限流必须与真实后端共用契约和安全失败语义，不用 200 成功伪装未确认结果。
 - 保持改动聚焦，使用项目已有格式、命名和依赖版本。新增依赖前确认现有能力不足，并同步更新相应依赖清单。
 - API 契约或统一数据模型变更时，检查 Flutter、管理端、MCP/API 客户端以及 mock 服务等相关消费者，并更新直接相关文档和测试。
-- 所有编码任务优先遵守日志/审计、网络攻击防护、数据库最小化与保留、UI 一致性与无障碍原则；按任务同时查阅 [MCP 接入设计](../docs/QuickTrade%20V1%E8%AE%BE%E8%AE%A1%E6%96%87%E6%A1%A3%EF%BC%88copliot%E6%95%B4%E7%90%86%EF%BC%89/18-MCP%E6%8E%A5%E5%85%A5%E8%AE%BE%E8%AE%A1.md)、[全栈产品化实施计划](../docs/FlashTrade%E5%85%A8%E6%A0%88%E4%BA%A7%E5%93%81%E5%8C%96%E5%AE%9E%E6%96%BD%E8%AE%A1%E5%88%92.md) 和 [Web 管理端产品与数据库设计](../docs/Web%E7%AE%A1%E7%90%86%E7%AB%AF%E4%BA%A7%E5%93%81%E5%8A%9F%E8%83%BD%E9%A1%B5%E9%9D%A2%E4%B8%8E%E6%95%B0%E6%8D%AE%E5%BA%93%E8%AE%BE%E8%AE%A1.md)。若范围不涉及其中某方面，应保持既有安全边界，不为遵循而引入无关功能。
+- 所有编码任务优先遵守日志/审计、网络攻击防护、数据库最小化与保留、UI 一致性与无障碍原则；按任务同时查阅 [MCP 接入设计](../docs/FlashTrade%20V1%E8%AE%BE%E8%AE%A1%E6%96%87%E6%A1%A3%EF%BC%88copliot%E6%95%B4%E7%90%86%EF%BC%89/18-MCP%E6%8E%A5%E5%85%A5%E8%AE%BE%E8%AE%A1.md)、[全栈产品化实施计划](../docs/FlashTrade%E5%85%A8%E6%A0%88%E4%BA%A7%E5%93%81%E5%8C%96%E5%AE%9E%E6%96%BD%E8%AE%A1%E5%88%92.md) 和 [Web 管理端产品与数据库设计](../docs/Web%E7%AE%A1%E7%90%86%E7%AB%AF%E4%BA%A7%E5%93%81%E5%8A%9F%E8%83%BD%E9%A1%B5%E9%9D%A2%E4%B8%8E%E6%95%B0%E6%8D%AE%E5%BA%93%E8%AE%BE%E8%AE%A1.md)。若范围不涉及其中某方面，应保持既有安全边界，不为遵循而引入无关功能。
 
 ## 交易安全与禁用行为
 
@@ -57,3 +60,13 @@
 - 管理端：在 `flash-trade-web/` 运行 `npm run build`。
 - 管理端构建脚本会把构建产物复制到 `flash-trade-api/src/main/resources/static/admin`；运行前后检查工作区差异，不要误覆盖或删除已有文件。
 - 文档修改无需运行代码测试；可用 `git diff --check` 检查补丁空白问题。未运行的验证不得声称已通过。
+
+## 依赖安全与定期更新规则
+
+- 定期升级基线以 [系统安全升级与定期更新基线](../docs/系统安全升级与定期更新基线.md) 为准；不得为了追求绝对最新版本而跨越未验证的主版本或破坏 Java 21、Flutter、Vue、MySQL、Redis 和 Flyway 的兼容性。
+- 每周检查 GitHub Advisory、npm、Maven、Pub、Docker 镜像、GitHub Actions 和供应商官方安全公告；每月复查过期依赖，每季度复查 Spring、Java、Node、Flutter、Vue、数据库和协议运行时的支持线。
+- 严重且可能被利用的漏洞在 24 小时内评估；完成影响评估后，在 72 小时内部署或明确记录安全隔离、缓解和延期理由。
+- 高危漏洞应在 7 天内完成升级验证，中低危纳入月度或季度补丁窗口；若中危漏洞暴露面可直接利用，按高危处理。
+- Maven、npm、Flutter 和 Docker 依赖更新必须按模块运行最小充分测试；不得用未验证的安全补丁替代端到端安全验证。
+- Spring Boot、Spring Cloud、SpringDoc、Flyway、QuickFIX/J、JJWT、Riverpod、go_router、Vite、Vue Router 和框架主版本升级应作为独立迁移任务，先在隔离环境验证兼容性与回滚。
+- 更新依赖时同步更新版本清单、锁文件、CI、安全升级文档、操作说明和剩余风险；不得静默跳过失败测试或把设计兼容性误报为已验证安全。

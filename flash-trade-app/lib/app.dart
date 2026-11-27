@@ -1,14 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:window_manager/window_manager.dart';
 import 'core/constants/app_colors.dart';
 import 'features/auth/presentation/login_screen.dart';
 import 'features/auth/presentation/logout_action.dart';
 import 'features/auth/presentation/splash_screen.dart';
 import 'features/desktop/desktop_dashboard.dart';
-import 'features/orders/presentation/orders_screen.dart';
-import 'features/portfolio/presentation/portfolio_screen.dart';
-import 'features/trade/presentation/trade_screen.dart';
+import 'features/trade/presentation/quick_trade_prototype_screen.dart';
+import 'features/trade/presentation/quick_trade_screen.dart';
 import 'l10n/app_localizations.dart';
 
 // ─────────────────────────────────────────
@@ -28,11 +29,14 @@ final _router = GoRouter(
           builder: (_, _) => const DesktopDashboard(),
         ),
         GoRoute(
-          path: '/home/portfolio',
-          builder: (_, _) => const PortfolioScreen(),
+          path: '/home/quick-trade',
+          builder: (_, _) => const QuickTradeScreen(),
         ),
-        GoRoute(path: '/home/trade', builder: (_, _) => const TradeScreen()),
-        GoRoute(path: '/home/orders', builder: (_, _) => const OrdersScreen()),
+        if (kDebugMode)
+          GoRoute(
+            path: '/home/quick-trade-prototype',
+            builder: (_, _) => const QuickTradePrototypeScreen(),
+          ),
       ],
     ),
   ],
@@ -54,6 +58,8 @@ class FlashTradeApp extends StatelessWidget {
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('zh'),
       routerConfig: _router,
+      builder: (context, child) =>
+          _WindowControlsOverlay(child: child ?? const SizedBox.shrink()),
     );
   }
 
@@ -155,6 +161,130 @@ class FlashTradeApp extends StatelessWidget {
   );
 }
 
+class _WindowControlsOverlay extends StatefulWidget {
+  const _WindowControlsOverlay({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_WindowControlsOverlay> createState() => _WindowControlsOverlayState();
+}
+
+class _WindowControlsOverlayState extends State<_WindowControlsOverlay>
+    with WindowListener {
+  static const _desktopPlatforms = {
+    TargetPlatform.windows,
+    TargetPlatform.macOS,
+    TargetPlatform.linux,
+  };
+
+  bool _isMaximized = false;
+
+  bool get _isDesktop =>
+      !kIsWeb && _desktopPlatforms.contains(defaultTargetPlatform);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isDesktop) {
+      windowManager.addListener(this);
+      _loadWindowState();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_isDesktop) windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  Future<void> _loadWindowState() async {
+    final maximized = await windowManager.isMaximized();
+    if (!mounted) return;
+    setState(() => _isMaximized = maximized);
+  }
+
+  Future<void> _toggleMaximize() async {
+    final maximize = !_isMaximized;
+    if (maximize) {
+      await windowManager.maximize();
+    } else {
+      await windowManager.unmaximize();
+    }
+    if (!mounted) return;
+    setState(() => _isMaximized = maximize);
+  }
+
+  @override
+  void onWindowMaximize() {
+    if (mounted) setState(() => _isMaximized = true);
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (mounted) setState(() => _isMaximized = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_isDesktop) return widget.child;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        Positioned(
+          top: 0,
+          right: 0,
+          child: SizedBox(
+            width: 220,
+            height: 110,
+            child: Overlay(
+              initialEntries: [
+                OverlayEntry(
+                  builder: (context) => Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 7),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _HeaderWindowButton(
+                              icon: Icons.remove,
+                              tooltip: '最小化',
+                              onPressed: windowManager.minimize,
+                            ),
+                            const SizedBox(width: 8),
+                            _HeaderWindowButton(
+                              icon: _isMaximized
+                                  ? Icons.filter_none
+                                  : Icons.crop_square,
+                              tooltip: _isMaximized ? '恢复' : '最大化',
+                              onPressed: _toggleMaximize,
+                            ),
+                            const SizedBox(width: 8),
+                            _HeaderWindowButton(
+                              icon: Icons.close,
+                              tooltip: '关闭',
+                              onPressed: windowManager.close,
+                              iconColor: AppColors.loss,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 // ─────────────────────────────────────────
 // メインシェル（ナビゲーション共通）
 // レスポンシブ: 幅 >= 800px → NavigationRail
@@ -167,18 +297,16 @@ class MainShell extends StatelessWidget {
   final Widget child;
 
   int get _currentIndex {
-    if (location.startsWith('/home/portfolio')) return 1;
-    if (location.startsWith('/home/trade')) return 2;
-    if (location.startsWith('/home/orders')) return 3;
+    if (location == '/home/quick-trade-prototype') return 2;
+    if (location.startsWith('/home/quick-trade')) return 1;
     return 0;
   }
 
   void _onTap(BuildContext context, int index) {
-    const routes = [
+    final routes = [
       '/home/dashboard',
-      '/home/portfolio',
-      '/home/trade',
-      '/home/orders',
+      '/home/quick-trade',
+      if (kDebugMode) '/home/quick-trade-prototype',
     ];
     context.go(routes[index]);
   }
@@ -193,29 +321,22 @@ class MainShell extends StatelessWidget {
         label: l10n.navHome,
       ),
       _NavDestination(
-        icon: Icons.pie_chart_outline,
-        activeIcon: Icons.pie_chart,
-        label: l10n.navPortfolio,
+        icon: Icons.bolt_outlined,
+        activeIcon: Icons.bolt,
+        label: '快速交易',
       ),
-      _NavDestination(
-        icon: Icons.add_circle_outline,
-        activeIcon: Icons.add_circle,
-        label: l10n.navTrade,
-      ),
-      _NavDestination(
-        icon: Icons.history_outlined,
-        activeIcon: Icons.history,
-        label: l10n.navOrders,
-      ),
+      if (kDebugMode)
+        const _NavDestination(
+          icon: Icons.dashboard_customize_outlined,
+          activeIcon: Icons.dashboard_customize,
+          label: 'UI 原型',
+        ),
     ];
 
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth >= 800) {
-          // ── デスクトップレイアウト: ダッシュボード専用画面、その他ページ共通侧边栏布局 ──
-          if (location == '/home/dashboard') {
-            return const DesktopDashboard();
-          }
+          // 所有桌面页面共用同一个窗体头和侧栏。
           return _DesktopShell(location: location, child: child);
         } else {
           // ── モバイルレイアウト (iOS / Android) ──
@@ -255,73 +376,295 @@ class _DesktopShell extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     return Scaffold(
       backgroundColor: AppColors.primaryBg,
-      body: Row(
+      body: Column(
         children: [
-          Container(
-            width: 72,
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            decoration: BoxDecoration(
-              color: AppColors.cardBg,
-              border: Border(right: BorderSide(color: AppColors.border)),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          const _DesktopWindowHeader(),
+          Expanded(
+            child: Row(
               children: [
-                Column(
-                  children: [
-                    _DesktopNavButton(
-                      icon: Icons.home,
-                      label: l10n.navHome,
-                      active: _isSelected('/home/dashboard'),
-                      onTap: () => GoRouter.of(context).go('/home/dashboard'),
-                    ),
-                    const SizedBox(height: 12),
-                    _DesktopNavButton(
-                      icon: Icons.pie_chart_outline,
-                      label: l10n.navPortfolio,
-                      active: _isSelected('/home/portfolio'),
-                      onTap: () => GoRouter.of(context).go('/home/portfolio'),
-                    ),
-                    const SizedBox(height: 12),
-                    _DesktopNavButton(
-                      icon: Icons.add_circle_outline,
-                      label: l10n.navTrade,
-                      active: _isSelected('/home/trade'),
-                      onTap: () => GoRouter.of(context).go('/home/trade'),
-                    ),
-                    const SizedBox(height: 12),
-                    _DesktopNavButton(
-                      icon: Icons.history,
-                      label: l10n.navOrders,
-                      active: _isSelected('/home/orders'),
-                      onTap: () => GoRouter.of(context).go('/home/orders'),
-                    ),
-                  ],
+                Container(
+                  width: 64,
+                  margin: const EdgeInsets.all(5),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBg,
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: AppColors.border),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withAlpha(60),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        children: [
+                          _DesktopNavButton(
+                            icon: Icons.home,
+                            label: l10n.navHome,
+                            active: _isSelected('/home/dashboard'),
+                            onTap: () =>
+                                GoRouter.of(context).go('/home/dashboard'),
+                          ),
+                          const SizedBox(height: 12),
+                          _DesktopNavButton(
+                            icon: Icons.bolt_outlined,
+                            label: '快速交易',
+                            active: _isSelected('/home/quick-trade'),
+                            onTap: () =>
+                                GoRouter.of(context).go('/home/quick-trade'),
+                          ),
+                          if (kDebugMode) ...[
+                            const SizedBox(height: 12),
+                            _DesktopNavButton(
+                              icon: Icons.dashboard_customize_outlined,
+                              label: 'UI 原型',
+                              active: _isSelected(
+                                '/home/quick-trade-prototype',
+                              ),
+                              onTap: () => GoRouter.of(
+                                context,
+                              ).go('/home/quick-trade-prototype'),
+                            ),
+                          ],
+                        ],
+                      ),
+                      InkWell(
+                        onTap: () async {
+                          await logoutAndNavigate(context, ref);
+                        },
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppColors.secondaryBg,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(
+                            Icons.logout,
+                            color: AppColors.textSecondary,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                InkWell(
-                  onTap: () async {
-                    await logoutAndNavigate(context, ref);
-                  },
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: AppColors.secondaryBg,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: const Icon(
-                      Icons.logout,
-                      color: AppColors.textSecondary,
-                      size: 22,
-                    ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(5, 12, 12, 12),
+                    child: child,
                   ),
                 ),
               ],
             ),
           ),
-          Expanded(child: child),
         ],
+      ),
+    );
+  }
+}
+
+class _DesktopWindowHeader extends StatelessWidget {
+  const _DesktopWindowHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Material(
+      color: AppColors.cardBg,
+      child: Container(
+        width: double.infinity,
+        height: 48,
+        padding: const EdgeInsets.only(left: 14, right: 0),
+        decoration: BoxDecoration(
+          color: AppColors.cardBg,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: AppColors.border, width: 1),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: Image.asset(
+                'assets/icons/ft_icon.png',
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              l10n.appName,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.bold,
+                fontSize: 18,
+              ),
+            ),
+            const SizedBox(width: 15),
+            SizedBox(
+              width: 220,
+              height: 34,
+              child: TextField(
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13,
+                ),
+                decoration: InputDecoration(
+                  hintText: l10n.desktopSearchStocksHint,
+                  hintStyle: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.search,
+                    size: 20,
+                    color: AppColors.textSecondary,
+                  ),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(
+                    vertical: 6,
+                    horizontal: 10,
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+            _HeaderStatus(label: l10n.desktopMarket, value: '—'),
+            const _HeaderStatusDivider(),
+            _HeaderStatus(label: l10n.desktopBuyingPower, value: '—'),
+            const _HeaderStatusDivider(),
+            _HeaderStatus(label: l10n.desktopCash, value: '—'),
+            Flexible(
+              child: Listener(
+                onPointerDown: (_) => windowManager.startDragging(),
+                child: const SizedBox(width: 200, height: 48),
+              ),
+            ),
+            IconButton(
+              onPressed: null,
+              icon: const Icon(
+                Icons.notifications_none,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const _HeaderStatusDivider(),
+            IconButton(
+              onPressed: null,
+              icon: const Icon(Icons.settings, color: AppColors.textPrimary),
+            ),
+            const _HeaderStatusDivider(),
+            const SizedBox(width: 15),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.secondaryBg,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircleAvatar(
+                    radius: 14,
+                    backgroundColor: AppColors.accent,
+                    child: Icon(
+                      Icons.person,
+                      size: 16,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    l10n.loginUsername,
+                    style: const TextStyle(color: AppColors.textPrimary),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 50),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderStatus extends StatelessWidget {
+  const _HeaderStatus({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 10),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HeaderStatusDivider extends StatelessWidget {
+  const _HeaderStatusDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 1,
+      height: 28,
+      margin: const EdgeInsets.symmetric(horizontal: 12),
+      color: AppColors.border,
+    );
+  }
+}
+
+class _HeaderWindowButton extends StatelessWidget {
+  const _HeaderWindowButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.iconColor = AppColors.textSecondary,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final Future<void> Function() onPressed;
+  final Color iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkResponse(
+        onTap: onPressed,
+        radius: 20,
+        borderRadius: BorderRadius.circular(5),
+        splashColor: AppColors.accent.withValues(alpha: 0.15),
+        child: SizedBox(
+          width: 34,
+          height: 34,
+          child: Icon(icon, size: 18, color: iconColor),
+        ),
       ),
     );
   }

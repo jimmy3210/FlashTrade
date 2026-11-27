@@ -16,7 +16,9 @@ import com.tradex.flashtrade.dto.auth.LoginResponse;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.repository.UserRepository;
+import com.tradex.flashtrade.repository.AdminUserRepository;
 import com.tradex.flashtrade.security.JwtTokenProvider;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 @Service("appAuthService")
 public class AuthService {
@@ -32,6 +34,9 @@ public class AuthService {
     private final TokenBlacklistService tokenBlacklistService;
     private final LoginRateLimiterService loginRateLimiter;
     private final UserRepository userRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AdminUserRepository adminUserRepository;
+    private final PasswordEncoder passwordEncoder;
     private final RedisTemplate<String, String> redisTemplate;
 
     public AuthService(AuthenticationManager authenticationManager,
@@ -39,12 +44,14 @@ public class AuthService {
                        TokenBlacklistService tokenBlacklistService,
                        LoginRateLimiterService loginRateLimiter,
                        UserRepository userRepository,
+                       PasswordEncoder passwordEncoder,
                        RedisTemplate<String, String> redisTemplate) {
         this.authenticationManager = authenticationManager;
         this.jwtTokenProvider      = jwtTokenProvider;
         this.tokenBlacklistService = tokenBlacklistService;
         this.loginRateLimiter      = loginRateLimiter;
         this.userRepository        = userRepository;
+        this.passwordEncoder       = passwordEncoder;
         this.redisTemplate         = redisTemplate;
     }
 
@@ -52,19 +59,20 @@ public class AuthService {
         String username = request.username();
 
         loginRateLimiter.checkLocked(clientIp, username);
-        try {
-            authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(username, request.password())
-            );
-        } catch (AuthenticationException e) {
+        if (passwordEncoder == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "交易用户认证未配置");
+        }
+        var user = userRepository.findByUsername(username).orElse(null);
+        if (user == null || !user.isEnabled()
+                || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             loginRateLimiter.recordFailure(clientIp, username);
-            log.warn("Login authentication failed reason={}", e.getClass().getSimpleName());
+            log.warn("Trader login authentication failed");
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         }
         loginRateLimiter.resetOnSuccess(clientIp, username);
 
-        String accessToken  = jwtTokenProvider.generateAccessToken(request.username());
-        String refreshToken = jwtTokenProvider.generateRefreshToken(request.username());
+        String accessToken  = jwtTokenProvider.generateAccessToken(request.username(), JwtTokenProvider.TRADER_AUDIENCE);
+        String refreshToken = jwtTokenProvider.generateRefreshToken(request.username(), JwtTokenProvider.TRADER_AUDIENCE);
 
         return LoginResponse.builder()
                 .accessToken(accessToken)
@@ -74,9 +82,45 @@ public class AuthService {
                 .build();
     }
 
+    public LoginResponse loginAdmin(LoginRequest request, String clientIp) {
+        if (adminUserRepository == null || passwordEncoder == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "管理员认证未配置");
+        }
+        String username = request.username();
+        loginRateLimiter.checkLocked(clientIp, username);
+        var admin = adminUserRepository.findByUsername(username).orElse(null);
+        if (admin == null || !admin.isEnabled()
+                || !passwordEncoder.matches(request.password(), admin.getPasswordHash())) {
+            loginRateLimiter.recordFailure(clientIp, username);
+            log.warn("Admin login authentication failed");
+            throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
+        }
+        loginRateLimiter.resetOnSuccess(clientIp, username);
+        String accessToken = jwtTokenProvider.generateAccessToken(username, JwtTokenProvider.ADMIN_AUDIENCE);
+        String refreshToken = jwtTokenProvider.generateRefreshToken(username, JwtTokenProvider.ADMIN_AUDIENCE);
+        return LoginResponse.builder()
+                .accessToken(accessToken)
+                .refreshToken(refreshToken)
+                .tokenType("Bearer")
+                .expiresIn(jwtTokenProvider.getExpirationMs() / 1000)
+                .build();
+    }
+
     public LoginResponse refreshToken(String refreshToken) {
+        return refreshTokenForAudience(refreshToken, JwtTokenProvider.TRADER_AUDIENCE);
+    }
+
+    public LoginResponse refreshAdminToken(String refreshToken) {
+        return refreshTokenForAudience(refreshToken, JwtTokenProvider.ADMIN_AUDIENCE);
+    }
+
+    private LoginResponse refreshTokenForAudience(String refreshToken, String audience) {
         if (!jwtTokenProvider.validateToken(refreshToken)) {
             throw new BusinessException(ErrorCode.REFRESH_TOKEN_EXPIRED);
+        }
+        if (!audience.equals(jwtTokenProvider.getAudience(refreshToken))
+                || !"refresh".equals(jwtTokenProvider.getTokenType(refreshToken))) {
+            throw new BusinessException(ErrorCode.TOKEN_INVALID);
         }
         if (tokenBlacklistService.isBlacklisted(refreshToken)) {
             throw new BusinessException(ErrorCode.TOKEN_INVALID);
@@ -92,15 +136,21 @@ public class AuthService {
 
         try {
             String username = jwtTokenProvider.getUsernameFromToken(refreshToken);
-            userRepository.findByUsername(username)
-                    .filter(user -> Boolean.TRUE.equals(user.isEnabled()))
-                    .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
+            if (JwtTokenProvider.ADMIN_AUDIENCE.equals(audience)) {
+                adminUserRepository.findByUsername(username)
+                        .filter(admin -> admin.isEnabled())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
+            } else {
+                userRepository.findByUsername(username)
+                        .filter(user -> user.isEnabled())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
+            }
 
             // 将旧 Refresh Token 立即列入黑名单废除
             tokenBlacklistService.blacklist(refreshToken, jwtTokenProvider.getRefreshExpirationMs());
 
-            String newAccessToken = jwtTokenProvider.generateAccessToken(username);
-            String newRefreshToken = jwtTokenProvider.generateRefreshToken(username);
+            String newAccessToken = jwtTokenProvider.generateAccessToken(username, audience);
+            String newRefreshToken = jwtTokenProvider.generateRefreshToken(username, audience);
             return LoginResponse.builder()
                     .accessToken(newAccessToken)
                     .refreshToken(newRefreshToken)

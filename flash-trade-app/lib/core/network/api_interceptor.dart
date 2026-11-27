@@ -125,11 +125,16 @@ class ApiInterceptor extends Interceptor {
     final responseError = apiError == null
         ? err
         : err.copyWith(message: apiError.message, error: apiError);
+    final errorCode = apiError?.code ?? 'unparsed';
+    final traceId = apiError?.traceId ?? 'unavailable';
     debugPrint(
-      'ApiInterceptor.onError: method=${err.requestOptions.method} path=${err.requestOptions.uri.path} status=${err.response?.statusCode} type=${err.type.name}',
+      'ApiInterceptor.onError: method=${err.requestOptions.method} path=${err.requestOptions.uri.path} status=${err.response?.statusCode} type=${err.type.name} code=$errorCode traceId=$traceId',
     );
     if (err.response?.statusCode == 401 &&
         err.requestOptions.extra[_refreshRetryKey] != true) {
+      final isLogoutRequest =
+          err.requestOptions.method.toUpperCase() == 'POST' &&
+          err.requestOptions.uri.path == ApiConstants.logout;
       try {
         final currentAccessToken = await SecureStorageService.getAccessToken();
         final requestAuthorization =
@@ -145,11 +150,17 @@ class ApiInterceptor extends Interceptor {
         }
 
         const safeMethods = {'GET', 'HEAD', 'OPTIONS'};
-        if (!safeMethods.contains(err.requestOptions.method.toUpperCase())) {
+        if (!isLogoutRequest &&
+            !safeMethods.contains(err.requestOptions.method.toUpperCase())) {
           handler.next(responseError);
           return;
         }
 
+        if (isLogoutRequest) {
+          err.requestOptions.data = {
+            'refreshToken': await SecureStorageService.getRefreshToken(),
+          };
+        }
         err.requestOptions.extra[_refreshRetryKey] = true;
         err.requestOptions.headers['Authorization'] = 'Bearer $accessToken';
         final retryResponse = await _dio.fetch(err.requestOptions);

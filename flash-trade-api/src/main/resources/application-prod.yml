@@ -46,6 +46,10 @@ spring:
     validate-on-migrate: true
 
 app:
+  broker:
+    # External account environments require an explicit deployment-time opt-in.
+    allowed-modes: ${APP_BROKER_ALLOWED_MODES:MOCK}
+    production-brokers: TASTYTRADE
   security:
     web-auth:
       refresh-cookie-secure: true
@@ -55,9 +59,9 @@ app:
     refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
   # 嘉信证券（Charles Schwab）配置
   schwab:
-    client-id: ${SCHWAB_CLIENT_ID}
-    client-secret: ${SCHWAB_CLIENT_SECRET}
-    redirect-uri: ${SCHWAB_REDIRECT_URI}
+    client-id: ${SCHWAB_CLIENT_ID:}
+    client-secret: ${SCHWAB_CLIENT_SECRET:}
+    redirect-uri: ${SCHWAB_REDIRECT_URI:https://127.0.0.1}
     base-url: https://api.schwabapi.com/trader/v1
     token-url: https://api.schwabapi.com/v1/oauth/token
     token-cache-key-prefix: schwab:oauth:token
@@ -68,4 +72,5 @@ app:
 logging:
   level:
     com.tradex.flashtrade: WARN
+    com.tradex.flashtrade.broker.tastytrade: INFO
     root: ERROR

@@ -3,12 +3,13 @@ package com.tradex.flashtrade.controller;
 import com.tradex.flashtrade.config.SecurityConfig;
 import com.tradex.flashtrade.service.AdminUserService;
 import com.tradex.flashtrade.service.BrokerAccountService;
-import com.tradex.flashtrade.service.ScopeMappingService;
+import com.tradex.flashtrade.security.AdminUserDetailsService;
 import com.tradex.flashtrade.security.JwtAuthenticationFilter;
 import com.tradex.flashtrade.security.JwtTokenProvider;
 import com.tradex.flashtrade.security.UserDetailsServiceImpl;
 import com.tradex.flashtrade.service.CompanyService;
 import com.tradex.flashtrade.service.TokenBlacklistService;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -16,12 +17,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.userdetails.User;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -32,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         CompanyController.class,
         UserAdminController.class,
         BrokerAccountAdminController.class,
-        ScopeMappingController.class
+        AdminPositionController.class
 })
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class})
 class AdminScopeSecurityTest {
@@ -50,9 +54,6 @@ class AdminScopeSecurityTest {
     private BrokerAccountService brokerAccountService;
 
     @MockitoBean
-    private ScopeMappingService scopeMappingService;
-
-    @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
 
     @MockitoBean
@@ -60,6 +61,34 @@ class AdminScopeSecurityTest {
 
     @MockitoBean
     private TokenBlacklistService tokenBlacklistService;
+
+    @MockitoBean
+    private AdminUserDetailsService adminUserDetailsService;
+
+    @MockitoBean
+    private JdbcTemplate jdbcTemplate;
+
+    @Test
+    void superAdminJwtCanAccessPositionsRoute() throws Exception {
+        String token = "test-admin-access-token";
+        when(jwtTokenProvider.validateToken(token)).thenReturn(true);
+        when(jwtTokenProvider.getUsernameFromToken(token)).thenReturn("platform-admin");
+        when(jwtTokenProvider.getAudience(token)).thenReturn(JwtTokenProvider.ADMIN_AUDIENCE);
+        when(jwtTokenProvider.getTokenType(token)).thenReturn("access");
+        when(tokenBlacklistService.isBlacklisted(token)).thenReturn(false);
+        when(adminUserDetailsService.loadUserByUsername("platform-admin"))
+                .thenReturn(User.withUsername("platform-admin")
+                        .password("unused")
+                        .roles("SUPER_ADMIN")
+                        .build());
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(java.util.List.of());
+
+        mockMvc.perform(get("/positions")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        verify(adminUserDetailsService).loadUserByUsername("platform-admin");
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"ADMIN", "COMPANY_ADMIN", "SUPER_ADMIN"})
@@ -121,61 +150,6 @@ class AdminScopeSecurityTest {
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(adminUserService, brokerAccountService);
-    }
-
-    @Test
-    void unauthenticatedCannotAccessScopeMappings() throws Exception {
-        mockMvc.perform(get("/admin/company-mappings"))
-                .andExpect(status().isUnauthorized());
-
-        verifyNoInteractions(scopeMappingService);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"ADMIN", "COMPANY_ADMIN"})
-    void companyAdminCannotAccessScopeMappings(String role) throws Exception {
-        mockMvc.perform(get("/admin/company-mappings")
-                        .with(user("company-admin").roles(role)))
-                .andExpect(status().isForbidden());
-
-        verifyNoInteractions(scopeMappingService);
-    }
-
-    @Test
-    void superAdminCanReadAndWriteScopeMappings() throws Exception {
-        mockMvc.perform(get("/admin/company-mappings")
-                        .with(user("platform-admin").roles("SUPER_ADMIN")))
-                .andExpect(status().isOk());
-        mockMvc.perform(post("/admin/company-mappings/users/7")
-                        .with(user("platform-admin").roles("SUPER_ADMIN"))
-                        .contentType("application/json")
-                        .content("{\"companyId\":42}"))
-                .andExpect(status().isOk());
-        mockMvc.perform(post("/admin/company-mappings/accounts/9")
-                        .with(user("platform-admin").roles("SUPER_ADMIN"))
-                        .contentType("application/json")
-                        .content("{\"userId\":7}"))
-                .andExpect(status().isOk());
-
-        verify(scopeMappingService).status();
-        verify(scopeMappingService).mapUserToCompany(7L, 42L);
-        verify(scopeMappingService).mapAccountOwner(9L, 7L);
-    }
-
-    @Test
-    void scopeMappingRejectsMissingRequiredIds() throws Exception {
-        mockMvc.perform(post("/admin/company-mappings/users/7")
-                        .with(user("platform-admin").roles("SUPER_ADMIN"))
-                        .contentType("application/json")
-                        .content("{}"))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(post("/admin/company-mappings/accounts/9")
-                        .with(user("platform-admin").roles("SUPER_ADMIN"))
-                        .contentType("application/json")
-                        .content("{\"userId\":-1}"))
-                .andExpect(status().isBadRequest());
-
-        verifyNoInteractions(scopeMappingService);
     }
 
     @ParameterizedTest

@@ -28,6 +28,9 @@ import java.util.UUID;
 @RefreshScope
 public class JwtTokenProvider {
 
+    public static final String ADMIN_AUDIENCE = "flash-trade-admin";
+    public static final String TRADER_AUDIENCE = "flash-trade-trader";
+
     private static final Logger logger = LoggerFactory.getLogger(JwtTokenProvider.class);
 
     @Value("${app.jwt.secret}")
@@ -56,17 +59,28 @@ public class JwtTokenProvider {
     }
 
     public String generateAccessToken(String username) {
-        return buildToken(username, jwtExpirationMs);
+        return generateAccessToken(username, TRADER_AUDIENCE);
+    }
+
+    public String generateAccessToken(String username, String audience) {
+        return buildToken(username, audience, "access", jwtExpirationMs);
     }
 
     public String generateRefreshToken(String username) {
-        return buildToken(username, refreshExpirationMs);
+        return generateRefreshToken(username, TRADER_AUDIENCE);
     }
 
-    private String buildToken(String subject, long expirationMs) {
+    public String generateRefreshToken(String username, String audience) {
+        return buildToken(username, audience, "refresh", refreshExpirationMs);
+    }
+
+    private String buildToken(String subject, String audience, String tokenType, long expirationMs) {
         Date now = new Date();
         return Jwts.builder()
                 .subject(subject)
+                .audience().add(audience).and()
+                .claim("typ", tokenType)
+                .claim("identity_type", ADMIN_AUDIENCE.equals(audience) ? "ADMIN" : "TRADER")
                 .id(UUID.randomUUID().toString())
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + expirationMs))
@@ -76,6 +90,18 @@ public class JwtTokenProvider {
 
     public String getUsernameFromToken(String token) {
         return parseClaims(token).getSubject();
+    }
+
+    public String getAudience(String token) {
+        Claims claims = parseClaims(token);
+        if (claims.getAudience() == null || claims.getAudience().isEmpty()) {
+            return null;
+        }
+        return claims.getAudience().iterator().next();
+    }
+
+    public String getTokenType(String token) {
+        return parseClaims(token).get("typ", String.class);
     }
 
     public boolean validateToken(String token) {

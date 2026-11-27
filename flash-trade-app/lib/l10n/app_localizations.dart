@@ -155,6 +155,12 @@ abstract class AppLocalizations {
   /// **'密码'**
   String get loginPassword;
 
+  /// No description provided for @loginRememberUsername.
+  ///
+  /// In zh, this message translates to:
+  /// **'记住用户名'**
+  String get loginRememberUsername;
+
   /// No description provided for @loginButton.
   ///
   /// In zh, this message translates to:
@@ -164,7 +170,7 @@ abstract class AppLocalizations {
   /// No description provided for @loginDemoHint.
   ///
   /// In zh, this message translates to:
-  /// **'本地测试请使用种子管理员账号：admin / admin123。前端不再提供 Demo 自动填充。'**
+  /// **'本地测试请使用种子管理员用户名 ft_x7pL2mK9，并输入本地环境配置的密码。前端不再提供示例账号自动填充。'**
   String get loginDemoHint;
 
   /// No description provided for @loginErrorEmpty.
@@ -637,7 +643,7 @@ abstract class AppLocalizations {
   /// No description provided for @desktopSearchStocksHint.
   ///
   /// In zh, this message translates to:
-  /// **'搜索股票'**
+  /// **'搜索股票代码'**
   String get desktopSearchStocksHint;
 
   /// No description provided for @desktopMarket.

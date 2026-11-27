@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDate;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -92,6 +93,14 @@ public class BrokerService {
             cacheValue(cacheKey, portfolio);
             return portfolio;
         });
+    }
+
+    public void evictAccountCache(String brokerName, String accountId) {
+        List<String> keys = List.of(
+                CACHE_PREFIX_PORTFOLIO + brokerName + ":" + accountId,
+                CACHE_PREFIX_ORDERS + brokerName + ":" + accountId,
+                CACHE_PREFIX_TRADES + brokerName + ":" + accountId);
+        redisTemplate.delete(keys);
     }
 
     /** 熔断器打开时的降级处理：优先返回缓存数据，无缓存则抛出 503 */
@@ -181,6 +190,23 @@ public class BrokerService {
             if (data != null) return data;
         }
         return Collections.emptyList();
+    }
+
+    public boolean supportsIncrementalTradeSync(String brokerName) {
+        return resolveBroker(brokerName).supportsIncrementalTradeSync();
+    }
+
+    @CircuitBreaker(name = "broker", fallbackMethod = "fallbackTradesSince")
+    public List<BrokerTrade> getTradesSince(String brokerName, String accountId, LocalDate startDate) {
+        BrokerClient client = resolveBroker(brokerName);
+        return timedCall("trades", brokerName, () -> client.getTradesSince(accountId, startDate));
+    }
+
+    public List<BrokerTrade> fallbackTradesSince(
+            String brokerName, String accountId, LocalDate startDate, Throwable ex) {
+        log.warn("Circuit open for incremental trades broker={}: {}", brokerName, ex.getMessage());
+        throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                "券商 [" + brokerName + "] 暂时不可用，无法同步成交记录");
     }
 
     @CircuitBreaker(name = "broker", fallbackMethod = "fallbackWatchlist")

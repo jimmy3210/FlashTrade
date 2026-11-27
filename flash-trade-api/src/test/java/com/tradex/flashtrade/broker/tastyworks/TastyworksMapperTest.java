@@ -125,6 +125,25 @@ class TastyworksMapperTest {
         assertThat(result.get(0).getPrice().doubleValue()).isEqualTo(420.00);
     }
 
+    @Test
+    @DisplayName("订单状态中的部分成交与过期应映射为统一状态")
+    void toOrders_normalizesPartialAndExpiredStatuses() {
+        TastyworksOrder partial = new TastyworksOrder();
+        partial.setStatus("Partially Filled");
+        TastyworksOrder expired = new TastyworksOrder();
+        expired.setStatus("Expired");
+
+        TastyworksOrdersResponse.OrdersData data = new TastyworksOrdersResponse.OrdersData();
+        data.setItems(List.of(partial, expired));
+        TastyworksOrdersResponse response = new TastyworksOrdersResponse();
+        response.setData(data);
+
+        List<BrokerOrder> result = mapper.toOrders(response);
+
+        assertThat(result).extracting(BrokerOrder::getStatus)
+                .containsExactly("PARTIALLY_FILLED", "EXPIRED");
+    }
+
     // -------------------------------------------------------------------------
     // Trades mapping
     // -------------------------------------------------------------------------

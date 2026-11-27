@@ -39,6 +39,10 @@ public class Order {
     @Column(nullable = false, length = 10)
     private OrderSide side;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "position_effect", length = 10)
+    private PositionEffect positionEffect;
+
     @Column(nullable = false, precision = 15, scale = 4)
     private BigDecimal quantity;
 
@@ -154,6 +158,9 @@ public class Order {
 
     public OrderSide getSide() { return side; }
     public void setSide(OrderSide side) { this.side = side; }
+
+    public PositionEffect getPositionEffect() { return positionEffect; }
+    public void setPositionEffect(PositionEffect positionEffect) { this.positionEffect = positionEffect; }
 
     public BigDecimal getQuantity() { return quantity; }
     public void setQuantity(BigDecimal quantity) { this.quantity = quantity; }

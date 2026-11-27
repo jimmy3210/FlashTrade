@@ -25,6 +25,12 @@
 
 容器发布 job 依赖以上检查全部通过。它会先构建管理端静态资源并放入 API 资源目录，然后以 `flash-trade-api/` 为 Docker build context 构建 API 镜像，避免原 workflow 使用错误的仓库根目录上下文。
 
+## 3.1 定期安全提醒
+
+根目录 CI 包含每周一 03:17 UTC 的定时安全检查触发；GitHub Actions 会按现有完整检查重新验证后端、Mock、Flutter 和管理端。仓库还配置 `.github/dependabot.yml`，每周检查 Maven、npm、Pub、Docker 和 GitHub Actions 依赖更新。
+
+依赖升级不等于安全审计通过：高危或主版本变更仍须按 [系统安全升级与定期更新基线](./系统安全升级与定期更新基线.md) 做隔离测试、兼容性评审、回滚和人工确认。
+
 ## 4. 镜像命名与发布
 
 镜像地址为：

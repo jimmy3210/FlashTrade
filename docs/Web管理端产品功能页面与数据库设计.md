@@ -25,13 +25,47 @@ Web 管理端面向内部管理员和获授权的风控/运营人员，用于用
 - CORS 只约束浏览器跨域访问，不能取代 API 认证/授权。生产环境按部署拓扑精确配置 Origin；Cookie 会话启用 CSRF 防护和 `Secure`/`HttpOnly`/适当 `SameSite` 属性。Token 不放入 URL 或普通日志；须明确有效期、刷新和撤销，不能依赖 JWT 自带防重放。
 - 所有 API 错误、SSR 响应和日志均应脱敏，不暴露内部堆栈、SQL、秘密或无权数据。前端路由守卫、隐藏控件和表单校验仅用于 UX，不能作为安全控制。
 
+### 1.2 当前架构讨论边界
+
+- 管理端首发继续采用独立 Vue 3 SPA，不迁移到 Next.js。Node.js 仅提供构建、类型检查和开发工具，不改变 Spring Boot 的业务/API 权威边界。
+- 管理端与交易用户端应保持会话和安全边界清晰：管理端可使用独立登录入口、独立会话策略和独立管理 Origin；不得让普通交易用户凭证自动获得管理权限。
+- 当前采用 Cookie 会话时，联调和上线前须逐项确认：
+  - 管理端、API 与代理是否为相同站点或需要跨站 Cookie。
+  - `SameSite` 是 `Strict`、`Lax` 或经威胁评审后的其他值。
+  - `Secure` 是否随 HTTPS 部署启用，开发环境是否明确隔离。
+  - Cookie 的 `Domain`、`Path` 和代理路由前缀是否只覆盖必要范围。
+  - CSRF Cookie、请求头名称、代理重写规则和登录/刷新/登出例外是否一致。
+  - 主域、子域、多域名或多租户部署是否会扩大 Origin、Cookie 或缓存共享范围。
+- 上述域名与路径决策不得依赖前端配置推导用户权限；每个请求仍由 Java API 独立校验身份、角色、资源 Scope 和 CSRF。
+- 独立 Mock 服务只加速联调，不得简化真实后端的失败语义。Mock 至少按契约覆盖：
+  - 成功、拒绝、幂等冲突、限流、超时和部分失败。
+  - 下单响应未知、撤单未知、查单/对账后状态变化。
+  - 未认证、无角色、租户越权、资源不归属和停用账户。
+  - 结果未知不得伪装为 HTTP 200 成功或“已成交”；前端不得因 200 以外状态或超时自动重试写操作。
+- Mock 与真实后端共同遵循相同的成功/错误响应结构、状态码、稳定业务码、分页和账户归属。Mock 不得为通过联调而放宽真实后端权限或补出不存在的成功结果。
+- Next.js、SSR、BFF 或服务端组件不是首发默认方案。只有出现明确且已批准的 SSR/BFF需求，才重新评审，例如：
+  - 确实需要独立的公开 SEO 落地页或门户。
+  - 确实需要服务端聚合多个下游服务，并由服务端裁剪不可授权字段或优化首屏交付。
+  - 确实需要受控的服务端代理、缓存或服务端渲染，且团队能够评审和运维令牌传递、SSRF、CSRF、缓存隔离和部署边界。
+- 零散的页面动画、首屏细节、单个数据聚合或单个第三方集成不构成引入 SSR/BFF 的明确需求；不得因局部需求摇摆框架。
+
+### 1.3 管理身份与交易身份边界
+
+- 管理员和交易用户分表存储：`admin_users` 与 `users`。
+- 管理端只允许管理员身份登录；交易端只允许交易身份登录。
+- 管理端 Access/Refresh Token 使用 `flash-trade-admin` audience；交易端使用 `flash-trade-trader` audience。
+- 两类数字 ID 不可跨表解释；审计日志和管理操作须同时记录主体类型与主体 ID。
+- `t_user_scope.user_id` 指向管理员表；交易账户、订单、持仓和券商账户仍归属交易用户表。
+- 管理端登录、刷新、登出和管理 API 只能接受管理员 audience；交易端不能通过修改前端入口或普通登录获取管理权限。
+- 默认管理员迁移和本地 seed 只用于受控环境；V25 固定哈希的 `admin` 在未轮换时迁移后停用。
+
 ## 2. 当前实现盘点
 
 下表基于当前 Vue Router、管理 Controller 和 Flyway migration 文件名/内容盘点。路由存在不代表页面功能、权限和联调已验收；数据库 migration 文件存在也不代表目标环境已应用。
 
 ### 2.1 当前页面和路由
 
-Vue Router 使用 `createWebHistory("/quicktrade/admin/")`。下表为应用内路由，浏览器路径带此前缀：
+Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提供。下表为应用内路由；部署时需确保刷新子路由时回退到 SPA 首页：
 
 页面组件按路由异步加载。主入口显式导入 `router/index.ts`，避免仓库中的同名旧 `index.js` 被扩展名解析顺序选中，导致检查的路由配置与实际构建产物不一致。
 
@@ -47,7 +81,7 @@ Vue Router 使用 `createWebHistory("/quicktrade/admin/")`。下表为应用内�
 | 公司管理 | `/dashboard/companies` 及 create/edit/view | `companies/*` | 有 CRUD 页面路由；组织/Scope 授权尚需核实 |
 | 券商账户 | `/dashboard/broker-accounts` 及 create/edit/view | `broker-accounts/*` | 有账户管理路由 |
 | 用户账户绑定 | `/dashboard/user-broker-binding` | `broker-accounts/UserBrokerBinding.vue` | 有绑定页面；一对一当前绑定规则需与服务端一致 |
-| 券商配置 | `/dashboard/brokers` | `BrokerConfig.vue` | 有配置页面；全局配置对 LIVE 的影响属于高风险 |
+| 券商配置 | `/dashboard/brokers` | `BrokerConfig.vue` | 有配置页面；全局运行配置不决定 Tastytrade 账户环境，账户环境由账户记录和部署准入共同决定 |
 | 订单管理 | `/dashboard/orders` | `OrderManagement.vue` | 服务端分页、筛选和允许字段的服务端排序；有查看/标记能力；撤单在确认券商侧结果前保持禁用 |
 | 审计日志 | `/dashboard/audit-logs` | `AuditLogDashboard.vue` | 操作、登录、API 调用和系统事件支持多条件组合筛选、结果状态、时间范围及服务端分页；系统事件详情展示事件消息、关联资源/用户/订单及解决时间，不包含堆栈信息 |
 | 风控管理 | `/dashboard/risk` | `RiskManagement.vue` | 页面已接入账户状态查询；写操作仅允许服务端确认唯一、ACTIVE、SANDBOX 账户。强制清仓前后端均暂停，等待执行结果核验能力 |
@@ -65,7 +99,7 @@ Vue Router 使用 `createWebHistory("/quicktrade/admin/")`。下表为应用内�
 | 公司管理 | `GET/POST /api/v1/admin/companies`、`GET/PUT/DELETE /api/v1/admin/companies/{id}`、`POST /{id}/status` | 管理员角色保护；与 `/admin/**` 路径并存 |
 | 券商账户 | `GET/POST /admin/broker-accounts`、`GET/PUT/DELETE /{id}` | `BrokerAccountAdminController` 管理员保护 |
 | 用户当前账户/绑定 | `GET /admin/broker-accounts/user/{userId}/current`、`POST /admin/broker-accounts/user/{userId}/bind/{accountId}` | 切换绑定应校验账户状态及唯一绑定 |
-| 券商配置 | `GET /admin/brokers/configs`、`GET/PUT /admin/brokers/configs/{brokerName}` | 全局运行模式/URL；配置变更必须审计和受限 |
+| 券商配置 | `GET /admin/brokers/configs`、`GET/PUT /admin/brokers/configs/{brokerName}` | 全局运行配置仍须审计和受限；Tastytrade REST 环境由券商账户 `api_environment` 选择，并受部署准入限制 |
 | 订单管理 | `GET /admin/orders`、`GET /admin/orders/{orderId}`、`PUT /admin/orders/{orderId}/mark`、`DELETE /admin/orders/{orderId}/cancel` | 管理员保护；“标记”和真实券商状态需区分 |
 | 风控 | `GET /admin/risk/status`、`POST /disable`、`POST /enable`、`POST /limit`、`POST /liquidate` | 写操作有管理员角色保护，并在服务层校验目标为唯一、活跃的 SANDBOX 账户；清仓端点拒绝执行。细粒度 Scope 尚未实现/核实 |
 | 审计查询 | `GET /admin/audit/operations`、`/logins`、`/api-calls`、`/events` | 支持对应操作者/目标/HTTP 结果、用户/IP/状态、端点/响应码/错误/关键操作、事件类型/级别/组件、时间范围等组合筛选及服务端分页；与旧 `/admin/logs/*` 路径并存，仍需统一前端依赖和文档 |
@@ -143,7 +177,7 @@ Vue Router 使用 `createWebHistory("/quicktrade/admin/")`。下表为应用内�
 
 ### 3.3 券商账户与绑定管理
 
-- 账户列表/详情展示所属用户、券商、账户号（遵循最小暴露，可遮罩）、账户类型、LIVE/SANDBOX 环境、状态、开发者账号引用和当前绑定状态。
+- 账户列表/详情展示所属用户、券商、账户号（遵循最小暴露，可遮罩）、账户类型、Tastytrade 的 MOCK/SANDBOX/LIVE 环境、状态、开发者账号引用和当前绑定状态。
 - 新建/编辑校验用户、券商、券商开发者账号、账户号唯一性、账户类型、环境和状态。
 - 账户关闭采用停用语义，不硬删除关联交易历史。
 - 用户绑定/切换显示当前绑定与目标账户，校验目标账户 ACTIVE、未被其他用户占用，并对“解绑旧账户+绑定新账户”使用事务。
@@ -260,7 +294,7 @@ HTTP/1.1 400 Bad Request
 | 券商开发者账号 | `t_broker_dev_account` | V8 | App Key/Secret 和启用状态；凭证应迁移到密钥管理或加密存储，禁止明文回显 |
 | 用户券商账户 | `t_broker_account` | V8、V17 | 用户、券商、账户号、类型、状态、开发者账号、API 环境 |
 | 账户权限 | `t_broker_account_permission` | V8 | TRADE/READ_ONLY 等账户能力；必须在服务端校验 |
-| 券商运行配置 | `t_broker_runtime_config` | V15 | 全局 MOCK/SANDBOX/PRODUCTION 模式及 Base URL；高风险配置变更需审计 |
+| 券商运行配置 | `t_broker_runtime_config` | V15 | 全局/历史运行配置及 Base URL；高风险配置变更需审计。Tastytrade REST 路由不以此表选择账户环境 |
 | 券商 API/限额 | `t_broker_api`、`t_broker_api_limit` | V9 | 券商 API 元数据及调用限制；区分券商限额与应用用户级限流 |
 | 风控 | `t_risk_rule`、`t_account_risk` | V10 | 风险规则、账户状态、触发规则、操作人和备注 |
 | 交易订单 | `orders`、`order_daily_summary`、订单修改/成交记录 | V3、V19 及后续对齐 migration | 管理查询与状态追踪；本地记录需和券商真实状态区分 |
@@ -318,7 +352,7 @@ HTTP/1.1 400 Bad Request
 - `t_broker_account_permission` 对同一账户的权限应唯一；业务操作须检查权限表，而不只看页面开关。
 - `t_group` 依赖公司；Scope 记录管理员与目标用户/账户范围。需核查目标账户 ID 类型以及撤销/失效语义。
 - 风控状态应以稳定的账户内部标识关联账户主数据，避免仅以可变或格式不统一的券商账户字符串关联。
-- `t_broker_runtime_config` 是全局配置，`t_broker_account.api_environment` 是账户级环境；确定优先级与禁止组合，避免 LIVE/SANDBOX 混用。
+- 对 Tastytrade，`t_broker_account.api_environment` 选择账户 REST 环境（`MOCK`/`SANDBOX`/`LIVE`）；`APP_BROKER_ALLOWED_MODES` 和相应环境 Secret 是服务端准入门禁。全局运行配置不能覆盖该账户环境，也不能扩大部署准入。
 - 订单、持仓、成交和审计历史应保留业务关联；用户停用/账户关闭不应级联删除交易证据。
 
 ### 5.5 数据安全、迁移与查询要求

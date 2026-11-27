@@ -67,7 +67,7 @@ const routes = [
     },
 ];
 const router = createRouter({
-    history: createWebHistory("/quicktrade/admin/"),
+    history: createWebHistory("/flashtrade/admin/"),
     routes
 });
 // 全局路由守卫

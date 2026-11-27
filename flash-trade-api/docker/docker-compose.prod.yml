@@ -7,6 +7,14 @@ secrets:
     file: ./secrets/redis_password.txt
   jwt_secret:
     file: ./secrets/jwt_secret.txt
+  tastytrade_client_secret:
+    file: ./secrets/tastytrade_client_secret.txt
+  tastytrade_refresh_token:
+    file: ./secrets/tastytrade_refresh_token.txt
+  tastytrade_sandbox_client_secret:
+    file: ./secrets/tastytrade_sandbox_client_secret.txt
+  tastytrade_sandbox_refresh_token:
+    file: ./secrets/tastytrade_sandbox_refresh_token.txt
 
 services:
   config-server:
@@ -67,12 +75,25 @@ services:
       REDIS_PASSWORD_FILE: /run/secrets/redis_password
       SPRING_DATA_REDIS_SSL_ENABLED: "false"
       JWT_SECRET_FILE: /run/secrets/jwt_secret
-      APP_BROKER_ALLOWED_MODES: MOCK
+      TASTYTRADE_CLIENT_SECRET_FILE: /run/secrets/tastytrade_client_secret
+      TASTYTRADE_REFRESH_TOKEN_FILE: /run/secrets/tastytrade_refresh_token
+      TASTYTRADE_SANDBOX_CLIENT_SECRET_FILE: /run/secrets/tastytrade_sandbox_client_secret
+      TASTYTRADE_SANDBOX_REFRESH_TOKEN_FILE: /run/secrets/tastytrade_sandbox_refresh_token
+      TASTYTRADE_MARKET_STREAM_ENABLED: ${TASTYTRADE_MARKET_STREAM_ENABLED:-false}
+      APP_BROKER_ALLOWED_MODES: ${APP_BROKER_ALLOWED_MODES:-MOCK}
       APP_SECURITY_WEB_AUTH_REFRESH_COOKIE_SECURE: "true"
     secrets: !override
       - db_password
       - redis_password
       - jwt_secret
+      - source: tastytrade_client_secret
+        target: tastytrade_client_secret
+      - source: tastytrade_refresh_token
+        target: tastytrade_refresh_token
+      - source: tastytrade_sandbox_client_secret
+        target: tastytrade_sandbox_client_secret
+      - source: tastytrade_sandbox_refresh_token
+        target: tastytrade_sandbox_refresh_token
     ports: !override
       - "127.0.0.1:8080:8080"
     depends_on: !override

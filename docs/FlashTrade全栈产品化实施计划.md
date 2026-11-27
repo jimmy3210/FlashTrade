@@ -45,8 +45,8 @@ Flutter 是交易用户端，Vue 是 Web 管理端；客户端只能经由后端
 
 实施前应把下列文档与当前代码核对，出现冲突时由阶段 0/1 形成唯一决议，而不是默认设计文档已经实现：
 
-- [QuickTrade V1 项目定位](./QuickTrade%20V1设计文档（copliot整理）/01-项目定位与目标.md)、[功能清单](./QuickTrade%20V1设计文档（copliot整理）/03-功能清单.md)、[接口设计](./QuickTrade%20V1设计文档（copliot整理）/09-接口设计说明.md)、[数据库设计草案](./QuickTrade%20V1设计文档（copliot整理）/11-数据库设计草案.md) 和 [V1 验收标准](./QuickTrade%20V1设计文档（copliot整理）/13-V1验收标准清单.md)。
-- [QuickTrade UI 设计说明](./QuickTrade%20V1设计文档（copliot整理）/02-UI设计说明书.md)、[Flutter 规格](./flutter-app-spec.md) 和 [Web 管理端产品功能、页面与数据库设计](./Web管理端产品功能页面与数据库设计.md)。
+- [FlashTrade V1 项目定位](./FlashTrade%20V1设计文档（copliot整理）/01-项目定位与目标.md)、[功能清单](./FlashTrade%20V1设计文档（copliot整理）/03-功能清单.md)、[接口设计](./FlashTrade%20V1设计文档（copliot整理）/09-接口设计说明.md)、[数据库设计草案](./FlashTrade%20V1设计文档（copliot整理）/11-数据库设计草案.md) 和 [V1 验收标准](./FlashTrade%20V1设计文档（copliot整理）/13-V1验收标准清单.md)。
+- [FlashTrade UI 设计说明](./FlashTrade%20V1设计文档（copliot整理）/02-UI设计说明书.md)、[Flutter 规格](./flutter-app-spec.md) 和 [Web 管理端产品功能、页面与数据库设计](./Web管理端产品功能页面与数据库设计.md)。
 - [前端全栈功能实现计划](./FlashTrade%20V1%20前端功能实现计划.md)、[管理端功能说明](./管理端功能说明书-V1.md) 和 [后端 API 文档 V1.2](./后端API文档-V1.2.md)。
 - [券商环境切换与 API 接入设计](./券商环境切换与API接入设计.md)。
 
@@ -165,7 +165,7 @@ Later 默认不阻塞首发：外部 API 客户端凭证、主题系统/节日�
 | `/admin/audit/**` | 全局审计日志（含系统级日志） | 默认拒绝 | 拒绝 | 仅读取与其显式授权资源关联的日志 |
 | `/actuator/**` | 仅平台级管理端点 | 拒绝 | 拒绝 | 拒绝 |
 
-实现约束：公司 Scope 从已认证用户的 `users.company_id` 解析；交易账户的公司归属通过 `t_broker_account.user_id` 关联其所有者，不从客户端传入公司 ID 推导。风险/审计账户授权按内部券商账户主键解析；历史 `t_user_scope.target_account_id` 字符串值未经映射与审计不得直接当作授权。`target_user_id`、旧组关系或缺失/不可解析的 Scope 均不得扩大权限。V28 已新增 nullable `users.company_id` 与 `t_user_scope.target_broker_account_id`，不自动回填用户或旧授权；公司管理员用户/账户读取端点已按 Scope 过滤，创建、更新、停用、密码、绑定等写操作暂限平台管理员。用户创建契约尚不能指定公司归属；无公司映射的用户对公司管理员不可见。迁移执行、历史数据映射与完整逐端点拒绝测试仍待阶段 2 完成；不得修改已应用迁移，也不得自动把未映射的 `ROLE_ADMIN` 赋予任何公司或全局权限。
+实现约束：公司 Scope 从已认证用户的 `users.company_id` 解析；交易账户的公司归属通过 `t_broker_account.user_id` 关联其所有者，不从客户端传入公司 ID 推导。风险/审计账户授权按内部券商账户主键解析；历史 `t_user_scope.target_account_id` 字符串值未经映射与审计不得直接当作授权。`target_user_id`、旧组关系或缺失/不可解析的 Scope 均不得扩大权限。V28 新增 `users.company_id` 与 `t_user_scope.target_broker_account_id`；V34 已在本地隔离数据库验证，用户公司归属为数据库必填、当前账户绑定唯一；发现不合规数据时拒绝迁移、不自动推断。用户创建/更新要求有效公司，券商账户创建/更新要求其所有者属于有效公司；账户所有者由数据库非空外键保证。旧数据映射页面和 API 不属于正常业务流程，已移除。不得修改已应用迁移，也不得自动把未映射的 `ROLE_ADMIN` 赋予任何公司或全局权限。
 
 ### 4.2 数据库与缓存
 

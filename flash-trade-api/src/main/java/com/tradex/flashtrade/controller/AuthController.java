@@ -91,7 +91,7 @@ public class AuthController {
     public ResponseEntity<ApiResponse<WebAuthResponse>> webLogin(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest httpRequest) {
-        LoginResponse tokens = authService.login(request, clientIpResolver.resolve(httpRequest));
+        LoginResponse tokens = authService.loginAdmin(request, clientIpResolver.resolve(httpRequest));
         return webTokenResponse(tokens);
     }
 
@@ -102,7 +102,7 @@ public class AuthController {
         if (!StringUtils.hasText(refreshToken)) {
             throw new BusinessException(ErrorCode.REFRESH_TOKEN_EXPIRED);
         }
-        return webTokenResponse(authService.refreshToken(refreshToken));
+        return webTokenResponse(authService.refreshAdminToken(refreshToken));
     }
 
     @PostMapping("/web/logout")

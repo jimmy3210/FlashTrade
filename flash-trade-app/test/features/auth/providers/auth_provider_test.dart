@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flash_trade_app/core/constants/api_constants.dart';
 import 'package:flash_trade_app/core/network/api_interceptor.dart';
+import 'package:flash_trade_app/core/storage/secure_storage.dart';
 import 'package:flash_trade_app/features/auth/data/auth_repository.dart';
 import 'package:flash_trade_app/features/auth/domain/auth_state.dart';
 import 'package:flash_trade_app/features/auth/providers/auth_provider.dart';
@@ -48,6 +49,47 @@ void main() {
   });
 
   group('AuthNotifier session lifecycle', () {
+    test('remembered username is stored and cleared independently', () async {
+      storedTokens.clear();
+
+      await SecureStorageService.saveRememberedUsername('ft_frontend_test');
+      expect(
+        await SecureStorageService.getRememberedUsername(),
+        'ft_frontend_test',
+      );
+      expect(storedTokens.containsValue('password'), isFalse);
+
+      await SecureStorageService.clearRememberedUsername();
+      expect(await SecureStorageService.getRememberedUsername(), isNull);
+    });
+
+    test(
+      'pending order markers are isolated per user and survive logout',
+      () async {
+        await SecureStorageService.saveActiveUsername('trader');
+        await SecureStorageService.savePendingOrderId(
+          username: 'trader',
+          clientOrderId: 'client-order-1',
+        );
+
+        expect(
+          await SecureStorageService.getPendingOrderId('trader'),
+          'client-order-1',
+        );
+        expect(
+          await SecureStorageService.getPendingOrderId('another-trader'),
+          isNull,
+        );
+
+        await SecureStorageService.clearActiveUsername();
+
+        expect(
+          await SecureStorageService.getPendingOrderId('trader'),
+          'client-order-1',
+        );
+      },
+    );
+
     test('login, refresh, and logout use the rotated token pair', () async {
       storedTokens.clear();
       final adapter = _SessionFlowAdapter();
@@ -112,7 +154,23 @@ void main() {
 
       expect(storedTokens['flash_trade_access_token'], 'new-access-token');
       expect(storedTokens['flash_trade_refresh_token'], 'new-refresh-token');
+      expect(storedTokens['flash_trade_active_username'], 'trader');
       expect(container.read(authProvider).value, isA<AuthAuthenticated>());
+    });
+
+    test('restores active username for an existing token session', () async {
+      storedTokens.clear();
+      final payload = base64Url
+          .encode(utf8.encode(jsonEncode({'sub': 'legacy-trader'})))
+          .replaceAll('=', '');
+      storedTokens['flash_trade_access_token'] = 'e30.$payload.signature';
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await container.read(authProvider.future);
+
+      expect(storedTokens['flash_trade_active_username'], 'legacy-trader');
     });
 
     test('clears local tokens after confirmed server revocation', () async {

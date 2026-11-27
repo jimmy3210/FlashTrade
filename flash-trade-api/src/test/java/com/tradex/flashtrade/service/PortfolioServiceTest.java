@@ -1,10 +1,9 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.dto.portfolio.OrderResponse;
-import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.entity.*;
 import com.tradex.flashtrade.repository.OrderRepository;
-import com.tradex.flashtrade.repository.PositionRepository;
+import com.tradex.flashtrade.repository.TradeRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,8 +25,8 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class PortfolioServiceTest {
 
-    @Mock private PositionRepository positionRepository;
     @Mock private OrderRepository    orderRepository;
+    @Mock private TradeRepository    tradeRepository;
     @Mock private UserLookupService  userLookupService;
 
     @InjectMocks
@@ -42,33 +41,6 @@ class PortfolioServiceTest {
         testUser.setUsername("trader01");
         testUser.setRole(Role.ROLE_TRADER);
         testUser.setEnabled(true);
-    }
-
-    // ============================================================
-    // getPositions
-    // ============================================================
-
-    @Test
-    @DisplayName("getPositions: 返回该用户的持仓列表")
-    void getPositions_returnsList() {
-        Position pos = buildPosition();
-        when(userLookupService.getUserIdByUsername("trader01")).thenReturn(1L);
-        when(positionRepository.findByUserIdOrderBySymbolAsc(1L)).thenReturn(List.of(pos));
-
-        List<PositionResponse> result = portfolioService.getPositions("trader01");
-
-        assertThat(result).hasSize(1);
-        assertThat(result.get(0).getSymbol()).isEqualTo("AAPL");
-        assertThat(result.get(0).getQuantity()).isEqualByComparingTo("100.0000");
-    }
-
-    @Test
-    @DisplayName("getPositions: 持仓为空时返回空列表")
-    void getPositions_emptyList() {
-        when(userLookupService.getUserIdByUsername("trader01")).thenReturn(1L);
-        when(positionRepository.findByUserIdOrderBySymbolAsc(1L)).thenReturn(List.of());
-
-        assertThat(portfolioService.getPositions("trader01")).isEmpty();
     }
 
     // ============================================================
@@ -106,21 +78,6 @@ class PortfolioServiceTest {
     }
 
     // ---- helpers ----
-
-    private Position buildPosition() {
-        Position p = new Position();
-        p.setId(1L);
-        p.setUser(testUser);
-        p.setAccountId("ACC001");
-        p.setSymbol("AAPL");
-        p.setQuantity(new BigDecimal("100.0000"));
-        p.setAverageCost(new BigDecimal("150.0000"));
-        p.setCurrentPrice(new BigDecimal("175.0000"));
-        p.setMarketValue(new BigDecimal("17500.0000"));
-        p.setUnrealizedPnl(new BigDecimal("2500.0000"));
-        p.setBrokerName("schwab");
-        return p;
-    }
 
     private Order buildOrder() {
         Order o = new Order();

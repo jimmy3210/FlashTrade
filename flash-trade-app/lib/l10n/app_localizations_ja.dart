@@ -36,10 +36,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get loginPassword => 'パスワード';
 
   @override
+  String get loginRememberUsername => 'ユーザー名を記憶';
+
+  @override
   String get loginButton => 'ログイン';
 
   @override
-  String get loginDemoHint => 'ローカルテストでは組み込みの管理者アカウント (admin / admin123) を使用してください。デモ自動入力は削除されました。';
+  String get loginDemoHint =>
+      'ローカルテストでは管理者ユーザー名 ft_x7pL2mK9 と、ローカル環境で設定したパスワードを使用してください。デモ自動入力は削除されました。';
 
   @override
   String get loginErrorEmpty => 'ユーザー名とパスワードを入力してください';
