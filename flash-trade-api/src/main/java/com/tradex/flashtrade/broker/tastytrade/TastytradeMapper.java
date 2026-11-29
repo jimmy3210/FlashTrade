@@ -18,6 +18,7 @@ import com.tradex.flashtrade.broker.dto.BrokerPosition;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
+import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeBalanceSnapshot;
 import com.tradex.flashtrade.dto.admin.BrokerAccountCandidateDto;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeCustomerAccountItem;
@@ -133,12 +134,26 @@ public class TastytradeMapper {
     }
 
     public PlaceOrderResult toPlaceOrderResult(TastytradeOrder o) {
-        if (o == null) return PlaceOrderResult.builder().success(false).message("empty response").build();
+        if (o == null) {
+            return PlaceOrderResult.builder()
+                    .success(false)
+                    .outcomeUnknown(true)
+                    .message("empty response")
+                    .build();
+        }
         String status = normalizeStatus(o.getStatus());
         boolean success = "FILLED".equals(status) || "PENDING".equals(status) || "PARTIALLY_FILLED".equals(status);
+        OrderStatus orderStatus;
+        try {
+            orderStatus = OrderStatus.valueOf(status);
+        } catch (IllegalArgumentException exception) {
+            orderStatus = OrderStatus.UNKNOWN;
+        }
         return PlaceOrderResult.builder()
             .success(success)
             .externalOrderId(o.getId())
+            .outcomeUnknown(!success && orderStatus == OrderStatus.UNKNOWN)
+            .orderStatus(orderStatus)
             .message(status + (o.getStatus() != null && !o.getStatus().equalsIgnoreCase(status) ? "(" + o.getStatus() + ")" : ""))
             .build();
     }
@@ -157,9 +172,16 @@ public class TastytradeMapper {
                 .quantity(o.getQuantity() != null ? o.getQuantity()
                         : firstLeg == null ? null : firstLeg.getQuantity())
                 .price(o.getPrice())
+                .orderType(normalizeOrderType(o.getOrderType()))
+                .timeInForce(o.getTimeInForce())
                 .status(normalizeStatus(o.getStatus()))
                 .createdAt(parseIso(o.getReceivedAt()))
                 .build();
+    }
+
+    private String normalizeOrderType(String orderType) {
+        if (orderType == null || orderType.isBlank()) return null;
+        return orderType.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
     }
 
     private LocalDateTime parseIso(String iso) {

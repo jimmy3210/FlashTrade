@@ -7,6 +7,7 @@ class PositionResponse {
     required this.marketValue,
     required this.unrealizedPnl,
     this.brokerName = '',
+    this.updatedAt,
   });
 
   final String symbol;
@@ -16,6 +17,7 @@ class PositionResponse {
   final double marketValue;
   final double unrealizedPnl;
   final String brokerName;
+  final String? updatedAt;
 
   double get unrealizedPnlRate {
     final costBasis = quantity.abs() * averageCost;
@@ -31,6 +33,56 @@ class PositionResponse {
         marketValue: _optionalNumber(json, 'marketValue'),
         unrealizedPnl: _optionalNumber(json, 'unrealizedPnl'),
         brokerName: json['brokerName'] as String? ?? '',
+        updatedAt: json['updatedAt'] as String?,
+      );
+}
+
+class PortfolioSyncStatusResponse {
+  const PortfolioSyncStatusResponse({
+    required this.brokerName,
+    required this.orders,
+    required this.positions,
+  });
+
+  final String brokerName;
+  final PortfolioSyncState orders;
+  final PortfolioSyncState positions;
+
+  bool get isRunning => orders.isRunning || positions.isRunning;
+
+  factory PortfolioSyncStatusResponse.fromJson(Map<String, dynamic> json) =>
+      PortfolioSyncStatusResponse(
+        brokerName: json['brokerName'] as String,
+        orders: PortfolioSyncState.fromJson(
+          json['orders'] as Map<String, dynamic>,
+        ),
+        positions: PortfolioSyncState.fromJson(
+          json['positions'] as Map<String, dynamic>,
+        ),
+      );
+}
+
+class PortfolioSyncState {
+  const PortfolioSyncState({
+    required this.status,
+    this.lastAttemptAt,
+    this.lastSuccessAt,
+    this.errorCode,
+  });
+
+  final String status;
+  final String? lastAttemptAt;
+  final String? lastSuccessAt;
+  final String? errorCode;
+
+  bool get isRunning => status == 'RUNNING';
+
+  factory PortfolioSyncState.fromJson(Map<String, dynamic> json) =>
+      PortfolioSyncState(
+        status: json['status'] as String,
+        lastAttemptAt: json['lastAttemptAt'] as String?,
+        lastSuccessAt: json['lastSuccessAt'] as String?,
+        errorCode: json['errorCode'] as String?,
       );
 }
 
@@ -42,6 +94,10 @@ class AssetViewResponse {
     required this.currentPrice,
     required this.quantity,
     required this.costValue,
+    this.averageCost,
+    this.realizedPnl,
+    this.totalPnl,
+    this.totalQuantity,
   });
 
   final String symbol;
@@ -50,6 +106,10 @@ class AssetViewResponse {
   final double currentPrice;
   final double quantity;
   final double costValue;
+  final double? averageCost;
+  final double? realizedPnl;
+  final double? totalPnl;
+  final double? totalQuantity;
 
   double get unrealizedPnlRate =>
       costValue == 0 ? 0 : unrealizedPnl / costValue;
@@ -62,6 +122,10 @@ class AssetViewResponse {
       currentPrice: _optionalNumber(json, 'lastPrice'),
       quantity: _requiredNumber(json, 'netQuantity'),
       costValue: _optionalNumber(json, 'costValue'),
+      averageCost: _nullableNumber(json, 'avgCost'),
+      realizedPnl: _nullableNumber(json, 'realizedPnl'),
+      totalPnl: _nullableNumber(json, 'totalPnl'),
+      totalQuantity: _nullableNumber(json, 'totalQuantity'),
     );
   }
 }
@@ -77,6 +141,15 @@ double _requiredNumber(Map<String, dynamic> json, String key) {
 double _optionalNumber(Map<String, dynamic> json, String key) {
   final value = json[key];
   if (value == null) return 0;
+  if (value is! num) {
+    throw FormatException('Expected numeric field "$key"');
+  }
+  return value.toDouble();
+}
+
+double? _nullableNumber(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) return null;
   if (value is! num) {
     throw FormatException('Expected numeric field "$key"');
   }

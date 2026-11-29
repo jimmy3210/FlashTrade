@@ -24,6 +24,15 @@ public class MockOrderRequestValidator {
             if (request.limitPrice() != null && !Double.isFinite(request.limitPrice())) {
                 fieldErrors.put("limitPrice", "must be a finite number");
             }
+            if (request.positionEffect() != null
+                    && !request.positionEffect().equals("OPEN")
+                    && !request.positionEffect().equals("CLOSE")) {
+                fieldErrors.put("positionEffect", "must be OPEN or CLOSE");
+            }
+            if (request.timeInForce() != null
+                    && !java.util.Set.of("DAY", "GTC", "IOC", "FOK").contains(request.timeInForce())) {
+                fieldErrors.put("timeInForce", "must be DAY, GTC, IOC, or FOK");
+            }
         }
         if (!fieldErrors.isEmpty()) {
             throw new MockOrderValidationException(fieldErrors);

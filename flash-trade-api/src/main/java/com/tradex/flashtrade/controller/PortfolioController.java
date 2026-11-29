@@ -4,10 +4,12 @@ import com.tradex.flashtrade.dto.common.ApiResponse;
 import com.tradex.flashtrade.dto.portfolio.OrderResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionView;
+import com.tradex.flashtrade.dto.portfolio.PortfolioSyncStatusResponse;
 import com.tradex.flashtrade.dto.portfolio.TradeResponse;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.service.PortfolioService;
 import com.tradex.flashtrade.service.PositionAggregatorService;
+import com.tradex.flashtrade.service.PortfolioSnapshotService;
 import com.tradex.flashtrade.service.TradeExecutionService;
 import com.tradex.flashtrade.service.UserLookupService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,34 +40,46 @@ public class PortfolioController {
     private final PositionAggregatorService  aggregatorService;
     private final UserLookupService          userLookupService;
     private final TradeExecutionService      tradeExecutionService;
+    private final PortfolioSnapshotService   portfolioSnapshotService;
 
     public PortfolioController(PortfolioService portfolioService,
                                PositionAggregatorService aggregatorService,
                                UserLookupService userLookupService,
-                               TradeExecutionService tradeExecutionService) {
+                               TradeExecutionService tradeExecutionService,
+                               PortfolioSnapshotService portfolioSnapshotService) {
         this.portfolioService  = portfolioService;
         this.aggregatorService = aggregatorService;
         this.userLookupService = userLookupService;
         this.tradeExecutionService = tradeExecutionService;
+        this.portfolioSnapshotService = portfolioSnapshotService;
     }
 
     @GetMapping("/portfolio/positions")
     @Operation(summary = "查询持仓",
-               description = "实时查询当前登录用户后台绑定账户的券商持仓，可按授权账户 ID 或标的过滤。")
+               description = "读取当前登录用户授权账户的持仓快照；Tastytrade 快照由后台异步更新。")
     public ResponseEntity<ApiResponse<List<PositionResponse>>> getPositions(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) String accountId,
             @RequestParam(required = false) String symbol) {
         logger.debug("PortfolioController.getPositions: symbolFilter={}", symbol);
-        List<PositionResponse> positions = tradeExecutionService.getLivePositions(
+        List<PositionResponse> positions = portfolioSnapshotService.getPositions(
                 userDetails.getUsername(), accountId, symbol);
         logger.debug("PortfolioController.getPositions returned {} positions", positions.size());
         return ResponseEntity.ok(ApiResponse.success(positions));
     }
 
+    @GetMapping("/portfolio/sync-status")
+    @Operation(summary = "查询组合快照同步状态",
+               description = "返回当前授权账户的订单与持仓快照同步状态及最近成功时间。")
+    public ResponseEntity<ApiResponse<PortfolioSyncStatusResponse>> getSyncStatus(
+            @AuthenticationPrincipal UserDetails userDetails) {
+        return ResponseEntity.ok(ApiResponse.success(
+                portfolioSnapshotService.getSyncStatus(userDetails.getUsername())));
+    }
+
     @GetMapping("/orders")
     @Operation(summary = "查询订单",
-               description = "实时查询当前登录用户后台绑定账户的券商订单。paginated=true（默认）时返回分页结果；paginated=false 时返回全件列表。")
+               description = "读取当前登录用户授权账户的订单；Tastytrade 订单由后台同步并持久化。paginated=true（默认）时返回分页结果；paginated=false 时返回全件列表。")
     public ResponseEntity<ApiResponse<?>> getOrders(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) OrderStatus status,
@@ -73,7 +87,7 @@ public class PortfolioController {
             @RequestParam(defaultValue = "0")     int page,
             @RequestParam(defaultValue = "20")    int size) {
 
-        List<OrderResponse> liveOrders = tradeExecutionService.getLiveOrders(userDetails.getUsername()).stream()
+        List<OrderResponse> liveOrders = portfolioSnapshotService.getOrders(userDetails.getUsername()).stream()
                 .filter(order -> status == null || order.getStatus() == status)
                 .toList();
         if (!paginated) {
@@ -115,9 +129,9 @@ public class PortfolioController {
         Long userId = userLookupService.getUserIdByUsername(userDetails.getUsername());
         String boundAccountId = tradeExecutionService.getAuthorizedAccountId(
                 userDetails.getUsername(), accountId);
-        List<PositionResponse> livePositions = tradeExecutionService.getLivePositions(
+        List<PositionResponse> livePositions = portfolioSnapshotService.getPositions(
                 userDetails.getUsername(), accountId, null);
-        List<OrderResponse> liveOrders = tradeExecutionService.getLiveOrders(userDetails.getUsername());
+        List<OrderResponse> liveOrders = portfolioSnapshotService.getOrders(userDetails.getUsername());
         List<PositionView> views = aggregatorService.aggregateLive(
                 userId, boundAccountId, livePositions, liveOrders);
         return ResponseEntity.ok(ApiResponse.success(views));

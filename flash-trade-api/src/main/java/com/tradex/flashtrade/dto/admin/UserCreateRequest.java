@@ -14,12 +14,10 @@ public class UserCreateRequest {
     @Size(max = 50, message = "用户名最多 50 个字符")
     private String username;
 
-    @Schema(description = "账户名")
-    @NotBlank
+    @Schema(description = "已废弃：请通过券商账户管理接口绑定，不可通过用户管理接口设置", deprecated = true)
     private String accountUserId;
 
-    @Schema(description = "所属券商")
-    @NotBlank
+    @Schema(description = "已废弃：请通过券商账户管理接口绑定，不可通过用户管理接口设置", deprecated = true)
     private String brokerName;
 
     @Schema(description = "所属公司 ID")

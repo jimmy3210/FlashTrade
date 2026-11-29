@@ -95,6 +95,25 @@
 
   "desktopAssetOverview": "Asset Overview",
   "desktopPositions": "Positions",
+  "closeAllPositionsButton": "Close All",
+  "closeAllPositionsPreviewTitle": "Review Close Plan",
+  "closeAllPositionsWarning": "This complete plan is based on current broker positions. Confirming submits each order as market DAY. Broker acceptance does not mean filled; if a result is unconfirmed, check orders and do not resubmit.",
+  "closeAllPositionsConfirm": "Submit {count} close orders",
+  "@closeAllPositionsConfirm": { "placeholders": { "count": { "type": "int" } } },
+  "closeAllPositionsCancel": "Cancel",
+  "closeAllPositionsDismiss": "Close",
+  "closeAllPositionsEffectClose": "Close",
+  "closeAllPositionsEmpty": "There are no open positions to close at the broker",
+  "closeAllPositionsLoading": "Working…",
+  "closeAllPositionsResultTitle": "Close Order Submission Results",
+  "closeAllPositionsStatusAccepted": "Accepted by broker (fill not confirmed)",
+  "closeAllPositionsStatusUnknown": "Unconfirmed; check orders",
+  "closeAllPositionsStatusNotSubmitted": "Not submitted",
+  "closeAllPositionsStatusRejected": "Not submitted / rejected",
+  "closeAllPositionsPreviewFailed": "Could not obtain a complete broker close preview. No orders were submitted.",
+  "closeAllPositionsExecutionUnknown": "Submission result is unconfirmed. Check broker orders first; do not resubmit.",
+  "closeAllPositionsOrderLine": "{symbol} · {positionEffect} {side} {quantity} · {orderType} / {timeInForce}",
+  "@closeAllPositionsOrderLine": { "placeholders": { "symbol": { "type": "String" }, "positionEffect": { "type": "String" }, "side": { "type": "String" }, "quantity": { "type": "int" }, "orderType": { "type": "String" }, "timeInForce": { "type": "String" } } },
   "desktopDailyPnl": "Daily P&L",
   "desktopOrderPanel": "Orders / Trades",
   "desktopRefreshAll": "Refresh All",
@@ -144,6 +163,18 @@
   "desktopConnected": "Connected",
 
   "errorLoadFailed": "Failed to load data",
+  "portfolioSnapshotSyncRunning": "Syncing in the background; showing the latest saved snapshot",
+  "portfolioSnapshotSyncFailed": "Sync failed; showing the latest saved snapshot",
+  "portfolioSnapshotSyncFailedAt": "Sync failed; showing the last successful snapshot from {time}",
+  "portfolioSnapshotNotSynced": "Waiting for the first account sync",
+  "portfolioSnapshotUpdatedAt": "Snapshot updated: {time}",
+  "@portfolioSnapshotUpdatedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "errorRetry": "Retry",
   "btnConfirm": "Confirm",
   "btnCancel": "Cancel"

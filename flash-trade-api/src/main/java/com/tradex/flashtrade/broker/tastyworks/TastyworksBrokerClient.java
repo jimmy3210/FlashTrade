@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import com.tradex.flashtrade.broker.BrokerClient;
+import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
@@ -43,15 +44,18 @@ public class TastyworksBrokerClient implements BrokerClient {
     private final TastyworksRestClient  restClient;
     private final TastyworksMapper      mapper;
     private final BrokerConfigService   configService;
+    private final FlashTradeMockClient mockClient;
 
     public TastyworksBrokerClient(TastyworksProperties props,
                                   TastyworksRestClient restClient,
                                   TastyworksMapper     mapper,
-                                  BrokerConfigService  configService) {
+                                  BrokerConfigService  configService,
+                                  FlashTradeMockClient mockClient) {
         this.props      = props;
         this.restClient = restClient;
         this.mapper     = mapper;
         this.configService = configService;
+        this.mockClient = mockClient;
     }
 
     @Override
@@ -67,7 +71,7 @@ public class TastyworksBrokerClient implements BrokerClient {
     public BrokerPortfolio getPortfolio(String accountId) {
         if (isMockEnabled()) {
             log.debug("Tastyworks Mock: getPortfolio accountId={}", accountId);
-            return buildMockPortfolio(accountId);
+            return mockClient.getPortfolio(BROKER_NAME, accountId);
         }
         log.info("Tastyworks: getPortfolio accountId={}", accountId);
         return mapper.toPortfolio(restClient.getPositions(accountId), accountId);
@@ -81,7 +85,7 @@ public class TastyworksBrokerClient implements BrokerClient {
     public List<BrokerOrder> getOrders(String accountId) {
         if (isMockEnabled()) {
             log.debug("Tastyworks Mock: getOrders accountId={}", accountId);
-            return buildMockOrders();
+            return mockClient.getOrders(BROKER_NAME, accountId);
         }
         log.info("Tastyworks: getOrders accountId={}", accountId);
         return mapper.toOrders(restClient.getOrders(accountId));
@@ -95,7 +99,7 @@ public class TastyworksBrokerClient implements BrokerClient {
     public List<BrokerTrade> getTrades(String accountId) {
         if (isMockEnabled()) {
             log.debug("Tastyworks Mock: getTrades accountId={}", accountId);
-            return buildMockTrades();
+            return mockClient.getTrades(BROKER_NAME, accountId);
         }
         log.info("Tastyworks: getTrades accountId={}", accountId);
         return mapper.toTrades(restClient.getOrders(accountId));
@@ -208,21 +212,66 @@ public class TastyworksBrokerClient implements BrokerClient {
     }
 
     @Override
+    public boolean supportsWatchlist(String accountId) {
+        return isMockEnabled();
+    }
+
+    @Override
+    public List<com.tradex.flashtrade.broker.dto.BrokerWatchlistItem> getWatchlist(String accountId) {
+        if (isMockEnabled()) return mockClient.getWatchlist(BROKER_NAME);
+        return BrokerClient.super.getWatchlist(accountId);
+    }
+
+    @Override
+    public boolean supportsOrderAction(
+            com.tradex.flashtrade.entity.OrderSide side,
+            com.tradex.flashtrade.entity.PositionEffect positionEffect) {
+        return isMockEnabled() && side != null && positionEffect != null;
+    }
+
+    @Override
     public PlaceOrderResult placeOrder(String accountId, OrderRequest request) {
         if (isMockEnabled()) {
-            String externalId = "TW-ORD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-            log.info("Tastyworks Mock: placeOrder {} {} {} -> {}",
-                    request.getSide(), request.getQuantity(), request.getSymbol(), externalId);
-            return PlaceOrderResult.builder().success(true)
-                    .externalOrderId(externalId).message("Mock 下单成功").build();
+            return mockClient.placeOrder(BROKER_NAME, accountId, request);
         }
         return BrokerClient.super.placeOrder(accountId, request);
     }
 
     @Override
+    public com.tradex.flashtrade.broker.dto.BrokerOrderPreview previewOrder(
+            String accountId, OrderRequest request) {
+        if (isMockEnabled()) return mockClient.previewOrder(BROKER_NAME, accountId, request);
+        return BrokerClient.super.previewOrder(accountId, request);
+    }
+
+    @Override
+    public PlaceOrderResult replaceOrder(String accountId, String externalOrderId, OrderRequest request) {
+        if (isMockEnabled()) {
+            return mockClient.replaceOrder(BROKER_NAME, accountId, externalOrderId, request);
+        }
+        return BrokerClient.super.replaceOrder(accountId, externalOrderId, request);
+    }
+
+    @Override
+    public PlaceOrderResult placeComplexOrder(
+            String accountId, com.tradex.flashtrade.broker.dto.ComplexOrderRequest request) {
+        if (isMockEnabled()) return mockClient.placeComplexOrder(BROKER_NAME, accountId, request);
+        return BrokerClient.super.placeComplexOrder(accountId, request);
+    }
+
+    @Override
+    public void cancelComplexOrder(String accountId, String externalComplexOrderId) {
+        if (isMockEnabled()) {
+            mockClient.cancelComplexOrder(BROKER_NAME, accountId, externalComplexOrderId);
+            return;
+        }
+        BrokerClient.super.cancelComplexOrder(accountId, externalComplexOrderId);
+    }
+
+    @Override
     public void cancelOrder(String accountId, String externalOrderId) {
         if (isMockEnabled()) {
-            log.info("Tastyworks Mock: cancelOrder {}", externalOrderId);
+            mockClient.cancelOrder(BROKER_NAME, accountId, externalOrderId);
             return;
         }
         BrokerClient.super.cancelOrder(accountId, externalOrderId);
@@ -231,11 +280,7 @@ public class TastyworksBrokerClient implements BrokerClient {
     @Override
     public BrokerOrder getOrderStatus(String accountId, String externalOrderId) {
         if (isMockEnabled()) {
-            return BrokerOrder.builder().externalOrderId(externalOrderId)
-                    .symbol("MOCK").side("BUY").quantity(BigDecimal.valueOf(50))
-                    .price(BigDecimal.valueOf(420.00)).status("FILLED")
-                    .createdAt(LocalDateTime.now().minusMinutes(5))
-                    .filledAt(LocalDateTime.now()).build();
+            return mockClient.getOrderStatus(BROKER_NAME, accountId, externalOrderId);
         }
         return BrokerClient.super.getOrderStatus(accountId, externalOrderId);
     }

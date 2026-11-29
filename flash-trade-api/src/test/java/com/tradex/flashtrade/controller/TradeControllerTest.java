@@ -46,6 +46,7 @@ class TradeControllerTest {
         when(tradeExecutionService.placeOrder(USERNAME, ACCOUNT_ID, request))
                 .thenReturn(PlaceOrderResult.builder()
                         .success(false)
+                        .outcomeUnknown(true)
                         .message("processing")
                         .build());
 
@@ -53,6 +54,25 @@ class TradeControllerTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(exception -> ((BusinessException) exception).getErrorCode())
                 .isEqualTo(ErrorCode.ORDER_RESULT_UNCONFIRMED);
+
+        verify(tradeExecutionService).placeOrder(USERNAME, ACCOUNT_ID, request);
+    }
+
+    @Test
+    void definitiveOrderRejectionIsReturnedAsAFailure() {
+        var user = User.withUsername(USERNAME).password("unused").roles("TRADER").build();
+        OrderRequest request = new OrderRequest();
+        when(tradeExecutionService.placeOrder(USERNAME, ACCOUNT_ID, request))
+                .thenReturn(PlaceOrderResult.builder()
+                        .success(false)
+                        .message("mock order rejected")
+                        .build());
+
+        assertThatThrownBy(() -> tradeController.placeOrder(user, ACCOUNT_ID, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("mock order rejected")
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_ARGUMENT);
 
         verify(tradeExecutionService).placeOrder(USERNAME, ACCOUNT_ID, request);
     }

@@ -61,6 +61,8 @@ class PortfolioServiceTest {
         assertThat(result.getContent()).hasSize(1);
         assertThat(result.getContent().get(0).getSymbol()).isEqualTo("AAPL");
         assertThat(result.getContent().get(0).getStatus()).isEqualTo(OrderStatus.FILLED);
+        assertThat(result.getContent().get(0).getFilledQuantity())
+                .isEqualByComparingTo("25");
     }
 
     @Test
@@ -87,6 +89,7 @@ class PortfolioServiceTest {
         o.setSymbol("AAPL");
         o.setSide(OrderSide.BUY);
         o.setQuantity(new BigDecimal("100.0000"));
+        o.setFilledQuantity(new BigDecimal("25"));
         o.setPrice(new BigDecimal("150.0000"));
         o.setStatus(OrderStatus.FILLED);
         o.setBrokerName("schwab");

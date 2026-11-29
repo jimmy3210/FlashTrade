@@ -1,8 +1,16 @@
+import 'dart:convert';
+
 import 'package:flash_trade_app/app.dart';
+import 'package:flash_trade_app/core/constants/api_constants.dart';
+import 'package:flash_trade_app/features/desktop/desktop_dashboard.dart';
 import 'package:flash_trade_app/features/orders/providers/orders_provider.dart';
+import 'package:flash_trade_app/features/portfolio/domain/models.dart';
 import 'package:flash_trade_app/features/portfolio/providers/portfolio_provider.dart';
+import 'package:flash_trade_app/features/trade/data/trade_repository.dart';
+import 'package:flash_trade_app/features/trade/providers/trade_provider.dart';
 import 'package:flash_trade_app/features/watchlist/providers/watchlist_provider.dart';
 import 'package:flash_trade_app/l10n/app_localizations.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -97,6 +105,58 @@ void main() {
     expect(find.byTooltip('关闭'), findsOneWidget);
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
+  testWidgets(
+    'desktop header has a draggable area without intercepting search input',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final calls = <String>[];
+      const windowManagerChannel = MethodChannel('window_manager');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        windowManagerChannel,
+        (call) async {
+          calls.add(call.method);
+          return false;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          windowManagerChannel,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('zh'),
+          home: const MainShell(
+            location: '/home/dashboard',
+            child: SizedBox.shrink(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final dragArea = find.byKey(const Key('desktop-window-drag-area'));
+      expect(tester.getSize(dragArea).width, greaterThan(0));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      await mouse.down(tester.getCenter(dragArea));
+      await tester.pump();
+      expect(calls, contains('startDragging'));
+      await mouse.up();
+
+      final callsBeforeSearch = calls.length;
+      await tester.tap(find.byType(TextField));
+      expect(calls.length, callsBeforeSearch);
+      await mouse.removePointer();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
   testWidgets('desktop dashboard can navigate to quick trade', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -137,6 +197,13 @@ void main() {
           assetViewProvider.overrideWith((ref) async => []),
           positionsProvider.overrideWith((ref) async => []),
           ordersProvider.overrideWith((ref) async => []),
+          portfolioSyncStatusProvider.overrideWith(
+            (ref) async => const PortfolioSyncStatusResponse(
+              brokerName: 'TASTYTRADE',
+              orders: PortfolioSyncState(status: 'NOT_SYNCED'),
+              positions: PortfolioSyncState(status: 'NOT_SYNCED'),
+            ),
+          ),
           watchlistProvider.overrideWith((ref) async => []),
         ],
         child: MaterialApp.router(
@@ -154,4 +221,131 @@ void main() {
 
     expect(find.text('QUICK_TRADE_ROUTE'), findsOneWidget);
   });
+
+  testWidgets(
+    'close-all requires review confirmation before submitting orders',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final adapter = _CloseAllAdapter();
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.example'));
+      dio.httpClientAdapter = adapter;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            tradeRepositoryProvider.overrideWithValue(TradeRepository(dio)),
+            assetViewProvider.overrideWith((ref) async => []),
+            positionsProvider.overrideWith(
+              (ref) async => [
+                const PositionResponse(
+                  symbol: 'AAPL',
+                  quantity: 10,
+                  averageCost: 100,
+                  currentPrice: 110,
+                  marketValue: 1100,
+                  unrealizedPnl: 100,
+                ),
+              ],
+            ),
+            ordersProvider.overrideWith((ref) async => []),
+            portfolioSyncStatusProvider.overrideWith(
+              (ref) async => const PortfolioSyncStatusResponse(
+                brokerName: 'TASTYTRADE',
+                orders: PortfolioSyncState(status: 'NOT_SYNCED'),
+                positions: PortfolioSyncState(status: 'NOT_SYNCED'),
+              ),
+            ),
+            watchlistProvider.overrideWith((ref) async => []),
+          ],
+          child: MaterialApp(
+            home: const DesktopDashboard(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('zh'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('一键平仓'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(adapter.requests, hasLength(1));
+      expect(
+        adapter.requests.single.path,
+        ApiConstants.closeAllPositionsPreview,
+      );
+      expect(find.text('AAPL · 平仓 SELL 10 · 市价 / DAY'), findsOneWidget);
+      expect(find.text('确认提交 1 笔平仓订单'), findsOneWidget);
+
+      await tester.tap(find.text('确认提交 1 笔平仓订单'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(adapter.requests, hasLength(2));
+      expect(adapter.requests.last.path, ApiConstants.closeAllPositions);
+      expect(
+        adapter.requests.last.data['snapshotFingerprint'],
+        List.filled(64, 'a').join(),
+      );
+      expect(find.textContaining('券商已受理（未确认成交）'), findsOneWidget);
+    },
+  );
+}
+
+class _CloseAllAdapter implements HttpClientAdapter {
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final requestData = options.data as Map<String, dynamic>;
+    final operationId = requestData['clientOperationId'] as String;
+    final response = options.path == ApiConstants.closeAllPositionsPreview
+        ? {
+            'clientOperationId': operationId,
+            'snapshotFingerprint': List.filled(64, 'a').join(),
+            'orders': [
+              {
+                'symbol': 'AAPL',
+                'side': 'SELL',
+                'positionEffect': 'CLOSE',
+                'quantity': 10,
+                'orderType': 'MARKET',
+                'timeInForce': 'DAY',
+              },
+            ],
+          }
+        : {
+            'clientOperationId': operationId,
+            'allAccepted': true,
+            'results': [
+              {
+                'symbol': 'AAPL',
+                'side': 'SELL',
+                'positionEffect': 'CLOSE',
+                'quantity': 10,
+                'status': 'ACCEPTED',
+                'externalOrderId': 'external-order-1',
+                'message': 'accepted',
+              },
+            ],
+          };
+    return ResponseBody.fromString(
+      jsonEncode(response),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

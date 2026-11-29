@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -84,6 +85,17 @@ public class GlobalExceptionHandler {
                         ErrorCode.VALIDATION_ERROR.getCode(),
                         ErrorCode.VALIDATION_ERROR.getMessage(),
                         fieldErrors,
+                        currentTraceId(response)));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<ApiResponse.ErrorData>> handleUnreadableMessage(
+            HttpServletResponse response) {
+        return ResponseEntity
+                .status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(
+                        ErrorCode.INVALID_ARGUMENT.getCode(),
+                        "请求体格式无效",
                         currentTraceId(response)));
     }
 

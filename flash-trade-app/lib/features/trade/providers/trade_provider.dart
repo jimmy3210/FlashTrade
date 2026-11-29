@@ -59,6 +59,7 @@ class TradeFormNotifier extends StateNotifier<TradeFormState> {
   final Ref _ref;
   final PendingOrderStore _pendingOrderStore;
   static final Random _secureRandom = Random.secure();
+  static const _definitiveRejectionStatusCodes = {400, 401, 403, 404, 422, 429};
   String? _pendingClientOrderId;
   String? _pendingOrderUsername;
   late Future<void> _pendingOrderRecovery;
@@ -67,8 +68,6 @@ class TradeFormNotifier extends StateNotifier<TradeFormState> {
 
   void setSymbol(String v) => state = state.copyWith(symbol: v.toUpperCase());
   void setSide(String v) => state = state.copyWith(side: v);
-  void setPositionEffect(String? v) =>
-      state = state.copyWith(positionEffect: v);
   void setOrderType(String v) => state = state.copyWith(orderType: v);
   void setQuantity(String v) => state = state.copyWith(quantity: v);
   void setPrice(String v) => state = state.copyWith(price: v);
@@ -84,10 +83,6 @@ class TradeFormNotifier extends StateNotifier<TradeFormState> {
     }
 
     final form = state;
-    if (form.positionEffect == null) {
-      state = state.copyWith(isLoading: false, errorMessage: '请选择开仓或平仓');
-      return false;
-    }
     final username = _pendingOrderUsername;
     if (username == null) {
       state = state.copyWith(
@@ -125,7 +120,6 @@ class TradeFormNotifier extends StateNotifier<TradeFormState> {
       await repo.placeOrder(
         symbol: form.symbol,
         side: form.side,
-        positionEffect: form.positionEffect!,
         orderType: form.orderType,
         quantity: quantity,
         clientOrderId: clientOrderId,
@@ -134,7 +128,33 @@ class TradeFormNotifier extends StateNotifier<TradeFormState> {
     } on DioException catch (exception) {
       final response = exception.response?.data;
       final responseMessage = response is Map ? response['message'] : null;
+      final errorMessage =
+          responseMessage is String && responseMessage.isNotEmpty
+          ? responseMessage
+          : '订单未被接受，请检查输入或账户状态后重试';
+      if (_definitiveRejectionStatusCodes.contains(
+        exception.response?.statusCode,
+      )) {
+        try {
+          await _pendingOrderStore.clear(username);
+        } on PlatformException {
+          _setPendingOrderStorageUnavailable('订单已被拒绝，但无法清除本地待核标记；请恢复安全存储后重试');
+          return false;
+        } on MissingPluginException {
+          _setPendingOrderStorageUnavailable('订单已被拒绝，但安全存储不可用；请恢复后重试');
+          return false;
+        }
+        _pendingClientOrderId = null;
+        state = form.copyWith(
+          isLoading: false,
+          hasUnconfirmedOrder: false,
+          pendingOrderStorageUnavailable: false,
+          errorMessage: errorMessage,
+        );
+        return false;
+      }
       state = form.copyWith(
+        isLoading: false,
         hasUnconfirmedOrder: true,
         errorMessage: responseMessage is String && responseMessage.isNotEmpty
             ? responseMessage

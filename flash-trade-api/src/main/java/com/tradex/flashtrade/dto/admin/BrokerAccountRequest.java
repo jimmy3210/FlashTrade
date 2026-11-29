@@ -7,9 +7,9 @@ import jakarta.validation.constraints.NotNull;
 @Schema(description = "创建 / 更新券商账户请求")
 public class BrokerAccountRequest {
 
-    @Schema(description = "用户 ID")
+    @Schema(description = "所属公司 ID")
     @NotNull
-    private Long userId;
+    private Long companyId;
 
     @Schema(description = "券商名称或编码")
     @NotBlank
@@ -31,8 +31,8 @@ public class BrokerAccountRequest {
     @Schema(description = "API 环境，LIVE 或 SANDBOX")
     private String apiEnvironment;
 
-    public Long getUserId() { return userId; }
-    public void setUserId(Long userId) { this.userId = userId; }
+    public Long getCompanyId() { return companyId; }
+    public void setCompanyId(Long companyId) { this.companyId = companyId; }
 
     public String getBrokerName() { return brokerName; }
     public void setBrokerName(String brokerName) { this.brokerName = brokerName; }

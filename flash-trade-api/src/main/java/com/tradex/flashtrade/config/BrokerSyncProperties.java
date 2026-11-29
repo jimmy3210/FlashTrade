@@ -53,6 +53,8 @@ public class BrokerSyncProperties {
         private String brokerName;
         /** 券商账户 ID */
         private String accountId;
+        /** 本系统券商账户主键（账户由数据库绑定时设置） */
+        private Long brokerAccountId;
 
         public Long getUserId()              { return userId; }
         public void setUserId(Long userId)   { this.userId = userId; }
@@ -62,5 +64,8 @@ public class BrokerSyncProperties {
 
         public String getAccountId()              { return accountId; }
         public void setAccountId(String accountId){ this.accountId = accountId; }
+
+        public Long getBrokerAccountId() { return brokerAccountId; }
+        public void setBrokerAccountId(Long brokerAccountId) { this.brokerAccountId = brokerAccountId; }
     }
 }

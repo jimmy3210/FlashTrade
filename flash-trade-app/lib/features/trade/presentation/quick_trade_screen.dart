@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,17 @@ import '../../watchlist/domain/watchlist_item.dart';
 import '../../watchlist/providers/watchlist_provider.dart';
 import '../domain/trade_form_state.dart';
 import '../providers/trade_provider.dart';
+
+String _orderStatusLabel(String status) => switch (status) {
+  'PENDING' => '未成交',
+  'PARTIALLY_FILLED' => '部分成交',
+  'FILLED' => '已成交',
+  'REJECTED' => '失败',
+  'CANCELLED' => '已撤销',
+  'EXPIRED' => '已过期',
+  'UNKNOWN' => '结果未确认',
+  _ => status,
+};
 
 class QuickTradeScreen extends ConsumerStatefulWidget {
   const QuickTradeScreen({super.key});
@@ -71,10 +83,6 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
       _showMessage('请输入有效数量', AppColors.loss);
       return;
     }
-    if (form.positionEffect == null) {
-      _showMessage('请选择开仓或平仓', AppColors.loss);
-      return;
-    }
     if (form.orderType == 'LIMIT') {
       final price = double.tryParse(_priceController.text);
       if (price == null || price <= 0) {
@@ -84,9 +92,6 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
     }
 
     final sideLabel = form.side == 'BUY' ? '买入' : '卖出';
-    final positionEffectLabel = form.positionEffect == 'OPEN'
-        ? (form.side == 'BUY' ? '开仓（增加多仓）' : '开仓（建立或增加空仓）')
-        : (form.side == 'BUY' ? '平仓（买入回补空仓）' : '平仓（卖出减少多仓）');
     final orderLabel = form.orderType == 'MARKET'
         ? '市价'
         : '限价 ${_priceController.text}';
@@ -99,7 +104,8 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
           style: TextStyle(color: AppColors.textPrimary),
         ),
         content: Text(
-          '$positionEffectLabel\n$sideLabel $_symbol\n数量：$quantity\n类型：$orderLabel',
+          '$sideLabel $_symbol\n数量：$quantity\n类型：$orderLabel\n'
+          '开平仓由后端依据券商当前持仓判断；跨仓时先平仓，受理后再提交剩余部分。',
           style: const TextStyle(color: AppColors.textSecondary, height: 1.6),
         ),
         actions: [
@@ -118,7 +124,7 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
                   : AppColors.loss,
             ),
             child: Text(
-              '确认$sideLabel${form.positionEffect == 'OPEN' ? '开仓' : '平仓'}',
+              '确认$sideLabel',
             ),
           ),
         ],
@@ -221,7 +227,7 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
     try {
       await ref
@@ -230,9 +236,177 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
       if (!mounted) return;
       ref.invalidate(ordersProvider);
       _showMessage('取消请求已提交，请核对订单状态', AppColors.gain);
-    } catch (_) {
+    } on DioException catch (exception) {
       if (!mounted) return;
-      _showMessage('取消失败，结果未确认，请勿重复提交', AppColors.loss);
+      final response = exception.response?.data;
+      final responseMessage = response is Map ? response['message'] : null;
+      _showMessage(
+        responseMessage is String && responseMessage.isNotEmpty
+            ? responseMessage
+            : '取消结果未确认，请核对订单状态后再操作',
+        AppColors.loss,
+      );
+    }
+  }
+
+  Future<void> _replaceOrder(OrderResponse order) async {
+    final orderType = (order.orderType ?? '').toUpperCase();
+    if (order.brokerName != 'TASTYTRADE' ||
+        !{'MARKET', 'LIMIT'}.contains(orderType) ||
+        order.positionEffect == null ||
+        order.quantity != order.quantity.truncateToDouble()) {
+      _showMessage('该订单不支持改单', AppColors.loss);
+      return;
+    }
+
+    final priceController = TextEditingController(
+      text: order.price?.toString() ?? '',
+    );
+    var selectedOrderType = orderType;
+    var selectedTimeInForce = (order.timeInForce ?? 'DAY').toUpperCase();
+    const timeInForceOptions = ['DAY', 'GTC', 'IOC', 'FOK'];
+    if (!timeInForceOptions.contains(selectedTimeInForce)) {
+      selectedTimeInForce = 'DAY';
+    }
+    final sideLabel = order.side == 'BUY' ? '买入' : '卖出';
+    final positionEffectLabel = order.positionEffect == 'OPEN' ? '开仓' : '平仓';
+
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            backgroundColor: AppColors.cardBg,
+            title: const Text(
+              '改单确认',
+              style: TextStyle(color: AppColors.textPrimary),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${order.symbol} $sideLabel$positionEffectLabel '
+                    '${order.quantity.toInt()}股\n订单号：${order.externalOrderId}',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      height: 1.6,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedOrderType,
+                    decoration: const InputDecoration(labelText: '订单类型'),
+                    items: const [
+                      DropdownMenuItem(value: 'MARKET', child: Text('市价')),
+                      DropdownMenuItem(value: 'LIMIT', child: Text('限价')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setDialogState(() => selectedOrderType = value);
+                      }
+                    },
+                  ),
+                  if (selectedOrderType == 'LIMIT')
+                    TextField(
+                      controller: priceController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(labelText: '限价'),
+                    ),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedTimeInForce,
+                    decoration: const InputDecoration(labelText: '有效期'),
+                    items: [
+                      for (final value in timeInForceOptions)
+                        DropdownMenuItem(value: value, child: Text(value)),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setDialogState(() => selectedTimeInForce = value);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('返回'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent,
+                ),
+                child: const Text('确认改单'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+
+      final limitPrice = selectedOrderType == 'LIMIT'
+          ? double.tryParse(priceController.text)
+          : null;
+      if (selectedOrderType == 'LIMIT' &&
+          (limitPrice == null || limitPrice <= 0)) {
+        _showMessage('请输入有效限价，订单未发送', AppColors.loss);
+        return;
+      }
+
+      await ref
+          .read(ordersRepositoryProvider)
+          .replaceOrder(
+            order.externalOrderId,
+            symbol: order.symbol,
+            side: order.side,
+            positionEffect: order.positionEffect!,
+            orderType: selectedOrderType,
+            quantity: order.quantity.toInt(),
+            timeInForce: selectedTimeInForce,
+            limitPrice: limitPrice,
+          );
+      if (!mounted) return;
+      ref.invalidate(ordersProvider);
+      _showMessage('改单请求已提交；最终状态尚待核对', AppColors.gain);
+    } on DioException catch (exception) {
+      if (!mounted) return;
+      final response = exception.response?.data;
+      final responseMessage = response is Map ? response['message'] : null;
+      _showMessage(
+        responseMessage is String && responseMessage.isNotEmpty
+            ? responseMessage
+            : '改单结果未确认，请核对订单状态后再操作',
+        AppColors.loss,
+      );
+    } finally {
+      priceController.dispose();
+    }
+  }
+
+  Future<void> _refreshOrderStatus(OrderResponse order) async {
+    try {
+      await ref
+          .read(ordersRepositoryProvider)
+          .refreshOrderStatus(order.externalOrderId);
+      if (!mounted) return;
+      ref.invalidate(ordersProvider);
+      _showMessage('订单状态已刷新', AppColors.gain);
+    } on DioException catch (exception) {
+      if (!mounted) return;
+      final response = exception.response?.data;
+      final responseMessage = response is Map ? response['message'] : null;
+      _showMessage(
+        responseMessage is String && responseMessage.isNotEmpty
+            ? responseMessage
+            : '状态核对失败，订单操作仍不可用',
+        AppColors.loss,
+      );
     }
   }
 
@@ -330,6 +504,8 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
                             onTabChanged: (value) =>
                                 setState(() => _orderTab = value),
                             onCancel: _cancelOrder,
+                            onReplace: _replaceOrder,
+                            onRefresh: _refreshOrderStatus,
                             compact: true,
                           ),
                         ],
@@ -375,6 +551,8 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
                                       onTabChanged: (value) =>
                                           setState(() => _orderTab = value),
                                       onCancel: _cancelOrder,
+                                      onReplace: _replaceOrder,
+                                      onRefresh: _refreshOrderStatus,
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -839,38 +1017,8 @@ class _OrderTicket extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: _SideButton(
-                    label: '开仓',
-                    active: form.positionEffect == 'OPEN',
-                    color: AppColors.accent,
-                    onTap: () => ref
-                        .read(tradeFormProvider.notifier)
-                        .setPositionEffect('OPEN'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _SideButton(
-                    label: '平仓',
-                    active: form.positionEffect == 'CLOSE',
-                    color: AppColors.loss,
-                    onTap: () => ref
-                        .read(tradeFormProvider.notifier)
-                        .setPositionEffect('CLOSE'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
             Text(
-              form.positionEffect == null
-                  ? '请选择开仓或平仓；卖出开仓建立空仓，买入平仓回补空仓'
-                  : form.positionEffect == 'OPEN'
-                  ? (form.side == 'BUY' ? '买入开仓：增加多仓' : '卖出开仓：建立或增加空仓')
-                  : (form.side == 'BUY' ? '买入平仓：回补空仓' : '卖出平仓：减少多仓'),
+              '开平仓由后端依据券商当前持仓判断；跨仓时先平仓，受理后再提交剩余部分。',
               style: const TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 11,
@@ -1406,6 +1554,8 @@ class _OrdersPanel extends StatelessWidget {
     required this.selectedTab,
     required this.onTabChanged,
     required this.onCancel,
+    required this.onReplace,
+    required this.onRefresh,
     this.compact = false,
   });
 
@@ -1413,6 +1563,8 @@ class _OrdersPanel extends StatelessWidget {
   final String selectedTab;
   final ValueChanged<String> onTabChanged;
   final ValueChanged<OrderResponse> onCancel;
+  final ValueChanged<OrderResponse> onReplace;
+  final ValueChanged<OrderResponse> onRefresh;
   final bool compact;
 
   @override
@@ -1473,12 +1625,26 @@ class _OrdersPanel extends StatelessWidget {
                     final order = filtered[index];
                     final canCancel =
                         order.status == 'PENDING' ||
-                        order.status == 'SUBMITTING';
+                        order.status == 'PARTIALLY_FILLED';
+                    final canReplace =
+                        order.status == 'PENDING' &&
+                        order.brokerName == 'TASTYTRADE' &&
+                        {
+                          'MARKET',
+                          'LIMIT',
+                        }.contains((order.orderType ?? '').toUpperCase()) &&
+                        order.positionEffect != null &&
+                        order.quantity == order.quantity.truncateToDouble();
+                    final canRefresh = order.status == 'UNKNOWN';
                     if (!compact) {
                       return _OrderTableRow(
                         order: order,
                         canCancel: canCancel,
+                        canReplace: canReplace,
+                        canRefresh: canRefresh,
                         onCancel: () => onCancel(order),
+                        onReplace: () => onReplace(order),
+                        onRefresh: () => onRefresh(order),
                       );
                     }
                     return Padding(
@@ -1522,25 +1688,36 @@ class _OrdersPanel extends StatelessWidget {
                           ),
                           Expanded(
                             child: Text(
-                              order.status,
+                              _orderStatusLabel(order.status),
                               style: const TextStyle(
                                 color: AppColors.textSecondary,
                                 fontSize: 11,
                               ),
                             ),
                           ),
+                          if (canReplace)
+                            IconButton(
+                              onPressed: () => onReplace(order),
+                              tooltip: '改单',
+                              icon: const Icon(Icons.edit_outlined),
+                              color: AppColors.accent,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          if (canRefresh)
+                            IconButton(
+                              onPressed: () => onRefresh(order),
+                              tooltip: '核对状态',
+                              icon: const Icon(Icons.sync),
+                              color: AppColors.accent,
+                              visualDensity: VisualDensity.compact,
+                            ),
                           if (canCancel)
-                            TextButton(
+                            IconButton(
                               onPressed: () => onCancel(order),
-                              style: TextButton.styleFrom(
-                                foregroundColor: AppColors.loss,
-                                minimumSize: Size.zero,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 6,
-                                ),
-                              ),
-                              child: const Text('取消'),
+                              tooltip: '取消订单',
+                              icon: const Icon(Icons.cancel_outlined),
+                              color: AppColors.loss,
+                              visualDensity: VisualDensity.compact,
                             ),
                         ],
                       ),
@@ -1571,7 +1748,7 @@ class _OrderTableHeader extends StatelessWidget {
         children: [
           for (var index = 0; index < labels.length; index++)
             Expanded(
-              flex: const [13, 15, 14, 13, 14, 16, 15][index],
+              flex: const [20, 14, 13, 12, 13, 14, 14][index],
               child: Text(
                 labels[index],
                 maxLines: 1,
@@ -1594,12 +1771,20 @@ class _OrderTableRow extends StatelessWidget {
   const _OrderTableRow({
     required this.order,
     required this.canCancel,
+    required this.canReplace,
+    required this.canRefresh,
     required this.onCancel,
+    required this.onReplace,
+    required this.onRefresh,
   });
 
   final OrderResponse order;
   final bool canCancel;
+  final bool canReplace;
+  final bool canRefresh;
   final VoidCallback onCancel;
+  final VoidCallback onReplace;
+  final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -1609,19 +1794,39 @@ class _OrderTableRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            flex: 13,
-            child: canCancel
-                ? TextButton(
+            flex: 20,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (canReplace)
+                  IconButton(
+                    onPressed: onReplace,
+                    tooltip: '改单',
+                    icon: const Icon(Icons.edit_outlined),
+                    color: AppColors.accent,
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                  ),
+                if (canRefresh)
+                  IconButton(
+                    onPressed: onRefresh,
+                    tooltip: '核对状态',
+                    icon: const Icon(Icons.sync),
+                    color: AppColors.accent,
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                  ),
+                if (canCancel)
+                  IconButton(
                     onPressed: onCancel,
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.loss,
-                      minimumSize: Size.zero,
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: const Text('取消', style: TextStyle(fontSize: 10)),
-                  )
-                : const Text(
+                    tooltip: '取消订单',
+                    icon: const Icon(Icons.cancel_outlined),
+                    color: AppColors.loss,
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                  ),
+                if (!canReplace && !canRefresh && !canCancel)
+                  const Text(
                     '—',
                     textAlign: TextAlign.center,
                     style: TextStyle(
@@ -1629,9 +1834,11 @@ class _OrderTableRow extends StatelessWidget {
                       fontSize: 11,
                     ),
                   ),
+              ],
+            ),
           ),
           Expanded(
-            flex: 15,
+            flex: 14,
             child: Text(
               order.symbol,
               maxLines: 1,
@@ -1644,7 +1851,7 @@ class _OrderTableRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            flex: 14,
+            flex: 13,
             child: Text(
               price,
               textAlign: TextAlign.center,
@@ -1655,7 +1862,7 @@ class _OrderTableRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            flex: 13,
+            flex: 12,
             child: Text(
               order.quantity.toStringAsFixed(
                 order.quantity.truncateToDouble() == order.quantity ? 0 : 2,
@@ -1668,7 +1875,7 @@ class _OrderTableRow extends StatelessWidget {
             ),
           ),
           const Expanded(
-            flex: 14,
+            flex: 13,
             child: Text(
               '—',
               textAlign: TextAlign.center,
@@ -1676,7 +1883,7 @@ class _OrderTableRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            flex: 16,
+            flex: 14,
             child: Text(
               order.side,
               textAlign: TextAlign.center,
@@ -1687,9 +1894,9 @@ class _OrderTableRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            flex: 15,
+            flex: 14,
             child: Text(
-              order.status,
+              _orderStatusLabel(order.status),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

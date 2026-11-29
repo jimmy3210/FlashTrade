@@ -21,7 +21,10 @@ void main() {
       expect(orders.single.id, 'broker-order-123');
       expect(orders.single.externalOrderId, 'broker-order-123');
       expect(orders.single.quantity, 1.5);
-      expect(orders.single.orderType, isNull);
+      expect(orders.single.filledQuantity, 0.5);
+      expect(orders.single.orderType, 'LIMIT');
+      expect(orders.single.timeInForce, 'DAY');
+      expect(orders.single.brokerName, 'TASTYTRADE');
 
       await repository.cancelOrder(orders.single.externalOrderId);
 
@@ -29,6 +32,40 @@ void main() {
       expect(
         adapter.requestOptions?.path,
         '${ApiConstants.placeOrder}/broker-order-123',
+      );
+
+      await repository.replaceOrder(
+        orders.single.externalOrderId,
+        symbol: 'AAPL',
+        side: 'BUY',
+        positionEffect: 'OPEN',
+        orderType: 'LIMIT',
+        quantity: 1,
+        timeInForce: 'GTC',
+        limitPrice: 190.25,
+      );
+
+      expect(adapter.requestOptions?.method, 'PUT');
+      expect(
+        adapter.requestOptions?.path,
+        '${ApiConstants.placeOrder}/broker-order-123',
+      );
+      expect(adapter.requestOptions?.data, {
+        'symbol': 'AAPL',
+        'side': 'BUY',
+        'positionEffect': 'OPEN',
+        'orderType': 'LIMIT',
+        'quantity': 1,
+        'timeInForce': 'GTC',
+        'limitPrice': 190.25,
+      });
+
+      await repository.refreshOrderStatus(orders.single.externalOrderId);
+
+      expect(adapter.requestOptions?.method, 'GET');
+      expect(
+        adapter.requestOptions?.path,
+        '${ApiConstants.placeOrder}/broker-order-123/status',
       );
     },
   );
@@ -46,8 +83,10 @@ class _RecordingAdapter implements HttpClientAdapter {
     requestOptions = options;
     return ResponseBody.fromString(
       '[{"id":null,"externalOrderId":"broker-order-123","symbol":"AAPL",'
-      '"side":"BUY","positionEffect":"OPEN","quantity":1.5,"price":190.25,'
-      '"status":"PENDING","createdAt":"2026-11-21T00:00:00"}]',
+      '"side":"BUY","positionEffect":"OPEN","quantity":1.5,'
+      '"filledQuantity":0.5,"price":190.25,'
+      '"status":"PENDING","orderType":"LIMIT","timeInForce":"DAY",'
+      '"brokerName":"TASTYTRADE","createdAt":"2026-11-21T00:00:00"}]',
       200,
       headers: {
         Headers.contentTypeHeader: ['application/json'],

@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.dto.portfolio;
 
 import com.tradex.flashtrade.entity.OrderSide;
+import com.tradex.flashtrade.entity.OrderSource;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.entity.PositionEffect;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -23,10 +24,20 @@ public class OrderResponse {
     private PositionEffect positionEffect;
     @Schema(description = "委托数量", example = "100")
     private BigDecimal quantity;
+    @Schema(description = "已成交数量", example = "25")
+    private BigDecimal filledQuantity;
     @Schema(description = "委托价格", example = "150.00")
     private BigDecimal price;
     @Schema(description = "订单状态", example = "FILLED")
     private OrderStatus status;
+    @Schema(description = "订单来源", example = "BROKER")
+    private OrderSource orderSource;
+    @Schema(description = "订单类型", example = "LIMIT")
+    private String orderType;
+    @Schema(description = "有效期", example = "DAY")
+    private String timeInForce;
+    @Schema(description = "止损价格")
+    private BigDecimal stopPrice;
     @Schema(description = "券商名称", example = "SCHWAB")
     private String brokerName;
     @Schema(description = "外部订单编号")
@@ -45,8 +56,13 @@ public class OrderResponse {
         this.side            = b.side;
         this.positionEffect  = b.positionEffect;
         this.quantity        = b.quantity;
+        this.filledQuantity  = b.filledQuantity;
         this.price           = b.price;
         this.status          = b.status;
+        this.orderSource     = b.orderSource;
+        this.orderType       = b.orderType;
+        this.timeInForce     = b.timeInForce;
+        this.stopPrice       = b.stopPrice;
         this.brokerName      = b.brokerName;
         this.externalOrderId = b.externalOrderId;
         this.createdAt       = b.createdAt;
@@ -61,8 +77,13 @@ public class OrderResponse {
     public OrderSide getSide()            { return side; }
     public PositionEffect getPositionEffect() { return positionEffect; }
     public BigDecimal getQuantity()       { return quantity; }
+    public BigDecimal getFilledQuantity() { return filledQuantity; }
     public BigDecimal getPrice()          { return price; }
     public OrderStatus getStatus()        { return status; }
+    public OrderSource getOrderSource()     { return orderSource; }
+    public String getOrderType()            { return orderType; }
+    public String getTimeInForce()          { return timeInForce; }
+    public BigDecimal getStopPrice()        { return stopPrice; }
     public String getBrokerName()         { return brokerName; }
     public String getExternalOrderId()    { return externalOrderId; }
     public LocalDateTime getCreatedAt()   { return createdAt; }
@@ -75,8 +96,13 @@ public class OrderResponse {
         private OrderSide side;
         private PositionEffect positionEffect;
         private BigDecimal quantity;
+        private BigDecimal filledQuantity;
         private BigDecimal price;
         private OrderStatus status;
+        private OrderSource orderSource;
+        private String orderType;
+        private String timeInForce;
+        private BigDecimal stopPrice;
         private String brokerName;
         private String externalOrderId;
         private LocalDateTime createdAt;
@@ -88,8 +114,13 @@ public class OrderResponse {
         public Builder side(OrderSide v)            { this.side            = v; return this; }
         public Builder positionEffect(PositionEffect v) { this.positionEffect = v; return this; }
         public Builder quantity(BigDecimal v)       { this.quantity        = v; return this; }
+        public Builder filledQuantity(BigDecimal v) { this.filledQuantity  = v; return this; }
         public Builder price(BigDecimal v)          { this.price           = v; return this; }
         public Builder status(OrderStatus v)        { this.status          = v; return this; }
+        public Builder orderSource(OrderSource v)     { this.orderSource     = v; return this; }
+        public Builder orderType(String v)            { this.orderType       = v; return this; }
+        public Builder timeInForce(String v)          { this.timeInForce     = v; return this; }
+        public Builder stopPrice(BigDecimal v)        { this.stopPrice       = v; return this; }
         public Builder brokerName(String v)         { this.brokerName      = v; return this; }
         public Builder externalOrderId(String v)    { this.externalOrderId = v; return this; }
         public Builder createdAt(LocalDateTime v)   { this.createdAt       = v; return this; }

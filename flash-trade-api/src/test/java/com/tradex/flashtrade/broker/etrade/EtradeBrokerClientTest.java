@@ -18,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
+import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.broker.etrade.config.EtradeProperties;
 import com.tradex.flashtrade.broker.etrade.dto.EtradePortfolioResponse;
 import com.tradex.flashtrade.broker.etrade.dto.EtradeTransactionResponse;
@@ -39,12 +40,15 @@ class EtradeBrokerClientTest {
 
     @Mock
     private BrokerConfigService brokerConfigService;
+    @Mock
+    private FlashTradeMockClient flashTradeMockClient;
 
     private EtradeBrokerClient client;
 
     @BeforeEach
     void setUp() {
-        client = new EtradeBrokerClient(etradeProps, etradeRestClient, etradeMapper, brokerConfigService);
+        client = new EtradeBrokerClient(
+                etradeProps, etradeRestClient, etradeMapper, brokerConfigService, flashTradeMockClient);
     }
 
     @Test
@@ -57,11 +61,13 @@ class EtradeBrokerClientTest {
     @DisplayName("Mock 模式: getPortfolio 不调用 RestClient，直接返回演示数据")
     void getPortfolio_mockEnabled_returnsMockPortfolio() {
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
+        BrokerPortfolio expected = BrokerPortfolio.builder()
+                .accountId("account-001").brokerName("ETRADE").positions(List.of()).build();
+        when(flashTradeMockClient.getPortfolio("ETRADE", "account-001")).thenReturn(expected);
 
         BrokerPortfolio result = client.getPortfolio("account-001");
 
-        assertThat(result.getBrokerName()).isEqualTo("ETRADE");
-        assertThat(result.getPositions()).isNotEmpty();
+        assertThat(result).isSameAs(expected);
         verifyNoInteractions(etradeRestClient);
         verifyNoInteractions(etradeMapper);
     }
@@ -70,10 +76,13 @@ class EtradeBrokerClientTest {
     @DisplayName("Mock 模式: getOrders 不调用 RestClient，直接返回演示数据")
     void getOrders_mockEnabled_returnsMockOrders() {
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
+        List<BrokerOrder> expected = List.of(BrokerOrder.builder().externalOrderId("mock-order-1").build());
+        when(flashTradeMockClient.getOrders("ETRADE", "account-001")).thenReturn(expected);
 
         List<BrokerOrder> result = client.getOrders("account-001");
 
-        assertThat(result).isNotEmpty();
+        assertThat(result).isSameAs(expected);
+        verify(flashTradeMockClient).getOrders("ETRADE", "account-001");
         verifyNoInteractions(etradeRestClient);
     }
 

@@ -8,6 +8,8 @@
 #   mkdir -p secrets
 #   echo "flashtrade123"  > secrets/db_password.txt
 #   echo "$(openssl rand -base64 32)" > secrets/jwt_secret.txt
+#   openssl rand -base64 32 > secrets/broker_dev_account_encryption_key.txt
+#   Back up this key securely; losing it makes stored broker credentials unrecoverable.
 # ===================================================
 
 name: flashtrade
@@ -24,6 +26,8 @@ secrets:
     file: ./secrets/schwab_client_id.txt
   schwab_client_secret:
     file: ./secrets/schwab_client_secret.txt
+  broker_dev_account_encryption_key:
+    file: ./secrets/broker_dev_account_encryption_key.txt
 
 services:
 
@@ -33,6 +37,7 @@ services:
   # 配置源：./config-repo（本地文件系统）
   # -----------------------------------------------
   config-server:
+    image: flashtrade/config-server:latest
     build:
       context: ../config-server
       dockerfile: Dockerfile
@@ -111,6 +116,7 @@ services:
   # コメントアウト: ローカル開発では mvn spring-boot:run を使用
   # -----------------------------------------------
   flashtrade-api:
+    image: flashtrade/flashtrade-api:latest
     build:
       context: ..
       dockerfile: Dockerfile
@@ -121,6 +127,7 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: dev
       CONFIG_SERVER_URL: http://config-server:8888
+      FLASH_TRADE_MOCK_BASE_URL: http://flashtrade-mock:8090
       DB_HOST: mysql
       DB_PORT: 3306
       DB_USERNAME: flashtrade
@@ -132,6 +139,7 @@ services:
       - jwt_secret
       - schwab_client_id
       - schwab_client_secret
+      - broker_dev_account_encryption_key
     ports:
       - "8080:8080"
     depends_on:
@@ -140,6 +148,8 @@ services:
       mysql:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      flashtrade-mock:
         condition: service_healthy
     healthcheck:
       test:
@@ -170,6 +180,7 @@ services:
     command: [ "migrate" ]
 
   flashtrade-mock:
+    image: flashtrade/flashtrade-mock:latest
     build:
       context: ../../flash-trade-mock
       dockerfile: Dockerfile
@@ -189,6 +200,7 @@ services:
       - flashtrade-network
 
   flashtrade-admin:
+    image: flashtrade/flashtrade-admin:latest
     build:
       context: ../../flash-trade-web
       dockerfile: Dockerfile

@@ -36,6 +36,10 @@ public interface BrokerClient {
     /** 获取指定账户的订单列表 */
     List<BrokerOrder> getOrders(String accountId);
 
+    default List<BrokerOrder> getOrdersSince(String accountId, LocalDate startDate) {
+        return getOrders(accountId);
+    }
+
     /** 获取指定账户的成交记录 */
     List<BrokerTrade> getTrades(String accountId);
 
@@ -48,6 +52,10 @@ public interface BrokerClient {
     }
 
     /** 获取指定账户的 Watchlist（券商若支持） */
+    default boolean supportsWatchlist(String accountId) {
+        return false;
+    }
+
     default List<BrokerWatchlistItem> getWatchlist(String accountId) {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getWatchlist");
     }

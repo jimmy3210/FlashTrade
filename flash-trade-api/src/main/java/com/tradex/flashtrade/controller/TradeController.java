@@ -28,6 +28,10 @@ import com.tradex.flashtrade.broker.dto.BalanceSnapshotTimeOfDay;
 import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.common.ApiResponse;
+import com.tradex.flashtrade.dto.trade.CloseAllPositionsExecuteRequest;
+import com.tradex.flashtrade.dto.trade.CloseAllPositionsExecutionResponse;
+import com.tradex.flashtrade.dto.trade.CloseAllPositionsPreviewRequest;
+import com.tradex.flashtrade.dto.trade.CloseAllPositionsPreviewResponse;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.service.BrokerAccountService;
@@ -62,6 +66,33 @@ public class TradeController {
         this.userLookupService = userLookupService;
     }
 
+    @PostMapping("/positions/close-all/preview")
+    @Operation(summary = "预览全部持仓平仓计划",
+            description = "实时读取当前账户持仓，并逐笔执行券商预览；不会提交订单。")
+    public ResponseEntity<ApiResponse<CloseAllPositionsPreviewResponse>> previewCloseAllPositions(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @RequestParam(required = false) Long accountId,
+            @Valid @RequestBody CloseAllPositionsPreviewRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                tradeExecutionService.previewCloseAllPositions(
+                        userDetails.getUsername(), accountId, request.clientOperationId())));
+    }
+
+    @PostMapping("/positions/close-all")
+    @Operation(summary = "执行全部持仓平仓",
+            description = "仅执行用户已确认的预览指纹；串行提交市价 DAY 平仓委托，停止于首个未确认结果。")
+    public ResponseEntity<ApiResponse<CloseAllPositionsExecutionResponse>> executeCloseAllPositions(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @RequestParam(required = false) Long accountId,
+            @Valid @RequestBody CloseAllPositionsExecuteRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                tradeExecutionService.executeCloseAllPositions(
+                        userDetails.getUsername(),
+                        accountId,
+                        request.clientOperationId(),
+                        request.snapshotFingerprint())));
+    }
+
     /**
      * 下单
      *
@@ -70,7 +101,7 @@ public class TradeController {
      */
     @PostMapping("/order")
     @Operation(summary = "下单",
-               description = "向已绑定账户发送买入或卖出委托，必须明确指定开仓或平仓。券商适配器不支持的动作会在调用券商前拒绝。accountId 为本系统账户 ID；支持 clientOrderId 幂等控制。")
+               description = "向已绑定账户发送买入或卖出委托。省略 positionEffect 时，后端依据券商当前持仓推断开平；跨越持仓时先提交平仓，再在平仓获受理后提交剩余开仓部分。明确拒绝会保存为 REJECTED 并返回失败；仅券商结果不明时返回 ORDER_RESULT_UNCONFIRMED。accountId 为本系统账户 ID；支持 clientOrderId 幂等控制。")
     public ResponseEntity<ApiResponse<PlaceOrderResult>> placeOrder(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) Long accountId,
@@ -78,7 +109,16 @@ public class TradeController {
         PlaceOrderResult result = tradeExecutionService.placeOrder(
                 userDetails.getUsername(), accountId, request);
         if (!result.isSuccess()) {
-            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED);
+            if (result.isOutcomeUnknown()) {
+                throw new BusinessException(
+                        ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        result.getMessage() == null
+                                ? ErrorCode.ORDER_RESULT_UNCONFIRMED.getMessage()
+                                : result.getMessage());
+            }
+            throw new BusinessException(
+                    ErrorCode.INVALID_ARGUMENT,
+                    result.getMessage() == null ? "订单提交失败" : result.getMessage());
         }
         return ResponseEntity.ok(ApiResponse.success(result));
     }
@@ -90,7 +130,9 @@ public class TradeController {
      * @param externalOrderId 券商侧委托 ID
      */
     @DeleteMapping("/order/{externalOrderId}")
-    @Operation(summary = "撤单", description = "撤销已绑定账户的未成交委托；accountId 如提供，必须为本系统账户 ID。")
+    @Operation(summary = "撤单",
+            description = "撤销当前用户账户中已持久化的未成交委托；accountId 如提供，必须为本系统账户 ID。"
+                    + "成功响应仅表示撤单请求已受理，最终状态需通过委托状态查询确认。")
     public ResponseEntity<ApiResponse<Void>> cancelOrder(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) Long accountId,
@@ -127,7 +169,9 @@ public class TradeController {
 
     @PutMapping("/order/{externalOrderId}")
     @Operation(summary = "改单（Cancel/Replace）",
-               description = "替换指定券商委托；返回新委托或保持结果未知语义。")
+            description = "仅改单当前用户账户中已持久化且券商确认仍未成交的委托。"
+                    + "Tastytrade 当前仅支持调整单腿股票订单的限价/市价类型、价格和有效期，不允许修改合约、方向或数量。"
+                    + "请求成功仅表示券商已受理；在重新查询确认前，本地订单保持待核对状态。")
     public ResponseEntity<ApiResponse<PlaceOrderResult>> replaceOrder(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) Long accountId,
@@ -177,6 +221,7 @@ public class TradeController {
             @AuthenticationPrincipal UserDetails userDetails) {
         Long userId = userLookupService.getUserIdByUsername(userDetails.getUsername());
         BrokerAccountDto account = brokerAccountService.getCurrentAccountForUser(userId);
+        account.setAccountNo(BrokerAccountDto.maskAccountNo(account.getAccountNo()));
         return ResponseEntity.ok(ApiResponse.success(account));
     }
 

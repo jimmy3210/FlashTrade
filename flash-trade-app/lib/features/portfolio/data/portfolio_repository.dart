@@ -21,4 +21,11 @@ class PortfolioRepository {
         .map((e) => AssetViewResponse.fromJson(e as Map<String, dynamic>))
         .toList();
   }
+
+  Future<PortfolioSyncStatusResponse> getSyncStatus() async {
+    final response = await _dio.get(ApiConstants.portfolioSyncStatus);
+    return PortfolioSyncStatusResponse.fromJson(
+      response.data as Map<String, dynamic>,
+    );
+  }
 }

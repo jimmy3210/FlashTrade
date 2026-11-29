@@ -28,6 +28,8 @@ app:
   security:
     # Empty by default: forwarding headers are ignored until trusted proxy CIDRs are configured.
     trusted-proxies: ${APP_SECURITY_TRUSTED_PROXIES:}
+    broker-dev-account:
+      encryption-key-file: ${BROKER_DEV_ACCOUNT_ENCRYPTION_KEY_FILE:/run/secrets/broker_dev_account_encryption_key}
     bootstrap-super-admin:
       enabled: ${BOOTSTRAP_SUPER_ADMIN_ENABLED:false}
       username: ${BOOTSTRAP_SUPER_ADMIN_USERNAME:}
@@ -75,6 +77,8 @@ springdoc:
 # flashtrade.fix.enabled=true にすることで FIX 機能が有効化される
 # ============================================================
 flashtrade:
+  mock:
+    base-url: ${FLASH_TRADE_MOCK_BASE_URL:http://localhost:8090}
   fix:
     enabled: false          # 本番/開発で true に変更（または profiles で上書き）
     log-directory: logs/fix

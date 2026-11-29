@@ -4,7 +4,6 @@ class TradeFormState {
   const TradeFormState({
     this.symbol = '',
     this.side = 'BUY',
-    this.positionEffect,
     this.orderType = 'MARKET',
     this.timeInForce = 'DAY',
     this.quantity = '',
@@ -18,7 +17,6 @@ class TradeFormState {
 
   final String symbol;
   final String side;
-  final String? positionEffect;
   final String orderType;
   final String timeInForce;
   final String quantity;
@@ -32,7 +30,6 @@ class TradeFormState {
   TradeFormState copyWith({
     String? symbol,
     String? side,
-    Object? positionEffect = _sentinel,
     String? orderType,
     String? timeInForce,
     String? quantity,
@@ -46,9 +43,6 @@ class TradeFormState {
     return TradeFormState(
       symbol: symbol ?? this.symbol,
       side: side ?? this.side,
-      positionEffect: identical(positionEffect, _sentinel)
-          ? this.positionEffect
-          : positionEffect as String?,
       orderType: orderType ?? this.orderType,
       timeInForce: timeInForce ?? this.timeInForce,
       quantity: quantity ?? this.quantity,

@@ -55,7 +55,7 @@ Web 管理端面向内部管理员和获授权的风控/运营人员，用于用
 - 管理端只允许管理员身份登录；交易端只允许交易身份登录。
 - 管理端 Access/Refresh Token 使用 `flash-trade-admin` audience；交易端使用 `flash-trade-trader` audience。
 - 两类数字 ID 不可跨表解释；审计日志和管理操作须同时记录主体类型与主体 ID。
-- `t_user_scope.user_id` 指向管理员表；交易账户、订单、持仓和券商账户仍归属交易用户表。
+- V40 已移除未使用的 `t_user_scope` 表；当前公司 Scope 从 `admin_users.company_id` 解析。交易账户、订单、持仓和券商账户仍归属交易用户表。
 - 管理端登录、刷新、登出和管理 API 只能接受管理员 audience；交易端不能通过修改前端入口或普通登录获取管理权限。
 - 默认管理员迁移和本地 seed 只用于受控环境；V25 固定哈希的 `admin` 在未轮换时迁移后停用。
 
@@ -74,17 +74,17 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 | 管理员登录 | `/login` | `Login.vue` | 使用当前 TypeScript 路由配置按需加载；首次登录或会话过期后，登录仅在目标为已注册管理路由时返回原页面，否则进入默认管理页；登录端点、Token 生命周期和管理员角色限制需联调确认 |
 | 管理壳/默认页 | `/dashboard` | `Dashboard.vue` | 使用当前 TypeScript 路由配置按需加载；管理壳默认进入运营概览；概览从管理 API 汇总用户、券商账户、持仓和待处理订单，指标失败时独立显示错误与重试 |
 | 运营概览 | `/dashboard/overview` | `AdminOverview.vue` | 按当前 TypeScript 路由异步加载；只读摘要；展示本次请求完成时间，不将数据宣称为实时券商状态 |
-| 在仓管理 | `/dashboard/positions` | `PositionManage.vue` | 有页面；关闭/平仓操作须核验目标 API、权限、二次确认和审计 |
+| 在仓管理 | `/dashboard/positions` | `PositionManage.vue` | 标题与 Flutter「在仓一览」一致；按公司、当前绑定用户分组展示账户和持仓快照；每个用户可先预览券商实时持仓，再确认提交市价 DAY 平仓委托；仅 SANDBOX/MOCK 环境可用，LIVE 禁止；券商受理不代表已成交 |
 | 用户列表 | `/dashboard/users` | `users/UserList.vue` | 有列表路由 |
-| 新建用户 | `/dashboard/users/create` | `users/UserCreate.vue` | 有新建路由；账户创建/绑定语义需统一 |
+| 新建用户 | `/dashboard/users/create` | `users/UserCreate.vue` | 有新建路由；账户创建/绑定由券商账户管理分别处理 |
 | 编辑/预览用户 | `/dashboard/users/:id/edit`、`/dashboard/users/:id/view` | `users/UserEdit.vue`、`users/UserView.vue` | 有路由；字段和 API 契约需对照后端 |
 | 公司管理 | `/dashboard/companies` 及 create/edit/view | `companies/*` | 有 CRUD 页面路由；组织/Scope 授权尚需核实 |
 | 券商账户 | `/dashboard/broker-accounts` 及 create/edit/view | `broker-accounts/*` | 有账户管理路由 |
-| 用户账户绑定 | `/dashboard/user-broker-binding` | `broker-accounts/UserBrokerBinding.vue` | 有绑定页面；一对一当前绑定规则需与服务端一致 |
+| 用户账户绑定 | `/dashboard/user-broker-binding` | `broker-accounts/UserBrokerBinding.vue` | 有绑定页面；当前账户一对一绑定规则需与服务端一致 |
 | 券商配置 | `/dashboard/brokers` | `BrokerConfig.vue` | 有配置页面；全局运行配置不决定 Tastytrade 账户环境，账户环境由账户记录和部署准入共同决定 |
 | 订单管理 | `/dashboard/orders` | `OrderManagement.vue` | 服务端分页、筛选和允许字段的服务端排序；有查看/标记能力；撤单在确认券商侧结果前保持禁用 |
 | 审计日志 | `/dashboard/audit-logs` | `AuditLogDashboard.vue` | 操作、登录、API 调用和系统事件支持多条件组合筛选、结果状态、时间范围及服务端分页；系统事件详情展示事件消息、关联资源/用户/订单及解决时间，不包含堆栈信息 |
-| 风控管理 | `/dashboard/risk` | `RiskManagement.vue` | 页面已接入账户状态查询；写操作仅允许服务端确认唯一、ACTIVE、SANDBOX 账户。强制清仓前后端均暂停，等待执行结果核验能力 |
+| 风控管理 | `/dashboard/risk` | `RiskManagement.vue` | 页面按账户内部 ID 查询风控状态并展示账户公司/当前绑定；状态写操作和强制清仓均由前后端暂停，等待账户 Scope 授权与结果核验能力 |
 | 业绩管理 | 菜单占位 | 无 | 目前为禁用/占位，是否属于首发需确认 |
 
 ### 2.2 管理 API 现状
@@ -93,24 +93,24 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 
 | 能力 | 已发现的 API 路径 | 权限/备注 |
 |---|---|---|
-| 在仓监控 | `GET /admin/positions`（`AdminController`）、`GET /positions`（`AdminPositionController`） | 存在重复读取入口；统一路径和权限语义 |
-| 持仓关闭/清仓操作 | `POST /positions/close_all`、`POST /admin/risk/liquidate` | 当前均由后端拒绝并返回状态错误；不得在完成逐账户授权、环境校验、执行结果核验和可靠审计前开放 |
+| 在仓监控 | `GET /positions`（`AdminPositionController`）；旧 `GET /admin/positions`（`AdminController`） | Web 页面使用 `/positions`；平台管理员可跨公司读取，公司管理员由 `TenantScopeService` 限制到账户所属公司；返回公司内全部账户，空持仓账户仍保留，账户号脱敏，用户名按当前绑定关系读取 |
+| 持仓关闭/清仓操作 | `POST /positions/close_all/preview`、`POST /positions/close_all`、`POST /admin/risk/liquidate` | 在仓页平仓仅对超级管理员全局开放，风险管理员由后端按当前公司 Scope 校验目标用户及当前绑定账户；仅 SANDBOX/MOCK 环境可执行，LIVE 拒绝；预览指纹、逐账户风控/幂等/结果核验及操作者审计必需。券商适配器不支持时安全拒绝；独立风险清仓端点仍拒绝执行 |
 | 用户管理 | `GET/POST /users`、`GET/PUT /users/{id}`、`POST /users/status`、`POST /users/{id}/password` | `UserAdminController` 使用管理员角色保护 |
 | 公司管理 | `GET/POST /api/v1/admin/companies`、`GET/PUT/DELETE /api/v1/admin/companies/{id}`、`POST /{id}/status` | 管理员角色保护；与 `/admin/**` 路径并存 |
-| 券商账户 | `GET/POST /admin/broker-accounts`、`GET/PUT/DELETE /{id}` | `BrokerAccountAdminController` 管理员保护 |
-| 用户当前账户/绑定 | `GET /admin/broker-accounts/user/{userId}/current`、`POST /admin/broker-accounts/user/{userId}/bind/{accountId}` | 切换绑定应校验账户状态及唯一绑定 |
+| 券商账户 | `GET/POST /admin/broker-accounts`、`GET/PUT/DELETE /{id}`、`GET /{id}/reveal-account-number` | 常规响应中的账户号脱敏；完整账号仅 SUPER_ADMIN 在详情页显式揭示，记录 API 审计并禁止缓存 |
+| 用户当前账户/绑定 | `GET /admin/broker-accounts/user/{userId}/current`、`POST /admin/broker-accounts/user/{userId}/bind/{accountId}`、`DELETE /admin/broker-accounts/user/{userId}/bind/{accountId}` | 仅平台超级管理员可变更；解绑仅清除当前绑定并保留账户记录与历史，使用预期账户 ID 防止旧状态误解绑 |
 | 券商配置 | `GET /admin/brokers/configs`、`GET/PUT /admin/brokers/configs/{brokerName}` | 全局运行配置仍须审计和受限；Tastytrade REST 环境由券商账户 `api_environment` 选择，并受部署准入限制 |
 | 订单管理 | `GET /admin/orders`、`GET /admin/orders/{orderId}`、`PUT /admin/orders/{orderId}/mark`、`DELETE /admin/orders/{orderId}/cancel` | 管理员保护；“标记”和真实券商状态需区分 |
-| 风控 | `GET /admin/risk/status`、`POST /disable`、`POST /enable`、`POST /limit`、`POST /liquidate` | 写操作有管理员角色保护，并在服务层校验目标为唯一、活跃的 SANDBOX 账户；清仓端点拒绝执行。细粒度 Scope 尚未实现/核实 |
-| 审计查询 | `GET /admin/audit/operations`、`/logins`、`/api-calls`、`/events` | 支持对应操作者/目标/HTTP 结果、用户/IP/状态、端点/响应码/错误/关键操作、事件类型/级别/组件、时间范围等组合筛选及服务端分页；与旧 `/admin/logs/*` 路径并存，仍需统一前端依赖和文档 |
+| 风控 | `GET /admin/risk/status`、`POST /disable`、`POST /enable`、`POST /limit`、`POST /liquidate` | 状态查询接收本地券商账户 ID，并经账户服务执行公司 Scope 校验；写操作暂不可用，清仓端点拒绝执行 |
+| 审计查询 | `GET /admin/audit/operations`、`/logins`、`/api-calls`、`/events` | 支持对应操作者/目标/HTTP 结果、用户/IP/状态、端点/响应码/错误/关键操作、事件类型/级别/组件、时间范围等组合筛选及服务端分页；旧 `/admin/logs/*` 路径已由 V40 移除 |
 
 ### 2.3 已知接口/页面对齐问题
 
 - 管理端登录页面、请求封装与后端认证入口需统一；禁止仅凭任意有效用户 JWT 进入管理工作流。
-- `PositionManage.vue` 当前读取 `GET /positions`；后端仍同时存在 `GET /admin/positions` 和 `GET /positions`，响应结构不同且尚无细粒度 Scope 过滤。应先定义权威分页/响应契约与授权范围，再收敛重复路由。`POST /positions/close_all` 已由后端拒绝，不能从前端开放。
+- `PositionManage.vue` 读取 `GET /positions`，按账户公司和当前绑定用户展示快照；公司管理员请求由后端按 `t_broker_account.company_id` 过滤。旧 `GET /admin/positions` 仍是平台管理员全局读取入口，后续需统一重复路由。管理员平仓须先向券商读取实时持仓并展示计划，再提交预览指纹；服务端每次重新校验目标用户当前绑定、公司 Scope、账户环境、风控和冲突订单，并记录操作人。LIVE 账户禁止，未知结果不得自动或盲目重试。
 - 公司管理使用 `/api/v1/admin/companies`，其他管理 API 主要使用 `/admin/**` 或 `/users`，需明确统一 API 前缀/代理策略。
-- 审计页面使用 `/admin/audit/**`，后端另有旧 `/admin/logs/**` 端点；确定权威路径和兼容策略，避免双重实现造成日志来源不一致。
-- 风控页面已接入；服务端风控状态变更现在拒绝非 ACTIVE、非 SANDBOX 或无法唯一识别的账户，并在审计写入失败时让请求失败。管理员 Scope 仍未实现/核实；强制清仓 API 已关闭，待可靠的异步执行状态、逐账户授权和审计能力完成后再评审开放。
+- 审计页面和后端统一使用 `/admin/audit/**`；V40 已移除只读旧 `/admin/logs/**` 端点及其旧表。
+- 风控页面仍仅提供账户列表和状态查询；服务端风控状态变更及独立强制清仓 API 仍拒绝执行。在仓页的一键平仓是单个已绑定用户账户的受确认交易流程，并不开放跨公司的清仓操作。
 - 管理文档中的“业绩管理”目前是占位，应确认要删除、隐藏还是列入后续版本。
 
 ## 3. 管理端功能设计
@@ -164,7 +164,7 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 **页面能力**
 
 - 用户列表：分页、按用户名/启用状态/角色过滤；显示用户状态、当前绑定账户及更新时间等必要字段。
-- 新建用户：输入最小必要信息；密码只提交不回显；账户关联作为单独明确步骤或事务化流程。
+- 新建用户：输入最小必要信息并指定所属公司；密码只提交不回显；用户创建不要求预先存在券商账户，也不创建账户绑定。
 - 用户详情/编辑：修改允许字段、展示当前状态和绑定概况；禁止修改只读审计字段。
 - 启用/停用：说明停用对登录、Token 和账户操作的影响；确认后执行并展示结果。
 - 密码重置：独立操作、强校验、完成后不得返回密码；审计操作者和目标用户。
@@ -172,17 +172,20 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 **业务规则**
 
 - 用户名唯一；停用用户不可继续认证或访问受保护 API。
-- 创建用户与创建/绑定券商账户的事务边界要明确，部分失败时不产生难以恢复的孤儿数据。
+- 用户资料由用户管理维护，券商账户记录由券商账户管理维护，当前绑定只由“用户账户绑定”页面维护；创建用户或账户均不隐式创建绑定。
+- 用户已有当前账户绑定时，不允许直接变更其公司归属；应先在唯一绑定页面解除绑定，再修改用户公司，避免产生跨公司关系。
 - 用户删除优先采用停用/软删除策略，保留其订单、成交和审计关联。
 
 ### 3.3 券商账户与绑定管理
 
-- 账户列表/详情展示所属用户、券商、账户号（遵循最小暴露，可遮罩）、账户类型、Tastytrade 的 MOCK/SANDBOX/LIVE 环境、状态、开发者账号引用和当前绑定状态。
-- 新建/编辑校验用户、券商、券商开发者账号、账户号唯一性、账户类型、环境和状态。
+- 账户列表/详情展示所属公司、券商、账户号（遵循最小暴露，可遮罩）、账户类型、Tastytrade 的 MOCK/SANDBOX/LIVE 环境、状态、开发者账号引用和当前绑定用户。
+- 新建账户指定所属公司，不选择用户，也不自动绑定；用户和账户均可在没有当前绑定的情况下存在。账户公司归属用于租户隔离，普通账户编辑不允许改变公司归属。
+- 新建/编辑校验公司、券商、券商开发者账号、账户号唯一性、账户类型、环境和状态；券商账户号按 `(broker_id, account_no)` 唯一。
 - 账户关闭采用停用语义，不硬删除关联交易历史。
-- 用户绑定/切换显示当前绑定与目标账户，校验目标账户 ACTIVE、未被其他用户占用，并对“解绑旧账户+绑定新账户”使用事务。
+- 用户绑定/切换显示当前绑定与目标账户，只允许选择同一公司的用户和 ACTIVE、未被其他用户绑定的账户；绑定关系两端各最多一条，并由数据库唯一约束和服务端事务共同保证。
 - 绑定成功后使缓存/会话中的旧账户上下文失效；下次交易须由服务端重新解析绑定和环境。
-- 明确用户可拥有多个账户但仅一个“当前账户”，或采取其他产品规则；此规则必须和 DB 约束、API、页面一致。
+- V41 以必填 `t_broker_account.company_id` 保存账户所属公司；将旧 `user_id` 对应用户的公司归属回填后，移除账户用户外键和 V38 的每用户一账户唯一约束。账户可独立于用户创建，并可保持未绑定。
+- 当前绑定只记录在 `t_user_broker_account_binding`：`user_id` 主键保证每个用户最多一个当前绑定，`broker_account_id` 唯一约束保证账户最多绑定给一个用户。V39 将原 `users.current_broker_account_id` 的非空关系迁移到该表并删除旧字段；绑定和解绑均只在绑定页面操作。
 
 ### 3.4 在仓监控、订单与风控
 
@@ -190,7 +193,7 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 - 订单管理按状态、用户、账户、标的、时间范围筛选；订单“管理标记”不能伪装成券商侧真实订单状态。
 - 取消订单前确认订单仍可取消，并以券商返回结果为最终状态；请求超时应提示查询状态，不能自动重复写操作。
 - 风控页面（如纳入首发）展示状态、触发来源、操作者、时间和备注；disable/enable/limit 必须说明影响范围。
-- 强制清仓采用多步骤确认，显示目标账户、环境、受影响持仓和异步执行状态；操作记录必须可追溯，不显示“已完成”除非后端确认。
+- 在仓页平仓采用预览后确认，显示目标用户、脱敏账户、环境、标的、方向、数量和市价 DAY 类型；仅 SANDBOX/MOCK 可执行。券商仅受理时不得显示成交成功；执行响应未知时提示核对券商订单且禁止自动重试。
 
 ### 3.5 审计、公司与券商配置
 
@@ -267,7 +270,7 @@ HTTP/1.1 400 Bad Request
 | 模块/页面 | 主要页面操作 | API 依赖 | 验收重点 |
 |---|---|---|---|
 | 登录与权限 | 登录、退出、会话过期处理、无管理权限反馈 | 统一 Auth API、当前身份/权限查询 | 普通用户即使登录成功也不能访问管理 API；后端逐请求执行角色与 Scope 校验；401/403 区分；会话撤销、MFA/step-up、审计按策略生效 |
-| 在仓监控 | 筛选/分页、查看持仓、受控关闭操作 | `GET /admin/positions` 或 `/positions`、`POST /positions/close_all`（待收敛） | 返回用户/账户范围正确；写操作有确认、授权、审计 |
+| 在仓监控 | 按公司→当前绑定用户查看持仓快照；每个已绑定用户有预览并确认的一键平仓入口 | `GET /positions`、`POST /positions/close_all/preview`、`POST /positions/close_all` | 超级管理员全局；风险管理员仅本公司；后端核验当前绑定，拒绝 LIVE，记录操作人审计，并将未确认结果显式返回 |
 | 用户管理 | 列表、创建、编辑、启停、重置密码 | `/users/**` | 权限、唯一性、停用效果、密码不回显 |
 | 公司管理 | 列表、创建、编辑、启停/删除、配置办公/开发 IP 白名单 | `/api/v1/admin/companies/**`（白名单 API 待设计） | 关联组/用户一致；租户 IP 范围隔离；全局封禁优先；白名单变更有授权与审计 |
 | 系统安全设置 | 查看/解除临时 IP 封禁、维护管理员入口来源策略及全局规则 | 系统安全 API（待设计） | 仅平台安全管理员可操作；TTL、紧急恢复、全局封禁优先和变更审计有效 |
@@ -286,20 +289,21 @@ HTTP/1.1 400 Bad Request
 
 | 数据域 | 表/字段 | Migration 来源 | 管理用途与设计要求 |
 |---|---|---|---|
-| 管理用户 | `users`、`role`、`enabled`、`current_broker_account_id` | V1、V18 | 管理员身份、用户状态、当前账户引用；停用用户不得认证 |
+| 管理用户 | `users`、`role`、`enabled` | V1、V18 | 管理员身份、用户状态；停用用户不得认证 |
 | 公司/租户 | `t_company` | V11 | 公司状态与租户边界；名称唯一 |
 | 用户组 | `t_group` | V11 | 公司下分组；核验是否有成员关系表和实际组管理 API |
-| 管理 Scope | `t_user_scope` | V11 | 管理员可管理用户/账户范围；当前是否被鉴权服务强制执行需核实 |
+| 历史管理 Scope | `t_user_scope`（V40 已移除） | V11、V40 | 旧表没有运行时代码调用；当前公司 Scope 由 `admin_users.company_id` 解析，细粒度账户 Scope 仍未实现。 |
 | 券商主数据 | `t_broker` | V8 | 券商代码、显示名、授权类型和启用状态 |
 | 券商开发者账号 | `t_broker_dev_account` | V8 | App Key/Secret 和启用状态；凭证应迁移到密钥管理或加密存储，禁止明文回显 |
-| 用户券商账户 | `t_broker_account` | V8、V17 | 用户、券商、账户号、类型、状态、开发者账号、API 环境 |
+| 券商账户 | `t_broker_account` | V8、V17、V41 | 公司归属、券商、账户号、类型、状态、开发者账号、API 环境；账户表不保存绑定用户 |
+| 用户当前绑定 | `t_user_broker_account_binding.user_id/broker_account_id` | V39 | 唯一的当前绑定关系；列表、绑定、切换、解绑均以此表为准 |
 | 账户权限 | `t_broker_account_permission` | V8 | TRADE/READ_ONLY 等账户能力；必须在服务端校验 |
 | 券商运行配置 | `t_broker_runtime_config` | V15 | 全局/历史运行配置及 Base URL；高风险配置变更需审计。Tastytrade REST 路由不以此表选择账户环境 |
 | 券商 API/限额 | `t_broker_api`、`t_broker_api_limit` | V9 | 券商 API 元数据及调用限制；区分券商限额与应用用户级限流 |
 | 风控 | `t_risk_rule`、`t_account_risk` | V10 | 风险规则、账户状态、触发规则、操作人和备注 |
-| 交易订单 | `orders`、`order_daily_summary`、订单修改/成交记录 | V3、V19 及后续对齐 migration | 管理查询与状态追踪；本地记录需和券商真实状态区分 |
+| 交易订单 | `orders`、订单修改/成交记录 | V3、V19 及后续对齐 migration | 管理查询与状态追踪；本地记录需和券商真实状态区分。未使用的 `order_daily_summary` 已由 V40 移除。 |
 | 审计/运行日志 | `operation_log`、`login_log`、`api_call_log`、`system_event_log`、`log_retention_policy` | V19 | 操作、登录、API 和事件检索；分页、脱敏、保留策略 |
-| 旧版管理日志 | `t_api_log`、`t_error_log`、`t_ws_log`、`t_login_log`、`t_operation_log` | V11 | 与 V19 新日志表存在并行命名；需确认读写来源和迁移/停用方案，避免日志分裂 |
+| 旧版管理日志 | `t_*_log`（V40 已移除） | V11、V40 | 旧日志表及 `/admin/logs/*` 读取 API 已退役；现行审计使用 V19 表和 `/admin/audit/**`。 |
 
 ### 5.2 数据权威来源与持久化边界
 
@@ -347,17 +351,18 @@ HTTP/1.1 400 Bad Request
 
 ### 5.4 数据关系与一致性要求
 
-- `users.current_broker_account_id` 指向 `t_broker_account.id`；V18 已添加外键，但“一个券商账户最多被一个用户当前绑定”的唯一性还需数据库/事务设计保障。
-- `t_broker_account` 关联用户、券商和可选开发者账号；券商账户号按 `(broker_id, account_no)` 唯一。
-- `t_broker_account_permission` 对同一账户的权限应唯一；业务操作须检查权限表，而不只看页面开关。
-- `t_group` 依赖公司；Scope 记录管理员与目标用户/账户范围。需核查目标账户 ID 类型以及撤销/失效语义。
+- `t_user_broker_account_binding` 是当前绑定关系的唯一数据源；`user_id` 为主键，`broker_account_id` 有唯一约束。
+- V41 将 `t_broker_account.user_id` 替换为必填 `company_id`，解除账户记录与单个用户的所有权耦合；公司归属为账户 Scope 来源，券商账户号按 `(broker_id, account_no)` 唯一。
+- `t_user_broker_account_binding` 是用户与账户之间唯一的当前绑定关系；用户与账户均可未绑定，但每一端最多参与一条当前关系。建立/解除绑定的唯一管理入口为“用户账户绑定”页面。
+- `t_broker_account_permission` 当前保留待确认，但没有运行时代码调用；不能将其视为已经强制执行的账户权限控制。
+- `t_group` 依赖公司但尚无成员关系表；`t_user_scope` 已移除，当前细粒度账户 Scope 未实现，风控写操作继续拒绝。
 - 风控状态应以稳定的账户内部标识关联账户主数据，避免仅以可变或格式不统一的券商账户字符串关联。
 - 对 Tastytrade，`t_broker_account.api_environment` 选择账户 REST 环境（`MOCK`/`SANDBOX`/`LIVE`）；`APP_BROKER_ALLOWED_MODES` 和相应环境 Secret 是服务端准入门禁。全局运行配置不能覆盖该账户环境，也不能扩大部署准入。
 - 订单、持仓、成交和审计历史应保留业务关联；用户停用/账户关闭不应级联删除交易证据。
 
 ### 5.5 数据安全、迁移与查询要求
 
-- 只以新的 Flyway 版本迁移结构；V1～V26 等已应用 migration 不得修改。先读取目标环境迁移版本及实际列、索引、外键。
+- 只以新的 Flyway 版本迁移结构；已应用 migration 不得修改。V41 回填账户公司归属前，必须验证所有账户均有可解析的有效归属用户/公司，且既有绑定两端公司一致；遇到异常数据应中止，不得猜测或丢弃关系。
 - 对 `app_key`、`app_secret`、Broker Token 和其他凭证采用外部密钥管理、加密存储或仅保存 Secret 引用；列表/详情 API 从不返回秘密值。
 - 订单幂等和不确定结果处理不能只依靠 Redis TTL；若需新增订单状态、请求摘要、事件或对账字段，应先检查当前 `orders`/成交表和已应用 migration，再设计向前兼容的新 migration。
 - 余额、持仓、行情快照仅在产品明确需要时新增；每类快照必须定义采样频率、来源、时间戳、过期语义、保留/归档和查询用途。
@@ -516,7 +521,7 @@ HTTP/1.1 400 Bad Request
 | 模块 | 当前状态 | 下一步 |
 |---|---|---|
 | 登录与权限 | 已支持 `ROLE_SUPER_ADMIN`、环境变量一次性引导、当前会话角色查询及管理 API 角色校验；细粒度权限/Scope、MFA 和 step-up 尚未实现 | 完善角色/Scope 授权矩阵、会话撤销、MFA/step-up 和审计测试；通过非管理员及越权测试 |
-| 用户/券商账户 | 页面、API、表结构均有基础；用户创建流程会同时关联默认券商账户 | 统一用户创建与账户绑定流程，验证账户作用域和敏感字段；目前列表筛选/分页仍在客户端 |
+| 用户/券商账户 | 页面、API、表结构均有基础；用户和账户独立创建，绑定/切换/解绑仅由专用绑定页维护 | 验证 V41 数据迁移、公司 Scope 与绑定冲突处理；目前列表筛选/分页仍在客户端 |
 | 在仓/订单 | 页面和 API 存在；订单分页/筛选已接入；前后端均拒绝撤单，避免本地状态冒充券商结果；持仓读取有重复 API | 收敛持仓响应与分页契约；验证数据范围和状态真实性；撤单须有券商侧结果核验 |
 | 公司/组/Scope | 公司 CRUD 页面/API 存在，IP 白名单 API/界面缺失；V1 公司/租户 Scope 已确认纳入首发，但当前授权实现尚未验收 | 阶段 1 冻结角色、租户/组/用户/账户关系与权限矩阵；随后由后端强制 Scope 并覆盖越权测试 |
 | 系统安全/IP | 管理端页面和对应权威 API 尚未实现 | 先明确后端策略、可信代理、TTL、误封恢复、审计和管理员 Scope，再实现 UI |

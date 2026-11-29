@@ -2,6 +2,7 @@ package com.tradex.flashtrade.controller;
 
 import java.util.List;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -37,32 +38,43 @@ public class BrokerAccountAdminController {
     }
 
     @GetMapping
-    @Operation(summary = "券商账户列表", description = "查询所有用户的券商账户")
+    @Operation(summary = "券商账户列表", description = "按公司 Scope 查询账户记录及其独立的当前绑定状态")
     public ResponseEntity<ApiResponse<List<BrokerAccountDto>>> listBrokerAccounts() {
-        return ResponseEntity.ok(ApiResponse.success(brokerAccountService.listAccounts()));
+        return ResponseEntity.ok(ApiResponse.success(
+                brokerAccountService.listAccounts().stream().map(this::maskAccountNo).toList()));
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "查询券商账户", description = "根据券商账户 ID 返回详细信息")
+    @Operation(summary = "查询券商账户", description = "根据券商账户 ID 返回脱敏信息")
     public ResponseEntity<ApiResponse<BrokerAccountDto>> getBrokerAccount(@PathVariable Long id) {
-        return ResponseEntity.ok(ApiResponse.success(brokerAccountService.getAccount(id)));
+        return ResponseEntity.ok(ApiResponse.success(maskAccountNo(brokerAccountService.getAccount(id))));
+    }
+
+    @GetMapping("/{id}/reveal-account-number")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "揭示完整券商账户号",
+            description = "仅平台超级管理员可查看；调用记录在 API 审计日志中，响应禁止缓存")
+    public ResponseEntity<ApiResponse<String>> revealAccountNumber(@PathVariable Long id) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(brokerAccountService.revealAccountNumber(id)));
     }
 
     @PostMapping
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "创建券商账户", description = "新建用户券商交易账户并关联 API 环境")
+    @Operation(summary = "创建券商账户", description = "按公司 Scope 创建未绑定账户记录；不选择用户或创建当前绑定")
     public ResponseEntity<ApiResponse<BrokerAccountDto>> createBrokerAccount(
             @Valid @RequestBody BrokerAccountRequest request) {
-        return ResponseEntity.ok(ApiResponse.success(brokerAccountService.createAccount(request)));
+        return ResponseEntity.ok(ApiResponse.success(maskAccountNo(brokerAccountService.createAccount(request))));
     }
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "更新券商账户", description = "更新券商账户信息和 API 环境配置")
+    @Operation(summary = "更新券商账户", description = "更新账户信息和 API 环境；不修改公司归属或当前绑定")
     public ResponseEntity<ApiResponse<BrokerAccountDto>> updateBrokerAccount(
             @PathVariable Long id,
             @Valid @RequestBody BrokerAccountRequest request) {
-        return ResponseEntity.ok(ApiResponse.success(brokerAccountService.updateAccount(id, request)));
+        return ResponseEntity.ok(ApiResponse.success(maskAccountNo(brokerAccountService.updateAccount(id, request))));
     }
 
     @DeleteMapping("/{id}")
@@ -76,15 +88,34 @@ public class BrokerAccountAdminController {
     @GetMapping("/user/{userId}/current")
     @Operation(summary = "获取用户当前绑定的券商账户", description = "查询指定用户当前绑定的券商账户信息")
     public ResponseEntity<ApiResponse<BrokerAccountDto>> getCurrentAccountForUser(@PathVariable Long userId) {
-        return ResponseEntity.ok(ApiResponse.success(brokerAccountService.getCurrentAccountForUser(userId)));
+        return ResponseEntity.ok(ApiResponse.success(
+                maskAccountNo(brokerAccountService.getCurrentAccountForUser(userId))));
     }
 
     @PostMapping("/user/{userId}/bind/{accountId}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "用户切换/绑定券商账户", description = "为用户设置当前绑定的券商账户（同一账户只能绑定一个用户）")
+    @Operation(summary = "用户切换/绑定券商账户",
+            description = "为启用用户设置同一启用公司内的 ACTIVE 账户；用户和账户两端各最多一个当前绑定")
     public ResponseEntity<ApiResponse<BrokerAccountDto>> setCurrentAccountForUser(
             @PathVariable Long userId,
             @PathVariable Long accountId) {
-        return ResponseEntity.ok(ApiResponse.success(brokerAccountService.setCurrentAccountForUser(userId, accountId)));
+        return ResponseEntity.ok(ApiResponse.success(
+                maskAccountNo(brokerAccountService.setCurrentAccountForUser(userId, accountId))));
+    }
+
+    @DeleteMapping("/user/{userId}/bind/{accountId}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "解除用户当前券商账户绑定",
+            description = "只清除用户的当前绑定，不删除或修改券商账户记录")
+    public ResponseEntity<ApiResponse<Void>> unbindCurrentAccountForUser(
+            @PathVariable Long userId,
+            @PathVariable Long accountId) {
+        brokerAccountService.unbindCurrentAccountForUser(userId, accountId);
+        return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
+    private BrokerAccountDto maskAccountNo(BrokerAccountDto account) {
+        account.setAccountNo(BrokerAccountDto.maskAccountNo(account.getAccountNo()));
+        return account;
     }
 }

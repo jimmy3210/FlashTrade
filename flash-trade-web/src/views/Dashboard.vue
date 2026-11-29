@@ -3,7 +3,12 @@
     <!-- 侧边栏 -->
     <aside class="sidebar">
       <div class="sidebar-header">
-        <h2 class="logo">风控管理</h2>
+        <div class="sidebar-brand">
+          <h2 class="logo">管理控制台</h2>
+          <p class="logged-in-user">
+            当前登录：<strong>{{ currentSessionUsername }}</strong>
+          </p>
+        </div>
         <button class="logout-btn" :disabled="logoutLoading" @click="logout">
           {{ logoutLoading ? '正在退出…' : '退出' }}
         </button>
@@ -57,7 +62,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
-import { revokeCurrentSession } from "@/utils/session";
+import { currentSessionUsername, revokeCurrentSession } from "@/utils/session";
 
 const router = useRouter();
 const route = useRoute();
@@ -91,6 +96,7 @@ const navSections = [
     items: [
       { to: "/dashboard/broker-accounts", label: "券商账户" },
       { to: "/dashboard/user-broker-binding", label: "账户绑定" },
+      { to: "/dashboard/broker-dev-accounts", label: "开发者账号" },
       { to: "/dashboard/brokers", label: "券商配置" }
     ]
   },
@@ -109,14 +115,7 @@ const sectionForPath = (path: string) =>
     section.items.some((item) => path === item.to || path.startsWith(`${item.to}/`))
   );
 const collapsedSections = reactive<Record<string, boolean>>(
-  Object.fromEntries(
-    navSections.map((section) => [
-      section.id,
-      !section.items.some(
-        (item) => route.path === item.to || route.path.startsWith(`${item.to}/`)
-      )
-    ])
-  )
+  Object.fromEntries(navSections.map((section) => [section.id, false]))
 );
 
 const toggleSection = (sectionId: string) => {
@@ -132,7 +131,7 @@ watch(
 );
 
 // 页面标题
-const pageTitle = computed(() => route.meta.title || "风控管理");
+const pageTitle = computed(() => route.meta.title || "管理控制台");
 
 // Logout
 const logout = async () => {
@@ -177,8 +176,21 @@ const logout = async () => {
 .sidebar-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 40px;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.sidebar-brand {
+  min-width: 0;
+}
+
+.logged-in-user {
+  margin: 8px 0 0;
+  color: #dce5ed;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .sidebar-nav {
@@ -189,11 +201,13 @@ const logout = async () => {
 }
 
 .sidebar .logo {
-  font-size: 24px;
+  margin: 0;
+  font-size: 22px;
   font-weight: bold;
 }
 
 .logout-btn {
+  flex-shrink: 0;
   padding: 5px 10px;
   background-color: #e74c3c;
   border: none;
@@ -368,6 +382,7 @@ const logout = async () => {
   }
 
   .sidebar-header {
+    align-items: flex-start;
     margin-bottom: 12px;
   }
 
@@ -377,7 +392,6 @@ const logout = async () => {
   }
 
   .sidebar .logo {
-    margin: 0;
     font-size: 20px;
   }
 

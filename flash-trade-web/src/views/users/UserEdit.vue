@@ -36,22 +36,22 @@
             :disabled="saving"
           />
         </el-form-item>
-        <el-form-item label="默认券商账户" prop="accountUserId">
-          <el-input
-            v-model="form.accountUserId"
-            type="password"
-            show-password
-            placeholder="请输入券商账户名"
-            :disabled="saving"
-          />
+        <el-form-item label="券商账户绑定状态">
+          <el-input :model-value="brokerBindingStatus" disabled />
         </el-form-item>
-        <el-form-item label="券商" prop="brokerName">
-          <el-input
-            v-model="form.brokerName"
-            placeholder="请输入后端支持的券商代码或名称"
-            :disabled="saving"
-          />
-        </el-form-item>
+        <el-alert
+          title="此处仅展示当前绑定状态；绑定、切换和解除绑定统一在“用户账户绑定”页面操作。"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+        <el-alert
+          v-if="isBrokerBound"
+          title="变更所属公司前，请先在“用户账户绑定”页面解除当前绑定。"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
         <el-form-item label="所属公司" prop="companyId">
           <el-select
             v-model="form.companyId"
@@ -59,7 +59,7 @@
             clearable
             placeholder="请选择所属公司"
             :loading="companiesLoading"
-            :disabled="saving || companiesLoading || !!companiesLoadError"
+            :disabled="saving || companiesLoading || !!companiesLoadError || isBrokerBound"
           >
             <el-option
               v-for="company in selectableCompanies"
@@ -92,7 +92,7 @@
           </el-button>
         </div>
         <el-alert
-          v-else-if="!companiesLoading && activeCompanies.length === 0"
+          v-if="!companiesLoadError && !companiesLoading && activeCompanies.length === 0"
           class="company-load-error"
           title="当前没有可分配的启用公司"
           type="warning"
@@ -105,7 +105,9 @@
           <el-button
             type="primary"
             :loading="saving"
-            :disabled="companiesLoading || !!companiesLoadError || activeCompanies.length === 0"
+            :disabled="companiesLoading
+              || !!companiesLoadError
+              || activeCompanies.length === 0"
             @click="save"
           >
             保存修改
@@ -136,8 +138,6 @@ interface UserAdmin {
 
 interface UserForm {
   username: string
-  accountUserId: string
-  brokerName: string
   companyId: number | null
 }
 
@@ -155,10 +155,15 @@ const companiesLoadError = ref('')
 const currentUser = ref<UserAdmin | null>(null)
 const form = reactive<UserForm>({
   username: '',
-  accountUserId: '',
-  brokerName: '',
   companyId: null
 })
+const brokerBindingStatus = computed(() => {
+  if (!currentUser.value?.accountUserId) return '未绑定'
+  return currentUser.value.brokerName
+    ? `已绑定（${currentUser.value.brokerName}）`
+    : '已绑定'
+})
+const isBrokerBound = computed(() => Boolean(currentUser.value?.accountUserId))
 const activeCompanies = computed(() => companies.value.filter(company => company.isActive))
 const selectableCompanies = computed(() => companies.value.filter(company =>
   company.isActive || company.id === form.companyId
@@ -167,8 +172,6 @@ let activeRequest = 0
 
 const rules: FormRules<UserForm> = {
   username: [{ required: true, whitespace: true, message: '请输入用户名', trigger: ['blur', 'change'] }],
-  accountUserId: [{ required: true, whitespace: true, message: '请输入默认券商账户', trigger: ['blur', 'change'] }],
-  brokerName: [{ required: true, whitespace: true, message: '请输入券商代码或名称', trigger: ['blur', 'change'] }],
   companyId: [{
     validator: (_rule, value: number | null, callback) => {
       if (!Number.isSafeInteger(value) || (value ?? 0) <= 0) {
@@ -247,8 +250,6 @@ const loadUser = async () => {
     if (requestId === activeRequest) {
       currentUser.value = result
       form.username = result.username
-      form.accountUserId = result.accountUserId ?? ''
-      form.brokerName = result.brokerName ?? ''
       form.companyId = result.companyId ?? null
       loaded.value = true
     }
@@ -275,8 +276,6 @@ const save = async () => {
   try {
     await request.put(`/users/${currentUser.value.userId}`, {
       username: form.username.trim(),
-      accountUserId: form.accountUserId.trim(),
-      brokerName: form.brokerName.trim(),
       companyId: form.companyId
     })
     ElMessage.success('用户信息已更新')
@@ -291,7 +290,9 @@ const save = async () => {
 const cancel = () => router.push({ name: 'UserList' })
 
 watch(() => route.params.id, loadUser, { immediate: true })
-onMounted(loadCompanies)
+onMounted(() => {
+  void loadCompanies()
+})
 </script>
 
 <style scoped>

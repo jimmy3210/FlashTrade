@@ -30,4 +30,34 @@ class OrdersRepository {
       '${ApiConstants.placeOrder}/${Uri.encodeComponent(orderId)}',
     );
   }
+
+  Future<void> replaceOrder(
+    String orderId, {
+    required String symbol,
+    required String side,
+    required String positionEffect,
+    required String orderType,
+    required int quantity,
+    required String timeInForce,
+    double? limitPrice,
+  }) async {
+    await _dio.put(
+      '${ApiConstants.placeOrder}/${Uri.encodeComponent(orderId)}',
+      data: {
+        'symbol': symbol,
+        'side': side,
+        'positionEffect': positionEffect,
+        'orderType': orderType,
+        'quantity': quantity,
+        'timeInForce': timeInForce,
+        if (limitPrice != null) 'limitPrice': limitPrice,
+      },
+    );
+  }
+
+  Future<void> refreshOrderStatus(String orderId) async {
+    await _dio.get(
+      '${ApiConstants.placeOrder}/${Uri.encodeComponent(orderId)}/status',
+    );
+  }
 }

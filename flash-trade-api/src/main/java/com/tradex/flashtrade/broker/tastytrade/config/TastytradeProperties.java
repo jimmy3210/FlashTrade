@@ -25,7 +25,7 @@ public class TastytradeProperties {
     private String sandboxClientSecret;
     private String sandboxRefreshToken;
     private String apiVersion = "20261012";
-    private int orderHistoryLookbackDays = 365;
+    private int orderHistoryLookbackDays = 3650;
 
     public String getBaseUrl() { return baseUrl; }
     public String getClientId() { return clientId; }

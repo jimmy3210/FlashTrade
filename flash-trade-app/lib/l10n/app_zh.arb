@@ -97,6 +97,25 @@
 
   "desktopAssetOverview": "资产概览",
   "desktopPositions": "持仓",
+  "closeAllPositionsButton": "一键平仓",
+  "closeAllPositionsPreviewTitle": "确认平仓计划",
+  "closeAllPositionsWarning": "以下计划基于券商当前持仓，确认后将按市价 DAY 逐笔提交。券商受理不代表已成交；若结果未确认，请核对订单，勿重复提交。",
+  "closeAllPositionsConfirm": "确认提交 {count} 笔平仓订单",
+  "@closeAllPositionsConfirm": { "placeholders": { "count": { "type": "int" } } },
+  "closeAllPositionsCancel": "取消",
+  "closeAllPositionsDismiss": "关闭",
+  "closeAllPositionsEffectClose": "平仓",
+  "closeAllPositionsEmpty": "券商当前没有可平持仓",
+  "closeAllPositionsLoading": "处理中…",
+  "closeAllPositionsResultTitle": "平仓订单提交结果",
+  "closeAllPositionsStatusAccepted": "券商已受理（未确认成交）",
+  "closeAllPositionsStatusUnknown": "结果未确认，请核对订单",
+  "closeAllPositionsStatusNotSubmitted": "未提交",
+  "closeAllPositionsStatusRejected": "未提交/已拒绝",
+  "closeAllPositionsPreviewFailed": "无法获取完整的券商平仓预览，未提交订单。",
+  "closeAllPositionsExecutionUnknown": "提交结果未确认。请先核对券商订单，不要重复提交。",
+  "closeAllPositionsOrderLine": "{symbol} · {positionEffect} {side} {quantity} · {orderType} / {timeInForce}",
+  "@closeAllPositionsOrderLine": { "placeholders": { "symbol": { "type": "String" }, "positionEffect": { "type": "String" }, "side": { "type": "String" }, "quantity": { "type": "int" }, "orderType": { "type": "String" }, "timeInForce": { "type": "String" } } },
   "desktopDailyPnl": "每日盈亏",
   "desktopOrderPanel": "委托/成交",
   "desktopRefreshAll": "刷新全部数据",
@@ -146,6 +165,18 @@
   "desktopConnected": "已连接",
 
   "errorLoadFailed": "数据加载失败",
+  "portfolioSnapshotSyncRunning": "后台同步中；当前显示最近一次保存的快照",
+  "portfolioSnapshotSyncFailed": "同步失败；当前显示最近一次保存的快照",
+  "portfolioSnapshotSyncFailedAt": "同步失败；当前显示最近成功快照（{time}）",
+  "portfolioSnapshotNotSynced": "正在等待账户首次同步",
+  "portfolioSnapshotUpdatedAt": "快照更新时间：{time}",
+  "@portfolioSnapshotUpdatedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "errorRetry": "重试",
   "btnConfirm": "确认",
   "btnCancel": "取消"

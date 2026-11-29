@@ -15,7 +15,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import org.mockito.Mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -53,7 +55,7 @@ class BrokerServiceTest {
     @BeforeEach
     void setUp() {
         when(mockBrokerClient.getBrokerName()).thenReturn(BROKER_NAME);
-        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOps);
         brokerService = new BrokerService(List.of(mockBrokerClient), redisTemplate, objectMapper,
                 new SimpleMeterRegistry());
     }
@@ -152,5 +154,38 @@ class BrokerServiceTest {
                 .isInstanceOf(BrokerApiException.class)
                 .satisfies(ex -> assertThat(((BrokerApiException) ex).getBrokerName())
                         .isEqualTo(BROKER_NAME));
+    }
+
+    @Test
+    void fallbackOrdersWithoutCacheFailsInsteadOfReturningAnEmptySuccess() {
+        when(valueOps.get(anyString())).thenReturn(null);
+
+        assertThatThrownBy(() -> brokerService.fallbackOrders(
+                BROKER_NAME, ACCOUNT_ID, new IllegalStateException("mock unavailable")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(((BusinessException) exception).getErrorCode())
+                        .isEqualTo(ErrorCode.BROKER_UNAVAILABLE));
+    }
+
+    @Test
+    void fallbackTradesWithoutCacheFailsInsteadOfReturningAnEmptySuccess() {
+        when(valueOps.get(anyString())).thenReturn(null);
+
+        assertThatThrownBy(() -> brokerService.fallbackTrades(
+                BROKER_NAME, ACCOUNT_ID, new IllegalStateException("mock unavailable")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(exception -> assertThat(((BusinessException) exception).getErrorCode())
+                        .isEqualTo(ErrorCode.BROKER_UNAVAILABLE));
+    }
+
+    @Test
+    @DisplayName("券商自选股不可用时交由持久化备份，不回退到 Redis 缓存")
+    void fallbackWatchlistThrowsBrokerUnavailableForDatabaseBackupFallback() {
+        assertThatThrownBy(() -> brokerService.fallbackWatchlist(
+                BROKER_NAME, ACCOUNT_ID, new IllegalStateException("broker unavailable")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.BROKER_UNAVAILABLE));
+        verifyNoInteractions(valueOps);
     }
 }

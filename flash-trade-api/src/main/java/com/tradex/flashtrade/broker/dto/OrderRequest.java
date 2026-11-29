@@ -21,8 +21,8 @@ public class OrderRequest {
     @NotNull(message = "买卖方向不能为空")
     private OrderSide side;           // BUY / SELL
 
-    @NotNull(message = "开仓或平仓意图不能为空")
-    @Schema(description = "开平仓意图；所有订单必须明确指定，券商不支持时由后端拒绝", example = "OPEN")
+    @Schema(description = "可选开平仓意图；普通下单省略时由后端依据券商当前持仓推断。改单必须保持原订单意图。",
+            example = "OPEN")
     private PositionEffect positionEffect;
 
     @NotNull(message = "委托类型不能为空")

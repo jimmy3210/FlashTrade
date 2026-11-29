@@ -40,6 +40,8 @@ public class ApiCallLogAspect {
     @Around("execution(* com.tradex.flashtrade.controller.admin..*(..)) || " +
             "execution(* com.tradex.flashtrade.controller.AdminUserController.*(..)) || " +
             "execution(* com.tradex.flashtrade.controller.BrokerAccountAdminController.*(..)) || " +
+            "execution(* com.tradex.flashtrade.controller.AdminPositionController.*(..)) || " +
+    "execution(* com.tradex.flashtrade.controller.BrokerDevAccountAdminController.*(..)) || " +
             "execution(* com.tradex.flashtrade.controller.TradeController.*(..))")
     public Object logApiCall(ProceedingJoinPoint joinPoint) throws Throwable {
         HttpServletRequest request = null;
@@ -73,8 +75,10 @@ public class ApiCallLogAspect {
             // 判断是否为关键操作（交易、管理操作）
             boolean isCritical = endpoint.contains("/trade/order") || 
                                 endpoint.contains("/admin/broker-accounts") ||
+                                endpoint.contains("/admin/broker-dev-accounts") ||
                                 endpoint.contains("/admin/users") ||
-                                endpoint.contains("/admin/orders");
+                                endpoint.contains("/admin/orders") ||
+                                endpoint.startsWith("/positions/close_all");
             
             // 执行方法
             Object result = joinPoint.proceed();
@@ -100,8 +104,11 @@ public class ApiCallLogAspect {
                 String requestIp = clientIpResolver.resolve(request);
                 String userAgent = request.getHeader("User-Agent");
                 
+                String safeError = endpoint.startsWith("/admin/broker-dev-accounts")
+                        ? "Request failed"
+                        : e.getMessage();
                 log.error("❌ API call error: {} {} | error: {} | time: {}ms",
-                        httpMethod, endpoint, e.getMessage(), responseTime);
+                        httpMethod, endpoint, safeError, responseTime);
                 
                 try {
                     Long userId = null;

@@ -138,6 +138,7 @@ const roleLabel = (role: string) => {
 
 const maskAccountId = (accountId: string | null) => {
   if (!accountId) return '未绑定有效账户'
+  if (accountId.includes('•')) return accountId
   if (accountId.length <= 4) return '••••'
   return `${'•'.repeat(Math.min(accountId.length - 4, 8))}${accountId.slice(-4)}`
 }

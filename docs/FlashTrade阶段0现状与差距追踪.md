@@ -17,7 +17,7 @@
 | 功能域 | 当前证据 | 状态与差距 |
 |---|---|---|
 | 认证与会话 | API 提供 JSON 客户端登录/刷新/登出及 Web Cookie 登录/刷新/登出；Flutter 使用 JSON 令牌对，Web 使用 HttpOnly Refresh Cookie | **部分**。Flutter 使用模拟 HTTP Adapter 验证登录、401 刷新、令牌对轮换、读取重试及登出；API 使用 MockMvc 验证 JSON 与 Web 会话流程、旧令牌重用拒绝、CSRF 失败、Cookie 属性和登出撤销。Redis、用户库和凭证认证仍为测试替身；真实 DB/Redis 部署端到端仍未验收。 |
-| 用户、券商账户与授权 | API 有用户及账户管理、绑定端点；V28 增加 `users.company_id` 和内部账户 Scope 主键 | **部分/未验收**。公司管理员可读取本公司用户与账户；用户列表/详情按 `users.company_id` 过滤，账户列表/详情/用户当前绑定按账户所有者公司过滤，并避免返回其他公司的绑定用户名。用户、账户的创建/更新/停用/密码/绑定等写操作仍限平台管理员。缺失公司映射及跨公司详情默认拒绝；历史 `ROLE_ADMIN`/字符串 Scope 未自动回填或信任。新用户创建请求尚无公司归属字段，未映射用户对公司管理员不可见。28 项定向 Scope/MVC 测试通过，但 Flyway 尚未在隔离 MySQL 验证。Tastytrade 账户环境字段为 `MOCK`/`SANDBOX`/`LIVE`，部署准入为独立门禁。 |
+| 用户、券商账户与授权 | API 有用户及账户管理、绑定端点；V28 增加 `users.company_id`，V41 新增账户 `company_id` 迁移 | **部分/未验收**。用户与账户分别创建；账户归属公司并可未绑定，唯一绑定页只允许同公司用户和账户建立 1:1 当前关系。V41 尚未在目标数据库执行，API/Web 回归仍待验收；旧数据库仍以账户归属用户推导公司 Scope，不能将新模型描述为已部署能力。所有跨公司访问仍须后端拒绝；Tastytrade 账户环境与部署准入独立。 |
 | 报价与搜索 | API 有股票搜索端点及市场数据服务；Flutter 搜索走 API Provider | **部分**。可确认股票搜索代码存在；未确认有完整、端到端可用的报价查询契约。Flutter Dashboard 底部指数显示固定值，买卖价等字段仍为空/占位。 |
 | Watchlist | API 有按当前用户查询、添加、删除；数据使用用户 ID 持久化 | **部分**。Flutter 已实现查询/添加/搜索选择，但未见页面调用删除操作；远端券商 Watchlist 同步不等于本地列表闭环已验收。 |
 | 下单、订单与成交 | API 有下单、撤单、订单状态查询和订单/成交查询；请求有 `clientOrderId`；V27 增加本地唯一索引；Tastytrade BrokerClient 的 Mock 分支可作为下游 API 测试桩 | **部分**。业务服务会照常执行，但券商测试桩返回的 `PENDING`/进程内订单不代表模拟成交或交易账本。Redis `SUBMITTING` 协调和本地成功订单持久化已有代码，但券商调用前没有持久化订单意图；调用异常后的 `UNKNOWN` 状态及恢复/对账路径尚未形成可验证闭环。Flutter 下单 UI 未提交 TIF。 |
@@ -25,7 +25,7 @@
 | Web 管理工作流 | Web 有登录、用户/账户管理、订单/持仓/审计页面；风控变更和清仓操作处于禁用状态 | **部分**。页面/调用存在不代表服务端 Scope、审计持久性已验收；用户及账户列表当前为客户端分页。 |
 | 风控与高风险操作 | API 有管理员风控查询；状态变更在账户 Scope 能力补齐前拒绝，清仓明确暂停 | **安全失败/未完成**。不能在缺少服务端账户范围授权和结果核验时开放写操作。 |
 | 主题与偏好 | Flutter 当前固定深色主题 | **首发沿用现状**。主题系统、节日皮肤和跨设备偏好同步已确认延期。 |
-| Mock 内部链路与隔离测试 | 独立 `flash-trade-mock` 提供多券商策略响应；下单共用 FlashTrade 标准 DTO | **部分**。独立 Mock 统一校验并提供成功、拒绝、下游不可用、结果未知响应，Header 场景默认关闭。API 的 `TradeExecutionServiceTest` 另用测试源码中的 `BrokerClient` 替身覆盖失败结果、依赖异常、未知结果以及同幂等键不重提；不暴露运行时场景控制。两套 Mock 尚未组成真实 HTTP 集成链路。账户授权/风控由 API 后端负责，Mock 不维护账户资金、撮合或持仓账本；模拟交易引擎仍未实现。 |
+| Mock 内部链路与隔离测试 | `BrokerMode.MOCK` 下四个券商 Adapter 经 `FlashTradeMockClient` 调用独立 HTTP `flash-trade-mock`；覆盖持仓、订单、成交、自选股及订单操作 | **部分**。API 与 Mock 的 HTTP 调用、连接失败/非 2xx 映射及 Mock 控制器生命周期有隔离测试；Compose 为 API 配置 Mock 服务地址和健康依赖。仍未做真实容器端到端联调；`X-Mock-Scenario` Header 尚未由 API 转发。订单写状态仅在 Mock 进程内按账户保存，重启即清除；持仓/成交不随订单变化，也不构成资金账本、撮合或模拟成交。API 的认证、账户授权和风控仍负责拒绝不合法操作；模拟交易引擎仍未实现。 |
 | 数据库与迁移 | 仓库含 V1–V28 Flyway 脚本；V28 新增用户公司归属和账户 Scope 内部主键 | **未验证部署状态**。本次没有连接数据库；未核实 V28 或目标环境已应用迁移、运行时 schema、新库安装或历史版本升级结果。 |
 | 运行与 CI | 仓库有 API、Mock、Flutter、Web 的 CI 工作流及容器配置 | **部分**。本地没有执行完整 CI；Web 构建会复制静态资源到 API 目录，本次为避免覆盖工作区现有静态资源未运行构建。 |
 
@@ -41,8 +41,8 @@
 | WAT-01 自选列表查看、添加、删除 | 当前用户拥有其列表；所有权须由服务端确定 | Flutter Watchlist 查看、添加；删除入口未见 | `/api/v1/watchlist` GET/POST、`/api/v1/watchlist/{symbol}` DELETE；`WatchlistService` | `watchlists` | Flutter 删除流程未验收；验证跨用户读写拒绝、重复添加和错误状态。阶段 2–4 | API + Flutter |
 | ORD-01 订单预览/确认、下单、撤单、结果未知 | 已认证用户 + 公司/用户/账户 Scope、绑定账户、风控和订单状态 | Flutter 下单、订单列表/详情；危险写操作需确认 | `/api/v1/trade/order` POST/DELETE、订单状态查询；`TradeExecutionService`、风险服务、Broker Adapter 测试桩 | `orders`、`trades`、Redis 协调、幂等键 | Broker API Mock 仅替代下游券商响应，业务逻辑仍须运行；其 `PENDING` 不能作为模拟成交。服务层测试验证未知异常后保留 `SUBMITTING` 幂等闸，不重调券商；API 仍将券商异常映射为通用 `503`，显式 `UNKNOWN`、调用前意图及对账恢复未闭环。模拟撮合另行开发。阶段 1–4 | API + Mock + Flutter |
 | ORD-02 订单/成交历史及持仓查询 | 用户只能查看授权账户范围 | Flutter 订单/持仓；Web 订单/持仓监控 | `/api/v1/orders`、`/api/v1/trades`、`/api/v1/portfolio/positions`；`PortfolioController`/`PortfolioService` | `orders`、`trades`、`positions` | 分页、筛选、账户切换、端到端归属及结果未知呈现未完成验收。阶段 1–4 | API + Flutter + Web |
-| ADM-01 管理员认证、用户/公司/账户管理与绑定 | 平台管理员跨公司；历史 `ROLE_ADMIN` 只作为有明确公司 Scope 的公司管理员；默认拒绝 | Web 用户、公司、券商账户及绑定页面；无权/失败状态 | `/users/**`、`/admin/broker-accounts/**`、`/api/v1/admin/companies/**`；相应管理服务 | V28：`users.company_id`、`t_user_scope.target_broker_account_id`；`t_broker_account.user_id`、`t_company` | 公司管理员的用户/账户 GET 端点已按公司 Scope 过滤；所有创建、更新、停用、密码和绑定写操作仍限平台管理员。跨公司详情按未找到处理，避免资源枚举；无公司映射默认拒绝。新用户创建契约尚不能设置公司归属；历史数据未回填，Flyway 未在隔离 DB 验证。阶段 1–2 | API + Web |
-| ADM-02 订单/持仓/审计监控与安全失败的风控入口 | 公司管理员按公司；风控操作员按显式账户且只读；审计员按显式资源只读 | Web 监控、审计；风控写入口保持拒绝 | `/admin/orders/**`、`/admin/audit/**`、`/admin/risk/**`、管理员 `/positions` | 订单/持仓、审计日志表、`t_user_scope` | 当前相关管理端点暂限平台管理员；公司级数据过滤、账户显式授权、系统日志隔离、服务端分页与审计范围尚未落实。风控写操作继续拒绝；旧字符串授权不生效。阶段 1–2 | API + Web |
+| ADM-01 管理员认证、用户/公司/账户管理与绑定 | 平台管理员跨公司；历史 `ROLE_ADMIN` 只作为有明确公司 Scope 的公司管理员；默认拒绝 | Web 用户、公司、券商账户及绑定页面；无权/失败状态 | `/users/**`、`/admin/broker-accounts/**`、`/api/v1/admin/companies/**`；相应管理服务 | V28：`users.company_id`；V41：`t_broker_account.company_id`；V40 移除未使用的 `t_user_scope` | 用户与账户分别创建；账户只归属公司，不在创建时绑定用户；绑定页是唯一修改当前绑定的入口。V41 将旧账户所有者公司归属回填并移除账户 `user_id`。迁移与 API/UI 验证完成后更新本行状态。阶段 1–2 | API + Web |
+| ADM-02 订单/持仓/审计监控与安全失败的风控入口 | 公司管理员按公司；风控操作员按显式账户且只读；审计员按显式资源只读 | Web 监控、审计；风控写入口保持拒绝 | `/admin/orders/**`、`/admin/audit/**`、`/admin/risk/**`、管理员 `/positions` | 订单/持仓、V19 审计日志表；V40 移除旧 Scope 表和旧日志表 | 当前相关管理端点暂限平台管理员；公司级数据过滤、账户显式授权、系统日志隔离、服务端分页与审计范围尚未落实。风控写操作继续拒绝；旧字符串授权不生效。阶段 1–2 | API + Web |
 | BROKER-MOCK-01 Mock 内部业务链路测试 | 仅隔离测试用户/账户；禁止真实券商调用 | Flutter/Web 请求经 FlashTrade 业务服务 | BrokerClient 测试分支或独立 `flash-trade-mock` 测试服务 | 业务订单按系统规则记录；测试桩不是账户账本 | 验证标准请求校验、券商路由、成功/失败响应和错误处理；认证、账户 Scope、风控由 API 后端负责，不能据此宣称有虚拟资金、撮合、成交或持仓模拟。阶段 2–4 | API + Mock + 客户端 |
 | DATA-01 新库初始化与既有版本升级 | 仅隔离测试数据库 | 无直接 UI | Flyway V1–V27、实体及 Repository | MySQL/Flyway；目标环境迁移历史未知 | 不连接真实/生产 DB；需指定隔离测试 DB 并验证新建、升级和数据保留/清理策略。负责人：后端开发 + 运维；保留期限由产品/法务/运维确认。阶段 1–3 | API + 运维 + 产品 |
 
@@ -67,13 +67,15 @@
 | `ROLE_AUDITOR` | 显式授权资源关联的审计日志只读；系统级日志仅平台管理员可见 |
 | `ROLE_TRADER` / `ROLE_VIEWER` | 保持用户自身数据范围，不获得管理端跨用户访问 |
 
-公司模型采用单公司用户，券商账户继承其所有者的公司归属；`t_group` 暂不作为授权来源。风险/审计账户授权按内部券商账户主键解析。V28 新增 `users.company_id` 和 `t_user_scope.target_broker_account_id`；新建用户流程要求有效公司，券商账户必须归属有效公司中的用户。V34 将数据库用户公司归属收紧为非空，并为当前账户绑定增加唯一约束；迁移遇到未归属用户或重复绑定会失败，不会猜测或自动改写归属。未映射历史数据修复页面/API 已移除。隔离 MySQL 已确认没有无公司用户、无账户所有者、无账户用户或重复当前账户绑定，V34 迁移已成功应用。此基线与逐资源策略见[全栈计划 4.1.1](./FlashTrade全栈产品化实施计划.md)；记录契约不代表完整租户授权已落实。
+公司模型采用单公司用户，账户通过必填 `t_broker_account.company_id` 获得租户 Scope；用户和账户可以分别创建并保持未绑定。`t_group` 暂不作为授权来源，风险/审计账户授权按内部券商账户主键解析。V28 曾新增 `users.company_id` 和内部账户 Scope 主键；V40 移除了没有运行时代码调用方的 `t_user_scope`，细粒度账户 Scope 仍未实现。V41 设计要求验证现存账户可通过旧所有者映射到有效公司、且既有绑定两端公司一致后才回填；迁移尚未验证完成前，既有实现仍按旧模型运行。V34 的用户公司非空约束及 V39 当前绑定唯一约束已应用；未映射历史数据修复页面/API 已移除。此基线与逐资源策略见[全栈计划 4.1.1](./FlashTrade全栈产品化实施计划.md)；记录契约不代表完整租户授权已落实。
+
+V38 曾规定每个交易用户跨所有券商最多归属一条 `t_broker_account` 记录；V41 取消该账户所有者约束并将账户归属改为公司。用户与账户的当前 1:1 绑定由 `t_user_broker_account_binding` 的用户主键及账户唯一约束执行，未绑定账户仍保留公司 Scope。
 
 ## 3. 当前阻塞项与阶段归属
 
 1. **范围/契约冻结（阶段 0–1）**
    - 已冻结 API 响应为 `code/message/data`，稳定业务码、HTTP 映射及协调迁移策略由阶段 1 确认；后端、Flutter 与 Web 已完成代码迁移，完整 API 回归及已部署调用方升级验收仍待完成。
-   - 用户已确认角色与 Scope 基线：`ROLE_SUPER_ADMIN` 跨公司；`ROLE_ADMIN` 仅可作为有公司 Scope 的公司管理员；用户单公司归属、账户继承所有者 Scope、组不参与授权；风控操作员只读、审计员只读显式授权资源日志。公司/用户/账户归属由创建与绑定流程强制，V34 增加数据库约束；未映射历史数据映射功能不再属于产品范围。
+   - 用户已确认角色与 Scope 基线：`ROLE_SUPER_ADMIN` 跨公司；`ROLE_ADMIN` 仅可作为有公司 Scope 的公司管理员；用户单公司归属，账户独立归属公司，绑定双方必须同公司，组不参与授权；风控操作员只读、审计员只读显式授权资源日志。公司/用户归属在创建时指定，绑定入口校验公司一致；未映射历史数据映射功能不再属于产品范围。
    - 已确认首发按现有 Must/Should/Later 执行；外部 API 客户端凭证按阶段 8 评估。
    - 已确认 Flutter 首发沿用现有深色主题，主题系统/节日皮肤延期；跨设备偏好同步延期，本地偏好不新增后端字段。
 
@@ -143,14 +145,15 @@
 - [x] V28 公司归属和账户 Scope 内部主键迁移脚本已存在。
 - [x] 公司列表/详情按平台管理员或公司 Scope 查询。
 - [x] 用户列表/详情按用户公司归属过滤，跨公司详情按拒绝/未找到语义处理。
-- [x] 券商账户列表/详情/用户当前绑定按账户所有者公司过滤。
+- [x] 券商账户列表/详情/用户当前绑定按账户所属公司 Scope 过滤；当前绑定由独立绑定表表达。
 - [x] 风控状态写操作和清仓写操作在账户 Scope 能力补齐前保持拒绝。
 - [x] FIX Gateway、STOMP WebSocket、审计、健康检查和 Actuator 基础结构已存在。
 - [x] E\*TRADE、Schwab、Tastytrade、Tastyworks Adapter 和映射代码已存在。
 - [x] API 定向单元、Controller、Security、Trace、Scope 和券商适配器测试已编写并执行过。
 - [x] API 全量测试已在当前工作区重新执行：166 项通过，0 失败、0 错误、0 跳过。
 - [x] 在隔离可丢弃 MySQL 数据库 `flash_trade_migration_test` 验证 V1–V28 新建库迁移：30 条记录全部成功，当前到 V28，0 条失败。
-- [x] 隔离库已验证 V28 字段 `users.company_id` 和 `t_user_scope.target_broker_account_id` 存在；库中共 38 张表。
+- [x] V40 前的隔离库快照已验证 V28 字段 `users.company_id` 和 `t_user_scope.target_broker_account_id` 存在；当时共 38 张表。
+- [x] 本地开发库已应用 V40 空表清理迁移；清理前目标表合计 0 行，V40 后核实旧表和过期预览事件均已移除，`t_broker_account_permission` 保留待决策。
 - [ ] 在隔离可丢弃 MySQL 验证既有版本升级迁移和数据兼容。
 - [ ] 确认目标环境实际 Flyway 历史、运行时 schema 与实体一致。
 - [ ] 历史 `ROLE_ADMIN` 和缺失公司归属的回填/拒绝策略实际落地并验收。
@@ -215,9 +218,10 @@
 - [x] 独立 `flash-trade-mock` Spring Boot 模块已存在。
 - [x] Tastytrade、Tastyworks、Schwab、E\*TRADE 静态策略已存在。
 - [x] 独立 Mock 提供持仓、订单、成交、Watchlist、下单和撤单接口。
-- [x] API 内置进程 Mock Controller/Stream 和券商 Mock 分支已存在。
+- [x] API 内行情 Mock Controller/Stream 已存在。
 - [x] 独立 Mock 的定向 Controller 测试已编写并执行过。
-- [ ] 独立 Mock 与 API 内置 Mock 合并为唯一可重复交易状态机。
+- [x] `BrokerMode.MOCK` 券商 Adapter 通过 `FlashTradeMockClient` 接入独立 HTTP Mock。
+- [ ] API 与 Mock 的容器端到端联调及 API Header 场景转发。
 - [ ] 下单、查单、撤单、成交和持仓共享持久状态。
 - [ ] Mock 支持成功、拒绝、限流、超时、未知和部分失败确定性场景。
 - [ ] Mock 订单按券商、账户和用户隔离，重启后状态策略明确。

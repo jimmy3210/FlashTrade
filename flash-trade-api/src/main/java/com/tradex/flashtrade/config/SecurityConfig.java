@@ -99,13 +99,20 @@ public class SecurityConfig {
                     .hasAnyRole("ADMIN", "COMPANY_ADMIN", "SUPER_ADMIN")
                 .requestMatchers("/api/v1/admin/**")
                     .hasRole("SUPER_ADMIN")
+                .requestMatchers(HttpMethod.GET, "/positions")
+                    .hasAnyRole("ADMIN", "COMPANY_ADMIN", "SUPER_ADMIN")
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/positions/close_all",
+                    "/positions/close_all/preview")
+                    .hasAnyRole("ADMIN", "COMPANY_ADMIN", "SUPER_ADMIN")
+                .requestMatchers("/positions", "/positions/**")
+                    .hasRole("SUPER_ADMIN")
                 .requestMatchers(
                     "/users",
                     "/users/**",
                     "/admin",
-                    "/admin/**",
-                    "/positions",
-                    "/positions/**")
+                    "/admin/**")
                     .hasRole("SUPER_ADMIN")
                 .anyRequest().authenticated()
             )

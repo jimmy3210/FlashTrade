@@ -3,8 +3,6 @@ package com.tradex.flashtrade.service;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
 
@@ -18,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import com.tradex.flashtrade.audit.AuditLogger;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.admin.UserAdminDto;
 import com.tradex.flashtrade.dto.admin.UserCreateRequest;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -29,6 +28,16 @@ import jakarta.validation.constraints.NotNull;
 @Service
 @Validated
 public class AdminUserService {
+
+    private static final String USER_SELECT = "SELECT u.id AS user_id, u.username, u.role, u.enabled, " +
+            "u.company_id AS company_id, c.name AS company_name, " +
+            "a.account_no AS account_user_id, b.broker_code AS broker_name " +
+            "FROM users u " +
+            "LEFT JOIN t_user_broker_account_binding binding ON binding.user_id = u.id " +
+            "LEFT JOIN t_broker_account a ON a.id = binding.broker_account_id " +
+            "AND a.company_id = u.company_id " +
+            "LEFT JOIN t_broker b ON a.broker_id = b.id " +
+            "LEFT JOIN t_company c ON c.id = u.company_id ";
 
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwordEncoder;
@@ -48,15 +57,7 @@ public class AdminUserService {
 
     public List<UserAdminDto> listUsers() {
         OptionalLong companyScope = tenantScopeService.currentCompanyScope();
-        String sql = "SELECT u.id AS user_id, u.username, u.role, u.enabled, " +
-                     "u.company_id AS company_id, c.name AS company_name, " +
-                     "a.account_no AS account_user_id, b.broker_code AS broker_name " +
-                     "FROM users u " +
-                     "LEFT JOIN t_broker_account a ON a.id = (" +
-                     "  SELECT id FROM t_broker_account WHERE user_id = u.id AND status = 'ACTIVE' ORDER BY id LIMIT 1" +
-                     ") " +
-                     "LEFT JOIN t_broker b ON a.broker_id = b.id " +
-                     "LEFT JOIN t_company c ON c.id = u.company_id " +
+        String sql = USER_SELECT +
                      (companyScope.isPresent() ? "WHERE u.company_id = ? " : "") +
                      "ORDER BY u.id";
         if (companyScope.isPresent()) {
@@ -67,15 +68,7 @@ public class AdminUserService {
 
     public UserAdminDto getUser(@NotNull Long userId) {
         OptionalLong companyScope = tenantScopeService.currentCompanyScope();
-        String sql = "SELECT u.id AS user_id, u.username, u.role, u.enabled, " +
-                     "u.company_id AS company_id, c.name AS company_name, " +
-                     "a.account_no AS account_user_id, b.broker_code AS broker_name " +
-                     "FROM users u " +
-                     "LEFT JOIN t_broker_account a ON a.id = (" +
-                     "  SELECT id FROM t_broker_account WHERE user_id = u.id AND status = 'ACTIVE' ORDER BY id LIMIT 1" +
-                     ") " +
-                     "LEFT JOIN t_broker b ON a.broker_id = b.id " +
-                     "LEFT JOIN t_company c ON c.id = u.company_id " +
+        String sql = USER_SELECT +
                      "WHERE u.id = ? " +
                      (companyScope.isPresent() ? "AND u.company_id = ?" : "");
         List<UserAdminDto> list = companyScope.isPresent()
@@ -93,6 +86,7 @@ public class AdminUserService {
         if (request == null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "请求不能为空");
         }
+        rejectBrokerBindingFields(request);
         Long companyId = request.getCompanyId();
         validateCompanyAssignment(companyId);
         if (existsByUsername(request.getUsername())) {
@@ -102,7 +96,6 @@ public class AdminUserService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "密码不能为空");
         }
 
-        Long brokerId = resolveBrokerId(request.getBrokerName());
         String hashed = passwordEncoder.encode(request.getPassword());
 
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -123,7 +116,6 @@ public class AdminUserService {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "创建用户失败");
         }
         Long userId = key.longValue();
-        createOrUpdateBrokerAccount(userId, brokerId, request.getAccountUserId());
         UserAdminDto created = getUser(userId);
         auditLogger.logOperation(
                 null,
@@ -149,10 +141,15 @@ public class AdminUserService {
         if (request == null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "请求不能为空");
         }
+        rejectBrokerBindingFields(request);
         Long companyId = request.getCompanyId();
         validateCompanyAssignment(companyId);
         UserAdminDto existing = getUser(userId);
-        Long brokerId = resolveBrokerId(request.getBrokerName());
+        if (!Objects.equals(existing.getCompanyId(), companyId) && hasCurrentBrokerAccountBinding(userId)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ARGUMENT,
+                    "请先在用户账户绑定页面解除绑定，再变更用户所属公司");
+        }
         boolean enabled = existing.getDeleteFlag() == 0;
 
         StringBuilder sql = new StringBuilder(
@@ -174,7 +171,6 @@ public class AdminUserService {
             jdbc.update(sql.toString(), args);
         }
 
-        createOrUpdateBrokerAccount(userId, brokerId, request.getAccountUserId());
         UserAdminDto updated = getUser(userId);
         if (!Objects.equals(existing.getCompanyId(), companyId)) {
             auditLogger.logOperation(
@@ -252,45 +248,24 @@ public class AdminUserService {
         return count != null && count > 0;
     }
 
-    private Long resolveBrokerId(String brokerName) {
-        if (brokerName == null || brokerName.isBlank()) {
-            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "券商名称不能为空");
-        }
-        String normalized = brokerName.trim().toLowerCase(Locale.ROOT);
-        List<Map<String, Object>> brokers = jdbc.queryForList(
-                "SELECT id, broker_code, broker_name FROM t_broker " +
-                "WHERE LOWER(broker_code) = ? OR LOWER(broker_name) = ? LIMIT 1",
-                normalized, normalized);
-        if (brokers.isEmpty()) {
-            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "未知的券商: " + brokerName);
-        }
-        return ((Number) brokers.get(0).get("id")).longValue();
+    private boolean hasCurrentBrokerAccountBinding(Long userId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(1) FROM t_user_broker_account_binding WHERE user_id = ?",
+                Integer.class,
+                userId);
+        return count != null && count > 0;
     }
 
-    private void createOrUpdateBrokerAccount(Long userId, Long brokerId, String accountUserId) {
-        if (accountUserId == null || accountUserId.isBlank()) {
-            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "账户名不能为空");
+    private void rejectBrokerBindingFields(UserCreateRequest request) {
+        boolean hasAccountUserId = request.getAccountUserId() != null
+                && !request.getAccountUserId().isBlank();
+        boolean hasBrokerName = request.getBrokerName() != null
+                && !request.getBrokerName().isBlank();
+        if (hasAccountUserId || hasBrokerName) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ARGUMENT,
+                    "用户管理接口不处理券商账户绑定，请使用券商账户管理接口");
         }
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(1) FROM t_broker_account WHERE user_id = ?", Integer.class, userId);
-        if (count != null && count > 0) {
-            jdbc.update("UPDATE t_broker_account SET broker_id = ?, account_no = ?, status = 'ACTIVE', api_environment = COALESCE(api_environment, 'SANDBOX') WHERE user_id = ?",
-                    brokerId, accountUserId, userId);
-        } else {
-            jdbc.update("INSERT INTO t_broker_account (user_id, broker_id, account_no, account_type, status, dev_account_id, api_environment, created_at) " +
-                    "VALUES (?, ?, ?, 'CASH', 'ACTIVE', NULL, 'SANDBOX', NOW())",
-                    userId, brokerId, accountUserId);
-        }
-
-        List<Map<String, Object>> accounts = jdbc.queryForList(
-                "SELECT id FROM t_broker_account WHERE user_id = ? AND broker_id = ? AND account_no = ?",
-                userId, brokerId, accountUserId);
-        if (accounts.size() != 1) {
-            throw new BusinessException(ErrorCode.INVALID_STATE,
-                    "无法唯一确定用户关联的券商账户");
-        }
-        Long accountId = ((Number) accounts.get(0).get("id")).longValue();
-        jdbc.update("UPDATE users SET current_broker_account_id = ? WHERE id = ?", accountId, userId);
     }
 
     private UserAdminDto mapUserRow(java.sql.ResultSet rs) throws java.sql.SQLException {
@@ -302,7 +277,8 @@ public class AdminUserService {
         Number companyId = (Number) rs.getObject("company_id");
         dto.setCompanyId(companyId == null ? null : companyId.longValue());
         dto.setCompanyName(rs.getString("company_name"));
-        dto.setAccountUserId(rs.getString("account_user_id"));
+        String accountNo = rs.getString("account_user_id");
+        dto.setAccountUserId(accountNo == null ? null : BrokerAccountDto.maskAccountNo(accountNo));
         dto.setBrokerName(rs.getString("broker_name"));
         return dto;
     }

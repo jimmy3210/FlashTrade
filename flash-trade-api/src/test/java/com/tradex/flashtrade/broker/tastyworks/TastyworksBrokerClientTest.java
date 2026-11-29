@@ -18,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
+import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.broker.tastyworks.config.TastyworksProperties;
 import com.tradex.flashtrade.broker.tastyworks.dto.TastyworksOrdersResponse;
 import com.tradex.flashtrade.broker.tastyworks.dto.TastyworksPositionsResponse;
@@ -39,12 +40,16 @@ class TastyworksBrokerClientTest {
 
     @Mock
     private BrokerConfigService brokerConfigService;
+    @Mock
+    private FlashTradeMockClient flashTradeMockClient;
 
     private TastyworksBrokerClient client;
 
     @BeforeEach
     void setUp() {
-        client = new TastyworksBrokerClient(tastyworksProps, tastyworksRestClient, tastyworksMapper, brokerConfigService);
+        client = new TastyworksBrokerClient(
+                tastyworksProps, tastyworksRestClient, tastyworksMapper,
+                brokerConfigService, flashTradeMockClient);
     }
 
     @Test
@@ -57,11 +62,13 @@ class TastyworksBrokerClientTest {
     @DisplayName("Mock 模式: getPortfolio 不调用 RestClient，直接返回演示数据")
     void getPortfolio_mockEnabled_returnsMockPortfolio() {
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
+        BrokerPortfolio expected = BrokerPortfolio.builder()
+                .accountId("account-tw-001").brokerName("TASTYWORKS").positions(List.of()).build();
+        when(flashTradeMockClient.getPortfolio("TASTYWORKS", "account-tw-001")).thenReturn(expected);
 
         BrokerPortfolio result = client.getPortfolio("account-tw-001");
 
-        assertThat(result.getBrokerName()).isEqualTo("TASTYWORKS");
-        assertThat(result.getPositions()).isNotEmpty();
+        assertThat(result).isSameAs(expected);
         verifyNoInteractions(tastyworksRestClient);
         verifyNoInteractions(tastyworksMapper);
     }
@@ -70,10 +77,12 @@ class TastyworksBrokerClientTest {
     @DisplayName("Mock 模式: getOrders 不调用 RestClient，直接返回演示数据")
     void getOrders_mockEnabled_returnsMockOrders() {
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
+        List<BrokerOrder> expected = List.of(BrokerOrder.builder().externalOrderId("mock-order-1").build());
+        when(flashTradeMockClient.getOrders("TASTYWORKS", "account-tw-001")).thenReturn(expected);
 
         List<BrokerOrder> result = client.getOrders("account-tw-001");
 
-        assertThat(result).isNotEmpty();
+        assertThat(result).isSameAs(expected);
         verifyNoInteractions(tastyworksRestClient);
     }
 

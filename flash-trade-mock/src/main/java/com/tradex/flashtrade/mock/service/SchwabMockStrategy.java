@@ -31,7 +31,8 @@ public class SchwabMockStrategy extends AbstractBrokerMockStrategy {
 
     @Override
     public List<MockOrderResponse> getOrders(String accountId) {
-        return List.of(new MockOrderResponse("schwab-ord-001", "MSFT", "BUY", "LIMIT", 50, 310.10, "PENDING"));
+        return includeOrderState(accountId,
+                List.of(new MockOrderResponse("schwab-ord-001", "MSFT", "BUY", "LIMIT", 50, 310.10, "PENDING")));
     }
 
     @Override

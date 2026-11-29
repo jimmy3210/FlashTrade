@@ -59,8 +59,9 @@ class FrontendTestUserSeedRunnerTest {
         stubNewCompany();
         stubBroker();
         stubNewAccount();
-        when(jdbc.queryForList(contains("SELECT current_broker_account_id FROM users"), eq(USER_ID)))
-                .thenReturn(List.of(Collections.singletonMap("current_broker_account_id", null)));
+        when(jdbc.queryForList(contains("SELECT broker_account_id FROM t_user_broker_account_binding"),
+                eq(USER_ID)))
+                .thenReturn(List.of());
 
         runner(passwordFile.toString()).run(null);
 
@@ -69,8 +70,8 @@ class FrontendTestUserSeedRunnerTest {
                         && user.isEnabled()
                         && Long.valueOf(COMPANY_ID).equals(user.getCompanyId())
                         && passwordEncoder.matches(password, user.getPasswordHash())));
-        verify(jdbc).update(contains("UPDATE users SET current_broker_account_id"),
-                eq(ACCOUNT_ID), eq(USER_ID));
+        verify(jdbc).update(contains("INSERT INTO t_user_broker_account_binding"),
+                eq(USER_ID), eq(ACCOUNT_ID));
         verify(operationLogRepository, times(4)).save(any(OperationLog.class));
         verify(operationLogRepository).save(argThat(log ->
                 log.getOperation().equals("SEED_FRONTEND_TEST_USER")
@@ -89,8 +90,9 @@ class FrontendTestUserSeedRunnerTest {
         stubExistingCompany();
         stubBroker();
         stubExistingAccount();
-        when(jdbc.queryForList(contains("SELECT current_broker_account_id FROM users"), eq(USER_ID)))
-                .thenReturn(List.of(Map.of("current_broker_account_id", ACCOUNT_ID)));
+        when(jdbc.queryForList(contains("SELECT broker_account_id FROM t_user_broker_account_binding"),
+                eq(USER_ID)))
+                .thenReturn(List.of(Map.of("broker_account_id", ACCOUNT_ID)));
 
         runner(tempDir.resolve("missing-secret").toString()).run(null);
 
@@ -98,8 +100,8 @@ class FrontendTestUserSeedRunnerTest {
         verify(userRepository).save(existing);
         verify(jdbc, never()).update(contains("INSERT INTO t_broker_account"),
                 eq(USER_ID), eq(BROKER_ID), eq(ACCOUNT_NO));
-        verify(jdbc, never()).update(contains("UPDATE users SET current_broker_account_id"),
-                eq(ACCOUNT_ID), eq(USER_ID));
+        verify(jdbc, never()).update(contains("INSERT INTO t_user_broker_account_binding"),
+                eq(USER_ID), eq(ACCOUNT_ID));
         verify(operationLogRepository).save(argThat(log ->
                 log.getOperation().equals("ASSIGN_LOCAL_TEST_USER_COMPANY")));
         verifyNoMoreInteractions(operationLogRepository);
@@ -121,23 +123,23 @@ class FrontendTestUserSeedRunnerTest {
     }
 
     @Test
-    void refusesToUseMockAccountOwnedByAnotherUser() {
+    void refusesToUseMockAccountAssignedToAnotherCompany() {
         User existing = user(Role.ROLE_TRADER, true);
         existing.setCompanyId(COMPANY_ID);
         when(userRepository.findByUsernameForUpdate(USERNAME)).thenReturn(Optional.of(existing));
         stubExistingCompany();
         stubBroker();
-        when(jdbc.queryForList(contains("SELECT id, user_id, status, api_environment FROM t_broker_account"),
+        when(jdbc.queryForList(contains("SELECT id, company_id, status, api_environment FROM t_broker_account"),
                 eq(BROKER_ID), eq(ACCOUNT_NO)))
                 .thenReturn(List.of(Map.of(
                         "id", ACCOUNT_ID,
-                        "user_id", 99L,
+                        "company_id", 99L,
                         "status", "ACTIVE",
                         "api_environment", "MOCK")));
 
         assertThatThrownBy(() -> runner("").run(null))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("another user");
+                .hasMessageContaining("another company");
 
         verify(userRepository, never()).save(any());
         verifyNoInteractions(operationLogRepository);
@@ -151,15 +153,16 @@ class FrontendTestUserSeedRunnerTest {
         stubExistingCompany();
         stubBroker();
         stubExistingAccount();
-        when(jdbc.queryForList(contains("SELECT current_broker_account_id FROM users"), eq(USER_ID)))
-                .thenReturn(List.of(Map.of("current_broker_account_id", ACCOUNT_ID + 1)));
+        when(jdbc.queryForList(contains("SELECT broker_account_id FROM t_user_broker_account_binding"),
+                eq(USER_ID)))
+                .thenReturn(List.of(Map.of("broker_account_id", ACCOUNT_ID + 1)));
 
         assertThatThrownBy(() -> runner("").run(null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("refusing to replace it");
 
         verify(userRepository, never()).save(any());
-        verify(jdbc, never()).update(contains("UPDATE users SET current_broker_account_id"),
+        verify(jdbc, never()).update(contains("INSERT INTO t_user_broker_account_binding"),
                 any(Object.class), any(Object.class));
         verifyNoInteractions(operationLogRepository);
     }
@@ -225,23 +228,23 @@ class FrontendTestUserSeedRunnerTest {
     }
 
     private void stubNewAccount() {
-        when(jdbc.queryForList(contains("SELECT id, user_id, status, api_environment FROM t_broker_account"),
+        when(jdbc.queryForList(contains("SELECT id, company_id, status, api_environment FROM t_broker_account"),
                 eq(BROKER_ID), eq(ACCOUNT_NO)))
                 .thenReturn(List.of(), List.of(Map.of(
                         "id", ACCOUNT_ID,
-                        "user_id", USER_ID,
+                        "company_id", COMPANY_ID,
                         "status", "ACTIVE",
                         "api_environment", "MOCK")));
         when(jdbc.update(contains("INSERT INTO t_broker_account"),
-                eq(USER_ID), eq(BROKER_ID), eq(ACCOUNT_NO))).thenReturn(1);
+                eq(COMPANY_ID), eq(BROKER_ID), eq(ACCOUNT_NO))).thenReturn(1);
     }
 
     private void stubExistingAccount() {
-        when(jdbc.queryForList(contains("SELECT id, user_id, status, api_environment FROM t_broker_account"),
+        when(jdbc.queryForList(contains("SELECT id, company_id, status, api_environment FROM t_broker_account"),
                 eq(BROKER_ID), eq(ACCOUNT_NO)))
                 .thenReturn(List.of(Map.of(
                         "id", ACCOUNT_ID,
-                        "user_id", USER_ID,
+                        "company_id", COMPANY_ID,
                         "status", "ACTIVE",
                         "api_environment", "MOCK")));
     }

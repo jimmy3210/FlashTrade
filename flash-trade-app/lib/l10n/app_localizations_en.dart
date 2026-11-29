@@ -274,6 +274,73 @@ class AppLocalizationsEn extends AppLocalizations {
   String get desktopPositions => 'Positions';
 
   @override
+  String get closeAllPositionsButton => 'Close All';
+
+  @override
+  String get closeAllPositionsPreviewTitle => 'Review Close Plan';
+
+  @override
+  String get closeAllPositionsWarning =>
+      'This complete plan is based on current broker positions. Confirming submits each order as market DAY. Broker acceptance does not mean filled; if a result is unconfirmed, check orders and do not resubmit.';
+
+  @override
+  String closeAllPositionsConfirm(int count) {
+    return 'Submit $count close orders';
+  }
+
+  @override
+  String get closeAllPositionsCancel => 'Cancel';
+
+  @override
+  String get closeAllPositionsDismiss => 'Close';
+
+  @override
+  String get closeAllPositionsEffectClose => 'Close';
+
+  @override
+  String get closeAllPositionsEmpty =>
+      'There are no open positions to close at the broker';
+
+  @override
+  String get closeAllPositionsLoading => 'Working…';
+
+  @override
+  String get closeAllPositionsResultTitle => 'Close Order Submission Results';
+
+  @override
+  String get closeAllPositionsStatusAccepted =>
+      'Accepted by broker (fill not confirmed)';
+
+  @override
+  String get closeAllPositionsStatusUnknown => 'Unconfirmed; check orders';
+
+  @override
+  String get closeAllPositionsStatusNotSubmitted => 'Not submitted';
+
+  @override
+  String get closeAllPositionsStatusRejected => 'Not submitted / rejected';
+
+  @override
+  String get closeAllPositionsPreviewFailed =>
+      'Could not obtain a complete broker close preview. No orders were submitted.';
+
+  @override
+  String get closeAllPositionsExecutionUnknown =>
+      'Submission result is unconfirmed. Check broker orders first; do not resubmit.';
+
+  @override
+  String closeAllPositionsOrderLine(
+    String symbol,
+    String positionEffect,
+    String side,
+    int quantity,
+    String orderType,
+    String timeInForce,
+  ) {
+    return '$symbol · $positionEffect $side $quantity · $orderType / $timeInForce';
+  }
+
+  @override
   String get desktopDailyPnl => 'Daily P&L';
 
   @override
@@ -411,6 +478,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorLoadFailed => 'Failed to load data';
+
+  @override
+  String get portfolioSnapshotSyncRunning =>
+      'Syncing in the background; showing the latest saved snapshot';
+
+  @override
+  String get portfolioSnapshotSyncFailed =>
+      'Sync failed; showing the latest saved snapshot';
+
+  @override
+  String portfolioSnapshotSyncFailedAt(Object time) {
+    return 'Sync failed; showing the last successful snapshot from $time';
+  }
+
+  @override
+  String get portfolioSnapshotNotSynced => 'Waiting for the first account sync';
+
+  @override
+  String portfolioSnapshotUpdatedAt(String time) {
+    return 'Snapshot updated: $time';
+  }
 
   @override
   String get errorRetry => 'Retry';

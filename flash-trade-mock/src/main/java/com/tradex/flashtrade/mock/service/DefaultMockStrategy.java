@@ -33,7 +33,8 @@ public class DefaultMockStrategy extends AbstractBrokerMockStrategy {
 
     @Override
     public List<MockOrderResponse> getOrders(String accountId) {
-        return List.of(new MockOrderResponse("default-ord-001", "XYZ", "BUY", "LIMIT", 1, 100.00, "PENDING"));
+        return includeOrderState(accountId,
+                List.of(new MockOrderResponse("default-ord-001", "XYZ", "BUY", "LIMIT", 1, 100.00, "PENDING")));
     }
 
     @Override

@@ -164,12 +164,14 @@ Adapter 按 `page-offset` 从 0 开始顺序分页，每页请求 250 条并按�
 - 已接入 `GET /accounts/{account_number}/trading-status`，映射账户关闭、冻结及只平仓状态。
 - 已接入 `GET /accounts/{account_number}/transactions` 的 `Trade` 流水分页与成交映射；`BrokerSyncService` 首次读取历史，后续使用带两天重叠区间的增量读取。
 - 已实现 `/customers/me/accounts` 的只读发现接口 `GET /api/v1/admin/broker-accounts/discover/tastytrade?apiEnvironment=SANDBOX|LIVE`。仅 `SUPER_ADMIN` 可调用；`apiEnvironment` 选择服务端 Sandbox 或 Production 凭证，不接受客户端传入账户号。
-- 账户发现只返回账户号、昵称、账户类型与授权级别候选项，不创建数据库账户、不绑定交易用户。管理员仍需通过既有账户管理流程，在确认账户归属及 API 环境后显式创建和绑定；不得仅凭发现结果把账户分配给未经授权的用户。
+- 账户发现只返回账户号、昵称、账户类型与授权级别候选项，不创建数据库账户、不绑定交易用户。管理员应先确认公司归属及 API 环境，独立创建本地账户，再通过“用户账户绑定”页面分配给获授权的同公司用户；不得仅凭发现结果把账户分配给未经授权的用户。
 - 对 Tastytrade，绑定券商账户记录的 `api_environment` 是每次 REST 请求的环境依据：`MOCK` 不访问券商，`SANDBOX` 使用 Sandbox 主机与凭证，`LIVE` 使用 Production 主机与凭证。部署仍必须显式允许对应模式，且两套外部凭证分别由运维 Secret 管理。
 - API 侧通过 `GET /api/v1/trade/current-account/summary` 和
   `GET /api/v1/trade/current-account/trading-status` 查询当前登录用户绑定账户的数据；账户号由后端绑定关系解析，不由客户端指定券商账户号。
 - Tastytrade OAuth 凭证仍由服务端配置管理；尚未实现每位交易用户独立授权或 OAuth consent 流程。
-- Account Streamer 使用 `app.broker-sync.accounts` 中服务端配置的 Tastytrade 账户映射。已配置账户收到通知后，Adapter 会合并短时重复事件、清除该账户的 REST 缓存，并调用现有 `BrokerSyncService` 重新拉取权威数据；不会直接以 WebSocket 消息更新本地账本。
+- Flutter 客户端的订单和持仓列表读取 FlashTrade 数据库快照：`orders` 保存 FlashTrade 下单记录及同步导入的 Tastytrade 原生订单，`order_source` 区分来源；`positions` 保存当前持仓读模型。`broker_sync_state` 按本系统券商账户分别记录订单/持仓的同步状态和最近成功时间。首次订单同步最多回溯 3650 天，后续按最近成功时间向前重叠两天，并单独核对未完成订单；持仓仅在响应完整且校验成功后替换，失败时保留上次快照。
+- 快照同步由后台定时任务和受授权账户列表请求触发的异步任务共同完成；请求只读取绑定账户数据，不等待券商网络调用。用户请求有 30 秒防抖/冷却，目标是效率优先、尽可能近实时，而非保证 100% 实时。`GET /api/v1/portfolio/sync-status` 返回订单和持仓同步状态，页面需保留旧数据并显示失败/延迟，不得把同步失败解释为无持仓或无订单。
+- Account Streamer 会合并静态服务端配置及数据库中当前绑定且有效的 Tastytrade 账户映射。账户通知只触发合并后的 `BrokerSyncService` 重拉 REST 权威数据，并清除该账户 REST 缓存；不会直接以 WebSocket 消息更新订单/持仓快照或本地账本。
 - Account Streamer 默认关闭 (`TASTYTRADE_ACCOUNT_STREAM_ENABLED=false`)。启用时要求所有服务端映射账户均有相同的非 Mock 环境；混合 Sandbox/Production 映射会安全停用该 Stream，避免用单一连接订阅不同环境账户。Stream 使用该环境对应的 REST 主机和凭证。尚未使用 Sandbox/生产账户进行联调。
 
 ## 请求限制核验（2026-11-23）

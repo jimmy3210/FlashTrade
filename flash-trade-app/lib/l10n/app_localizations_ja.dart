@@ -274,6 +274,71 @@ class AppLocalizationsJa extends AppLocalizations {
   String get desktopPositions => '保有ポジション';
 
   @override
+  String get closeAllPositionsButton => '全ポジション決済';
+
+  @override
+  String get closeAllPositionsPreviewTitle => '決済プランの確認';
+
+  @override
+  String get closeAllPositionsWarning =>
+      '以下は現在の証券口座の全ポジションに基づくプランです。確認すると各注文を成行 DAY で送信します。証券会社の受付は約定を意味しません。結果が未確認の場合は注文を確認し、再送信しないでください。';
+
+  @override
+  String closeAllPositionsConfirm(int count) {
+    return '$count 件の決済注文を送信';
+  }
+
+  @override
+  String get closeAllPositionsCancel => 'キャンセル';
+
+  @override
+  String get closeAllPositionsDismiss => '閉じる';
+
+  @override
+  String get closeAllPositionsEffectClose => '決済';
+
+  @override
+  String get closeAllPositionsEmpty => '証券口座に決済可能なポジションはありません';
+
+  @override
+  String get closeAllPositionsLoading => '処理中…';
+
+  @override
+  String get closeAllPositionsResultTitle => '決済注文の送信結果';
+
+  @override
+  String get closeAllPositionsStatusAccepted => '証券会社が受付（約定未確認）';
+
+  @override
+  String get closeAllPositionsStatusUnknown => '未確認。注文を確認してください';
+
+  @override
+  String get closeAllPositionsStatusNotSubmitted => '未送信';
+
+  @override
+  String get closeAllPositionsStatusRejected => '未送信 / 拒否';
+
+  @override
+  String get closeAllPositionsPreviewFailed =>
+      '証券会社の完全な決済プレビューを取得できませんでした。注文は送信されていません。';
+
+  @override
+  String get closeAllPositionsExecutionUnknown =>
+      '送信結果を確認できません。再送信せず、先に証券会社の注文を確認してください。';
+
+  @override
+  String closeAllPositionsOrderLine(
+    String symbol,
+    String positionEffect,
+    String side,
+    int quantity,
+    String orderType,
+    String timeInForce,
+  ) {
+    return '$symbol · $positionEffect $side $quantity · $orderType / $timeInForce';
+  }
+
+  @override
   String get desktopDailyPnl => '日次損益';
 
   @override
@@ -411,6 +476,26 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get errorLoadFailed => 'データを取得できませんでした';
+
+  @override
+  String get portfolioSnapshotSyncRunning =>
+      'バックグラウンドで同期中です。最新の保存済みスナップショットを表示しています';
+
+  @override
+  String get portfolioSnapshotSyncFailed => '同期に失敗しました。最新の保存済みスナップショットを表示しています';
+
+  @override
+  String portfolioSnapshotSyncFailedAt(Object time) {
+    return '同期に失敗しました。$time 時点の最後に成功したスナップショットを表示しています';
+  }
+
+  @override
+  String get portfolioSnapshotNotSynced => 'アカウントの初回同期を待っています';
+
+  @override
+  String portfolioSnapshotUpdatedAt(String time) {
+    return 'スナップショット更新日時: $time';
+  }
 
   @override
   String get errorRetry => '再試行';

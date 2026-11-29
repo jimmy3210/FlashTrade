@@ -16,6 +16,9 @@ public class BrokerOrder {
     private PositionEffect positionEffect;
     private BigDecimal quantity;
     private BigDecimal price;
+    private String orderType;
+    private String timeInForce;
+    private BigDecimal stopPrice;
     private String status;      // PENDING / FILLED / PARTIALLY_FILLED / CANCELLED / REJECTED
     private LocalDateTime createdAt;
     private LocalDateTime filledAt;
@@ -29,6 +32,9 @@ public class BrokerOrder {
         this.positionEffect  = b.positionEffect;
         this.quantity        = b.quantity;
         this.price           = b.price;
+        this.orderType       = b.orderType;
+        this.timeInForce     = b.timeInForce;
+        this.stopPrice       = b.stopPrice;
         this.status          = b.status;
         this.createdAt       = b.createdAt;
         this.filledAt        = b.filledAt;
@@ -42,6 +48,9 @@ public class BrokerOrder {
     public PositionEffect getPositionEffect() { return positionEffect; }
     public BigDecimal getQuantity()    { return quantity; }
     public BigDecimal getPrice()       { return price; }
+    public String getOrderType()       { return orderType; }
+    public String getTimeInForce()    { return timeInForce; }
+    public BigDecimal getStopPrice()  { return stopPrice; }
     public String getStatus()          { return status; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getFilledAt()  { return filledAt; }
@@ -53,6 +62,9 @@ public class BrokerOrder {
         private PositionEffect positionEffect;
         private BigDecimal quantity;
         private BigDecimal price;
+        private String orderType;
+        private String timeInForce;
+        private BigDecimal stopPrice;
         private String status;
         private LocalDateTime createdAt;
         private LocalDateTime filledAt;
@@ -63,6 +75,9 @@ public class BrokerOrder {
         public Builder positionEffect(PositionEffect v) { this.positionEffect = v; return this; }
         public Builder quantity(BigDecimal v)       { this.quantity        = v; return this; }
         public Builder price(BigDecimal v)          { this.price           = v; return this; }
+        public Builder orderType(String v)           { this.orderType       = v; return this; }
+        public Builder timeInForce(String v)         { this.timeInForce     = v; return this; }
+        public Builder stopPrice(BigDecimal v)        { this.stopPrice       = v; return this; }
         public Builder status(String v)             { this.status          = v; return this; }
         public Builder createdAt(LocalDateTime v)   { this.createdAt       = v; return this; }
         public Builder filledAt(LocalDateTime v)    { this.filledAt        = v; return this; }

@@ -40,14 +40,24 @@ const redirectToLogin = () => {
 const normalizeApiError = (body: unknown): unknown => {
     if (typeof body !== 'object' || body === null) return body
 
-    if ('code' in body && typeof body.code === 'string') {
+    const code = 'code' in body && typeof body.code === 'string'
+        ? body.code
+        : 'errorCode' in body && typeof body.errorCode === 'string'
+            ? body.errorCode
+            : undefined
+    if (code) {
         const data = 'data' in body && typeof body.data === 'object' && body.data !== null
             ? body.data
             : {}
+        const message = 'message' in body && typeof body.message === 'string'
+            ? body.message
+            : 'error' in body && typeof body.error === 'string'
+                ? body.error
+                : undefined
         return {
             ...data,
-            code: body.code,
-            message: 'message' in body ? body.message : undefined
+            code,
+            message
         }
     }
 

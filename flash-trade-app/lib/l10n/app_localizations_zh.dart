@@ -273,6 +273,69 @@ class AppLocalizationsZh extends AppLocalizations {
   String get desktopPositions => '持仓';
 
   @override
+  String get closeAllPositionsButton => '一键平仓';
+
+  @override
+  String get closeAllPositionsPreviewTitle => '确认平仓计划';
+
+  @override
+  String get closeAllPositionsWarning =>
+      '以下计划基于券商当前持仓，确认后将按市价 DAY 逐笔提交。券商受理不代表已成交；若结果未确认，请核对订单，勿重复提交。';
+
+  @override
+  String closeAllPositionsConfirm(int count) {
+    return '确认提交 $count 笔平仓订单';
+  }
+
+  @override
+  String get closeAllPositionsCancel => '取消';
+
+  @override
+  String get closeAllPositionsDismiss => '关闭';
+
+  @override
+  String get closeAllPositionsEffectClose => '平仓';
+
+  @override
+  String get closeAllPositionsEmpty => '券商当前没有可平持仓';
+
+  @override
+  String get closeAllPositionsLoading => '处理中…';
+
+  @override
+  String get closeAllPositionsResultTitle => '平仓订单提交结果';
+
+  @override
+  String get closeAllPositionsStatusAccepted => '券商已受理（未确认成交）';
+
+  @override
+  String get closeAllPositionsStatusUnknown => '结果未确认，请核对订单';
+
+  @override
+  String get closeAllPositionsStatusNotSubmitted => '未提交';
+
+  @override
+  String get closeAllPositionsStatusRejected => '未提交/已拒绝';
+
+  @override
+  String get closeAllPositionsPreviewFailed => '无法获取完整的券商平仓预览，未提交订单。';
+
+  @override
+  String get closeAllPositionsExecutionUnknown => '提交结果未确认。请先核对券商订单，不要重复提交。';
+
+  @override
+  String closeAllPositionsOrderLine(
+    String symbol,
+    String positionEffect,
+    String side,
+    int quantity,
+    String orderType,
+    String timeInForce,
+  ) {
+    return '$symbol · $positionEffect $side $quantity · $orderType / $timeInForce';
+  }
+
+  @override
   String get desktopDailyPnl => '每日盈亏';
 
   @override
@@ -410,6 +473,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get errorLoadFailed => '数据加载失败';
+
+  @override
+  String get portfolioSnapshotSyncRunning => '后台同步中；当前显示最近一次保存的快照';
+
+  @override
+  String get portfolioSnapshotSyncFailed => '同步失败；当前显示最近一次保存的快照';
+
+  @override
+  String portfolioSnapshotSyncFailedAt(Object time) {
+    return '同步失败；当前显示最近成功快照（$time）';
+  }
+
+  @override
+  String get portfolioSnapshotNotSynced => '正在等待账户首次同步';
+
+  @override
+  String portfolioSnapshotUpdatedAt(String time) {
+    return '快照更新时间：$time';
+  }
 
   @override
   String get errorRetry => '重试';
@@ -690,6 +772,69 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get desktopPositions => '持倉';
 
   @override
+  String get closeAllPositionsButton => '一鍵平倉';
+
+  @override
+  String get closeAllPositionsPreviewTitle => '確認平倉計畫';
+
+  @override
+  String get closeAllPositionsWarning =>
+      '以下計畫依據券商目前持倉，確認後將以市價 DAY 逐筆提交。券商受理不代表已成交；若結果未確認，請先核對訂單，勿重複提交。';
+
+  @override
+  String closeAllPositionsConfirm(int count) {
+    return '確認提交 $count 筆平倉訂單';
+  }
+
+  @override
+  String get closeAllPositionsCancel => '取消';
+
+  @override
+  String get closeAllPositionsDismiss => '關閉';
+
+  @override
+  String get closeAllPositionsEffectClose => '平倉';
+
+  @override
+  String get closeAllPositionsEmpty => '券商目前沒有可平倉持倉';
+
+  @override
+  String get closeAllPositionsLoading => '處理中…';
+
+  @override
+  String get closeAllPositionsResultTitle => '平倉訂單提交結果';
+
+  @override
+  String get closeAllPositionsStatusAccepted => '券商已受理（未確認成交）';
+
+  @override
+  String get closeAllPositionsStatusUnknown => '結果未確認，請核對訂單';
+
+  @override
+  String get closeAllPositionsStatusNotSubmitted => '未提交';
+
+  @override
+  String get closeAllPositionsStatusRejected => '未提交/已拒絕';
+
+  @override
+  String get closeAllPositionsPreviewFailed => '無法取得完整的券商平倉預覽，未提交訂單。';
+
+  @override
+  String get closeAllPositionsExecutionUnknown => '提交結果未確認。請先核對券商訂單，不要重複提交。';
+
+  @override
+  String closeAllPositionsOrderLine(
+    String symbol,
+    String positionEffect,
+    String side,
+    int quantity,
+    String orderType,
+    String timeInForce,
+  ) {
+    return '$symbol · $positionEffect $side $quantity · $orderType / $timeInForce';
+  }
+
+  @override
   String get desktopDailyPnl => '每日損益';
 
   @override
@@ -821,6 +966,25 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get errorLoadFailed => '資料載入失敗';
+
+  @override
+  String get portfolioSnapshotSyncRunning => '背景同步中；目前顯示最近一次儲存的快照';
+
+  @override
+  String get portfolioSnapshotSyncFailed => '同步失敗；目前顯示最近一次儲存的快照';
+
+  @override
+  String portfolioSnapshotSyncFailedAt(Object time) {
+    return '同步失敗；目前顯示最近成功快照（$time）';
+  }
+
+  @override
+  String get portfolioSnapshotNotSynced => '正在等待帳戶首次同步';
+
+  @override
+  String portfolioSnapshotUpdatedAt(String time) {
+    return '快照更新時間：$time';
+  }
 
   @override
   String get errorRetry => '重試';

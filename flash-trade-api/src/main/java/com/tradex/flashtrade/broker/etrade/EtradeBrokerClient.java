@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import com.tradex.flashtrade.broker.BrokerClient;
+import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
@@ -43,15 +44,18 @@ public class EtradeBrokerClient implements BrokerClient {
     private final EtradeRestClient   restClient;
     private final EtradeMapper       mapper;
     private final BrokerConfigService configService;
+    private final FlashTradeMockClient mockClient;
 
     public EtradeBrokerClient(EtradeProperties props,
                               EtradeRestClient restClient,
                               EtradeMapper     mapper,
-                              BrokerConfigService configService) {
+                              BrokerConfigService configService,
+                              FlashTradeMockClient mockClient) {
         this.props         = props;
         this.restClient    = restClient;
         this.mapper        = mapper;
         this.configService = configService;
+        this.mockClient = mockClient;
     }
 
     @Override
@@ -67,7 +71,7 @@ public class EtradeBrokerClient implements BrokerClient {
     public BrokerPortfolio getPortfolio(String accountId) {
         if (isMockEnabled()) {
             log.debug("E*TRADE Mock: getPortfolio accountId={}", accountId);
-            return buildMockPortfolio(accountId);
+            return mockClient.getPortfolio(BROKER_NAME, accountId);
         }
         log.info("E*TRADE: getPortfolio accountId={}", accountId);
         return mapper.toPortfolio(restClient.getPortfolio(accountId));
@@ -81,7 +85,7 @@ public class EtradeBrokerClient implements BrokerClient {
     public List<BrokerOrder> getOrders(String accountId) {
         if (isMockEnabled()) {
             log.debug("E*TRADE Mock: getOrders accountId={}", accountId);
-            return buildMockOrders();
+            return mockClient.getOrders(BROKER_NAME, accountId);
         }
         log.info("E*TRADE: getOrders accountId={}", accountId);
         return mapper.toOrders(restClient.getOrders(accountId));
@@ -95,7 +99,7 @@ public class EtradeBrokerClient implements BrokerClient {
     public List<BrokerTrade> getTrades(String accountId) {
         if (isMockEnabled()) {
             log.debug("E*TRADE Mock: getTrades accountId={}", accountId);
-            return buildMockTrades();
+            return mockClient.getTrades(BROKER_NAME, accountId);
         }
         log.info("E*TRADE: getTrades accountId={}", accountId);
         return mapper.toTrades(restClient.getTransactions(accountId));
@@ -208,13 +212,27 @@ public class EtradeBrokerClient implements BrokerClient {
     }
 
     @Override
+    public boolean supportsWatchlist(String accountId) {
+        return isMockEnabled();
+    }
+
+    @Override
+    public List<com.tradex.flashtrade.broker.dto.BrokerWatchlistItem> getWatchlist(String accountId) {
+        if (isMockEnabled()) return mockClient.getWatchlist(BROKER_NAME);
+        return BrokerClient.super.getWatchlist(accountId);
+    }
+
+    @Override
+    public boolean supportsOrderAction(
+            com.tradex.flashtrade.entity.OrderSide side,
+            com.tradex.flashtrade.entity.PositionEffect positionEffect) {
+        return isMockEnabled() && side != null && positionEffect != null;
+    }
+
+    @Override
     public PlaceOrderResult placeOrder(String accountId, OrderRequest request) {
         if (isMockEnabled()) {
-            String externalId = "ETRADE-ORD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-            log.info("Etrade Mock: placeOrder {} {} {} -> {}",
-                    request.getSide(), request.getQuantity(), request.getSymbol(), externalId);
-            return PlaceOrderResult.builder().success(true)
-                    .externalOrderId(externalId).message("Mock 下单成功").build();
+            return mockClient.placeOrder(BROKER_NAME, accountId, request);
         }
 
         log.info("E*TRADE Real: preview order accountId={} symbol={} qty={}", accountId, request.getSymbol(), request.getQuantity());
@@ -241,6 +259,7 @@ public class EtradeBrokerClient implements BrokerClient {
         var placeResponse = restClient.placeOrder(accountId, request, previewOrder.getPreviewId());
         if (placeResponse == null || placeResponse.getPlaceOrderResponse() == null) {
             return PlaceOrderResult.builder().success(false)
+                    .outcomeUnknown(true)
                     .message("E*TRADE 下单失败：空响应").build();
         }
 
@@ -259,9 +278,40 @@ public class EtradeBrokerClient implements BrokerClient {
     }
 
     @Override
+    public com.tradex.flashtrade.broker.dto.BrokerOrderPreview previewOrder(
+            String accountId, OrderRequest request) {
+        if (isMockEnabled()) return mockClient.previewOrder(BROKER_NAME, accountId, request);
+        return BrokerClient.super.previewOrder(accountId, request);
+    }
+
+    @Override
+    public PlaceOrderResult replaceOrder(String accountId, String externalOrderId, OrderRequest request) {
+        if (isMockEnabled()) {
+            return mockClient.replaceOrder(BROKER_NAME, accountId, externalOrderId, request);
+        }
+        return BrokerClient.super.replaceOrder(accountId, externalOrderId, request);
+    }
+
+    @Override
+    public PlaceOrderResult placeComplexOrder(
+            String accountId, com.tradex.flashtrade.broker.dto.ComplexOrderRequest request) {
+        if (isMockEnabled()) return mockClient.placeComplexOrder(BROKER_NAME, accountId, request);
+        return BrokerClient.super.placeComplexOrder(accountId, request);
+    }
+
+    @Override
+    public void cancelComplexOrder(String accountId, String externalComplexOrderId) {
+        if (isMockEnabled()) {
+            mockClient.cancelComplexOrder(BROKER_NAME, accountId, externalComplexOrderId);
+            return;
+        }
+        BrokerClient.super.cancelComplexOrder(accountId, externalComplexOrderId);
+    }
+
+    @Override
     public void cancelOrder(String accountId, String externalOrderId) {
         if (isMockEnabled()) {
-            log.info("Etrade Mock: cancelOrder {}", externalOrderId);
+            mockClient.cancelOrder(BROKER_NAME, accountId, externalOrderId);
             return;
         }
         boolean ok = restClient.cancelOrder(accountId, externalOrderId);
@@ -273,11 +323,7 @@ public class EtradeBrokerClient implements BrokerClient {
     @Override
     public BrokerOrder getOrderStatus(String accountId, String externalOrderId) {
         if (isMockEnabled()) {
-            return BrokerOrder.builder().externalOrderId(externalOrderId)
-                    .symbol("MOCK").side("BUY").quantity(BigDecimal.valueOf(80))
-                    .price(BigDecimal.valueOf(155.00)).status("FILLED")
-                    .createdAt(LocalDateTime.now().minusMinutes(5))
-                    .filledAt(LocalDateTime.now()).build();
+            return mockClient.getOrderStatus(BROKER_NAME, accountId, externalOrderId);
         }
         var resp = restClient.getOrderById(accountId, externalOrderId);
         var orders = mapper.toOrders(resp);

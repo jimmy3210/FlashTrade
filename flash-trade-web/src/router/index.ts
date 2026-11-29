@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from "vue-router";
 import request from '@/utils/request.ts'
 import {
     clearAccessToken,
+    currentSessionUsername,
     getAccessToken,
     refreshWebSession
 } from '@/utils/session'
@@ -11,7 +12,7 @@ const routes = [
         path: "/login",
         name: "Login",
         component: () => import("@/views/Login.vue"),
-        meta: { title: "风控管理 - 登录" }
+        meta: { title: "管理控制台 - 登录" }
     },
     {
         path: "/access-denied",
@@ -30,7 +31,7 @@ const routes = [
         name: "Dashboard",
         component: () => import("@/views/Dashboard.vue"),
         redirect: "/dashboard/overview",
-        meta: { title: "风控管理", requiresAuth: true },
+        meta: { title: "管理控制台", requiresAuth: true },
         children: [
             {
                 path: "overview",
@@ -42,7 +43,7 @@ const routes = [
                 path: "positions",
                 name: "PositionManage",
                 component: () => import("@/views/PositionManage.vue"),
-                meta: { title: "在仓管理", requiresAuth: true }
+                meta: { title: "在仓一览", requiresAuth: true }
             },
             {
                 path: "brokers",
@@ -114,13 +115,13 @@ const routes = [
                 path: 'broker-accounts/create',
                 name: 'BrokerAccountCreate',
                 component: () => import("@/views/broker-accounts/BrokerAccountCreate.vue"),
-                meta: { title: '新建券商账户', requiresAuth: true }
+                meta: { title: '新建券商账户', requiresAuth: true, requiresPlatformAdmin: true }
             },
             {
                 path: 'broker-accounts/:id/edit',
                 name: 'BrokerAccountEdit',
                 component: () => import("@/views/broker-accounts/BrokerAccountEdit.vue"),
-                meta: { title: '编辑券商账户', requiresAuth: true }
+                meta: { title: '编辑券商账户', requiresAuth: true, requiresPlatformAdmin: true }
             },
             {
                 path: 'broker-accounts/:id/view',
@@ -133,6 +134,12 @@ const routes = [
                 name: 'UserBrokerBinding',
                 component: () => import("@/views/broker-accounts/UserBrokerBinding.vue"),
                 meta: { title: '用户账户绑定', requiresAuth: true }
+            },
+            {
+                path: 'broker-dev-accounts',
+                name: 'BrokerDevAccountList',
+                component: () => import("@/views/broker-accounts/BrokerDevAccountList.vue"),
+                meta: { title: '开发者账号管理', requiresAuth: true, requiresPlatformAdmin: true }
             },
             {
                 path: 'orders',
@@ -173,10 +180,15 @@ router.beforeEach(async (to) => {
         }
 
         try {
-            const session = await request.get<{ roles: string[] }>('/api/v1/auth/me')
-            if (!Array.isArray(session?.roles)) {
+            const session = await request.get<{ username: string; roles: string[] }>('/api/v1/auth/me')
+            if (typeof session?.username !== 'string'
+                || !session.username.trim()
+                || !Array.isArray(session.roles)
+                || session.roles.some(role => typeof role !== 'string')) {
+                currentSessionUsername.value = null
                 return { name: 'SessionCheck', query: { redirect: to.fullPath } }
             }
+            currentSessionUsername.value = session.username
             const isPlatformAdmin = session.roles.includes('ROLE_SUPER_ADMIN')
             if (to.meta.requiresPlatformAdmin === true && !isPlatformAdmin) {
                 return { name: 'AccessDenied' }
@@ -188,6 +200,7 @@ router.beforeEach(async (to) => {
                 return { name: 'AccessDenied' }
             }
         } catch (error: unknown) {
+            currentSessionUsername.value = null
             const status = typeof error === 'object' && error !== null && 'status' in error
                 ? error.status
                 : undefined
@@ -207,7 +220,7 @@ router.beforeEach(async (to) => {
 
 // 动态修改浏览器 title
 router.afterEach((to) => {
-    document.title = (to.meta.title as string) || "风控管理";
+    document.title = (to.meta.title as string) || "管理控制台";
 });
 
 export default router;

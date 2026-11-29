@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.tradex.flashtrade.mock.service.MockOrderValidationException;
+import com.tradex.flashtrade.mock.service.MockOrderStateException;
+import com.tradex.flashtrade.mock.service.MockResourceNotFoundException;
 
 @RestControllerAdvice
 public class MockRequestExceptionHandler {
@@ -31,6 +33,18 @@ public class MockRequestExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, Object>> handleMalformedRequest() {
         return badRequest(Map.of("requestBody", "must be valid JSON matching the mock request shape"));
+    }
+
+    @ExceptionHandler(MockResourceNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleMissingResource() {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Map.of("code", "MOCK_RESOURCE_NOT_FOUND", "message", "The mock resource was not found."));
+    }
+
+    @ExceptionHandler(MockOrderStateException.class)
+    public ResponseEntity<Map<String, Object>> handleInvalidOrderState() {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Map.of("code", "MOCK_ORDER_STATE_CONFLICT", "message", "The mock order state does not allow this operation."));
     }
 
     private ResponseEntity<Map<String, Object>> badRequest(Map<String, String> fieldErrors) {

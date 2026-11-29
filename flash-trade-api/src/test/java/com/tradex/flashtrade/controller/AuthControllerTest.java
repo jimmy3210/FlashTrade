@@ -136,6 +136,20 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.data.traceId").isNotEmpty());
     }
 
+    @Test
+    @DisplayName("POST /api/auth/login - 非法 JSON 请求体返回 400")
+    void login_malformedJson_returnsBadRequest() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{username:\"ft_x7pL2mK9\",password:\"placeholder\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ARGUMENT"))
+                .andExpect(jsonPath("$.message").value("请求体格式无效"))
+                .andExpect(jsonPath("$.data.traceId").isNotEmpty());
+
+        verifyNoInteractions(authService);
+    }
+
     // ============================================================
     // POST /api/auth/refresh
     // ============================================================

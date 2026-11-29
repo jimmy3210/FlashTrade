@@ -1,6 +1,9 @@
 package com.tradex.flashtrade.service;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -10,10 +13,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
-import com.tradex.flashtrade.config.BrokerSyncProperties;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.watchlist.WatchlistItemResponse;
 import com.tradex.flashtrade.entity.Stock;
 import com.tradex.flashtrade.entity.Watchlist;
+import com.tradex.flashtrade.exception.BusinessException;
+import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.repository.StockRepository;
 import com.tradex.flashtrade.repository.WatchlistRepository;
 
@@ -28,7 +34,8 @@ public class WatchlistService {
     private final UserLookupService userLookupService;
     private final MarketDataService marketDataService;
     private final BrokerService brokerService;
-    private final BrokerSyncProperties brokerSyncProperties;
+    private final BrokerAccountService brokerAccountService;
+    private final WatchlistSnapshotService watchlistSnapshotService;
 
     public WatchlistService(WatchlistRepository watchlistRepository,
                             StockRepository stockRepository,
@@ -36,26 +43,23 @@ public class WatchlistService {
                             UserLookupService userLookupService,
                             MarketDataService marketDataService,
                             BrokerService brokerService,
-                            BrokerSyncProperties brokerSyncProperties) {
+                            BrokerAccountService brokerAccountService,
+                            WatchlistSnapshotService watchlistSnapshotService) {
         this.watchlistRepository = watchlistRepository;
         this.stockRepository = stockRepository;
         this.stockService = stockService;
         this.userLookupService = userLookupService;
         this.marketDataService = marketDataService;
         this.brokerService = brokerService;
-        this.brokerSyncProperties = brokerSyncProperties;
+        this.brokerAccountService = brokerAccountService;
+        this.watchlistSnapshotService = watchlistSnapshotService;
     }
 
-    @Transactional(readOnly = true)
     public List<WatchlistItemResponse> getWatchlist(String username) {
         Long userId = userLookupService.getUserIdByUsername(username);
-        try {
-            syncRemoteWatchlistIfAvailable(userId);
-        } catch (Exception ex) {
-            log.warn("同步远程 Watchlist 失败 userId={} : {}", userId, ex.getMessage());
-        }
+        String refreshedBroker = syncRemoteWatchlistIfAvailable(userId);
         return watchlistRepository.findByUserIdOrderBySortOrderAsc(userId).stream()
-                .map(this::toResponse)
+                .map(item -> toResponse(item, refreshedBroker))
                 .collect(Collectors.toList());
     }
 
@@ -81,42 +85,86 @@ public class WatchlistService {
     @Transactional
     public void removeFromWatchlist(String username, String symbol) {
         Long userId = userLookupService.getUserIdByUsername(username);
-        watchlistRepository.deleteByUserIdAndSymbol(userId, symbol.toUpperCase());
+        watchlistRepository.deleteByUserIdAndSymbol(userId, symbol.trim().toUpperCase(Locale.ROOT));
     }
 
-    private WatchlistItemResponse toResponse(Watchlist watchlist) {
+    private WatchlistItemResponse toResponse(Watchlist watchlist, String refreshedBroker) {
+        String source = watchlist.getBrokerName() == null
+                ? "LOCAL"
+                : refreshedBroker != null && watchlist.getBrokerName().equalsIgnoreCase(refreshedBroker)
+                        ? "BROKER" : "LOCAL_BACKUP";
+        Long sourceUpdatedAt = watchlist.getBrokerSyncedAt() == null
+                ? null
+                : watchlist.getBrokerSyncedAt().toInstant(ZoneOffset.UTC).toEpochMilli();
         return stockRepository.findByStockCode(watchlist.getSymbol())
-                .map(this::toResponse)
+                .map(stock -> toResponse(stock, source, sourceUpdatedAt))
                 .orElseGet(() -> new WatchlistItemResponse(
                 watchlist.getSymbol(),
                 watchlist.getSymbol(),
                 "US",
                 true,
-                null, null, null, null, 0L));
+                null, null, null, null, 0L, source, sourceUpdatedAt));
     }
 
-    private void syncRemoteWatchlistIfAvailable(Long userId) {
-        brokerSyncProperties.getAccounts().stream()
-                .filter(mapping -> mapping.getUserId() != null && mapping.getUserId().equals(userId))
-                .filter(mapping -> "TASTYTRADE".equalsIgnoreCase(mapping.getBrokerName()))
-                .findFirst()
-                .ifPresent(mapping -> {
-                    List<BrokerWatchlistItem> remoteItems = brokerService.getWatchlist(mapping.getBrokerName(), mapping.getAccountId());
-                    for (BrokerWatchlistItem item : remoteItems) {
-                        String normalizedSymbol = stockService.validateAndRegister(item.getSymbol()).getStockCode();
-                        if (!watchlistRepository.existsByUserIdAndSymbol(userId, normalizedSymbol)) {
-                            Watchlist watchlist = new Watchlist();
-                            watchlist.setUserId(userId);
-                            watchlist.setBrokerName(mapping.getBrokerName().toUpperCase());
-                            watchlist.setSymbol(normalizedSymbol);
-                            watchlist.setSortOrder(0);
-                            watchlistRepository.save(watchlist);
-                        }
+    private WatchlistItemResponse toResponse(Watchlist watchlist) {
+        return toResponse(watchlist, null);
+    }
+
+    private String syncRemoteWatchlistIfAvailable(Long userId) {
+        BrokerAccountDto account;
+        try {
+            account = brokerAccountService.getCurrentAccountForUser(userId);
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() == ErrorCode.RESOURCE_NOT_FOUND) {
+                return null;
+            }
+            throw exception;
+        }
+        if (!userId.equals(account.getCurrentBindingUserId())) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        if (!"ACTIVE".equalsIgnoreCase(account.getStatus())
+                || account.getAccountNo() == null || account.getAccountNo().isBlank()
+                || account.getBrokerCode() == null || account.getBrokerCode().isBlank()) {
+            return null;
+        }
+
+        String brokerName = account.getBrokerCode().trim().toUpperCase(Locale.ROOT);
+        String accountId = account.getAccountNo();
+        if (!brokerService.supportsWatchlist(brokerName, accountId)) {
+            return null;
+        }
+
+        List<BrokerWatchlistItem> remoteItems;
+        try {
+            remoteItems = brokerService.getWatchlist(brokerName, accountId);
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() != ErrorCode.BROKER_UNAVAILABLE) {
+                throw exception;
+            }
+            log.warn("券商自选股暂不可用，改用本地备份 userId={} broker={} code={}",
+                    userId, brokerName, exception.getErrorCode());
+            return null;
+        }
+        if (remoteItems == null) {
+            throw new BrokerApiException(brokerName, 502, "券商自选股响应为空");
+        }
+
+        List<String> remoteSymbols = remoteItems.stream()
+                .map(item -> {
+                    if (item == null || item.getSymbol() == null || item.getSymbol().isBlank()) {
+                        throw new BrokerApiException(brokerName, 502, "券商自选股响应缺少标的代码");
                     }
-                });
+                    return stockService.validateAndRegister(item.getSymbol()).getStockCode();
+                })
+                .distinct()
+                .toList();
+        watchlistSnapshotService.replaceBrokerSnapshot(
+                userId, brokerName, remoteSymbols, LocalDateTime.now(ZoneOffset.UTC));
+        return brokerName;
     }
 
-    private WatchlistItemResponse toResponse(Stock stock) {
+    private WatchlistItemResponse toResponse(Stock stock, String source, Long sourceUpdatedAt) {
         // 尝试从缓存读取行情
         var opt = marketDataService.get(stock.getStockCode());
         if (opt.isPresent()) {
@@ -131,7 +179,9 @@ public class WatchlistService {
                 md.getBidPrice(),
                 md.getAskPrice(),
                 change,
-                md.getTimestamp());
+                md.getTimestamp(),
+                source,
+                sourceUpdatedAt);
         }
 
         return new WatchlistItemResponse(
@@ -139,6 +189,6 @@ public class WatchlistService {
             stock.getStockName(),
             stock.getExchange(),
             stock.isActive(),
-            null, null, null, null, 0L);
+            null, null, null, null, 0L, source, sourceUpdatedAt);
     }
 }

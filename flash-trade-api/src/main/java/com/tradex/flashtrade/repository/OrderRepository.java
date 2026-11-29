@@ -17,8 +17,23 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     Page<Order> findByUserIdAndStatusOrderByCreatedAtDesc(
             Long userId, OrderStatus status, Pageable pageable);
 
+    Page<Order> findByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, Pageable pageable);
+
+    Page<Order> findByUserIdAndAccountIdAndBrokerNameAndStatusOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, OrderStatus status, Pageable pageable);
+
     /** 不分页：获取全部委托（用于 paginated=false） */
     List<Order> findByUserIdOrderByCreatedAtDesc(Long userId);
+
+    List<Order> findByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName);
+
+    List<Order> findByUserIdAndAccountIdAndBrokerNameAndStatusOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, OrderStatus status);
+
+    List<Order> findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, List<OrderStatus> statuses);
 
     /** 不分页：指定状态获取全部委托 */
     List<Order> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, OrderStatus status);

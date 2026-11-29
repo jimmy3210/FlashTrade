@@ -1,8 +1,10 @@
 package com.tradex.flashtrade.controller;
 
 import com.tradex.flashtrade.dto.common.ApiResponse;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
+import com.tradex.flashtrade.service.BrokerAccountService;
 import com.tradex.flashtrade.service.RiskService;
 import com.tradex.flashtrade.service.UserLookupService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,19 +32,25 @@ public class RiskController {
 
     private final RiskService       riskService;
     private final UserLookupService userLookupService;
+    private final BrokerAccountService brokerAccountService;
 
-    public RiskController(RiskService riskService, UserLookupService userLookupService) {
+    public RiskController(
+            RiskService riskService,
+            UserLookupService userLookupService,
+            BrokerAccountService brokerAccountService) {
         this.riskService       = riskService;
         this.userLookupService = userLookupService;
+        this.brokerAccountService = brokerAccountService;
     }
 
     @GetMapping("/status")
     @Operation(summary = "查询账户风控状态")
     public ResponseEntity<ApiResponse<Map<String, String>>> getStatus(
-            @RequestParam String accountId) {
-        String status = riskService.getRiskStatus(accountId);
+            @RequestParam Long accountId) {
+        BrokerAccountDto account = brokerAccountService.getAccount(accountId);
+        String status = riskService.getRiskStatus(account.getAccountNo());
         return ResponseEntity.ok(ApiResponse.success(
-                Map.of("accountId", accountId, "riskStatus", status)));
+                Map.of("accountId", accountId.toString(), "riskStatus", status)));
     }
 
     @PostMapping("/disable")

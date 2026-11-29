@@ -610,6 +610,115 @@ abstract class AppLocalizations {
   /// **'持仓'**
   String get desktopPositions;
 
+  /// No description provided for @closeAllPositionsButton.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键平仓'**
+  String get closeAllPositionsButton;
+
+  /// No description provided for @closeAllPositionsPreviewTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认平仓计划'**
+  String get closeAllPositionsPreviewTitle;
+
+  /// No description provided for @closeAllPositionsWarning.
+  ///
+  /// In zh, this message translates to:
+  /// **'以下计划基于券商当前持仓，确认后将按市价 DAY 逐笔提交。券商受理不代表已成交；若结果未确认，请核对订单，勿重复提交。'**
+  String get closeAllPositionsWarning;
+
+  /// No description provided for @closeAllPositionsConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认提交 {count} 笔平仓订单'**
+  String closeAllPositionsConfirm(int count);
+
+  /// No description provided for @closeAllPositionsCancel.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消'**
+  String get closeAllPositionsCancel;
+
+  /// No description provided for @closeAllPositionsDismiss.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get closeAllPositionsDismiss;
+
+  /// No description provided for @closeAllPositionsEffectClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'平仓'**
+  String get closeAllPositionsEffectClose;
+
+  /// No description provided for @closeAllPositionsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'券商当前没有可平持仓'**
+  String get closeAllPositionsEmpty;
+
+  /// No description provided for @closeAllPositionsLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'处理中…'**
+  String get closeAllPositionsLoading;
+
+  /// No description provided for @closeAllPositionsResultTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'平仓订单提交结果'**
+  String get closeAllPositionsResultTitle;
+
+  /// No description provided for @closeAllPositionsStatusAccepted.
+  ///
+  /// In zh, this message translates to:
+  /// **'券商已受理（未确认成交）'**
+  String get closeAllPositionsStatusAccepted;
+
+  /// No description provided for @closeAllPositionsStatusUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'结果未确认，请核对订单'**
+  String get closeAllPositionsStatusUnknown;
+
+  /// No description provided for @closeAllPositionsStatusNotSubmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'未提交'**
+  String get closeAllPositionsStatusNotSubmitted;
+
+  /// No description provided for @closeAllPositionsStatusRejected.
+  ///
+  /// In zh, this message translates to:
+  /// **'未提交/已拒绝'**
+  String get closeAllPositionsStatusRejected;
+
+  /// No description provided for @closeAllPositionsPreviewFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法获取完整的券商平仓预览，未提交订单。'**
+  String get closeAllPositionsPreviewFailed;
+
+  /// No description provided for @closeAllPositionsExecutionUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'提交结果未确认。请先核对券商订单，不要重复提交。'**
+  String get closeAllPositionsExecutionUnknown;
+
+  /// No description provided for @closeAllPositionsOrderLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'{symbol} · {positionEffect} {side} {quantity} · {orderType} / {timeInForce}'**
+  String closeAllPositionsOrderLine(
+    String symbol,
+    String positionEffect,
+    String side,
+    int quantity,
+    String orderType,
+    String timeInForce,
+  );
+
   /// No description provided for @desktopDailyPnl.
   ///
   /// In zh, this message translates to:
@@ -879,6 +988,36 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'数据加载失败'**
   String get errorLoadFailed;
+
+  /// No description provided for @portfolioSnapshotSyncRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台同步中；当前显示最近一次保存的快照'**
+  String get portfolioSnapshotSyncRunning;
+
+  /// No description provided for @portfolioSnapshotSyncFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步失败；当前显示最近一次保存的快照'**
+  String get portfolioSnapshotSyncFailed;
+
+  /// No description provided for @portfolioSnapshotSyncFailedAt.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步失败；当前显示最近成功快照（{time}）'**
+  String portfolioSnapshotSyncFailedAt(Object time);
+
+  /// No description provided for @portfolioSnapshotNotSynced.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在等待账户首次同步'**
+  String get portfolioSnapshotNotSynced;
+
+  /// No description provided for @portfolioSnapshotUpdatedAt.
+  ///
+  /// In zh, this message translates to:
+  /// **'快照更新时间：{time}'**
+  String portfolioSnapshotUpdatedAt(String time);
 
   /// No description provided for @errorRetry.
   ///

@@ -31,7 +31,8 @@ public class TastytradeMockStrategy extends AbstractBrokerMockStrategy {
 
     @Override
     public List<MockOrderResponse> getOrders(String accountId) {
-        return List.of(new MockOrderResponse("tt-ord-001", "SPY", "BUY", "MARKET", 20, null, "FILLED"));
+        return includeOrderState(accountId,
+                List.of(new MockOrderResponse("tt-ord-001", "SPY", "BUY", "MARKET", 20, null, "FILLED")));
     }
 
     @Override

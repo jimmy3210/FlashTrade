@@ -1,3 +1,6 @@
+import 'dart:math';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +13,7 @@ import '../../features/portfolio/providers/portfolio_provider.dart';
 import '../../features/stock/domain/stock_suggestion.dart';
 import '../../features/stock/providers/stock_provider.dart';
 import '../../features/trade/providers/trade_provider.dart';
+import '../../features/trade/domain/close_all_positions.dart';
 import '../../features/watchlist/domain/watchlist_item.dart';
 import '../../features/watchlist/domain/market_quote.dart';
 import '../../features/watchlist/providers/watchlist_provider.dart';
@@ -85,6 +89,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
     required bool isSelectedSymbolInWatchlist,
     required AsyncValue<List<PositionResponse>> positionsAsync,
     required AsyncValue<List<OrderResponse>> ordersAsync,
+    required AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync,
     required AsyncValue<List<AssetViewResponse>> assetViewAsync,
     required AsyncValue<List<WatchlistItem>> watchlistAsync,
     required AsyncValue<Map<String, MarketQuote>> marketQuotesAsync,
@@ -131,6 +136,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                     child: _BottomCardsRow(
                       positionsAsync: positionsAsync,
                       ordersAsync: ordersAsync,
+                      syncStatusAsync: syncStatusAsync,
                       assetViewAsync: assetViewAsync,
                     ),
                   ),
@@ -141,10 +147,16 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
         );
 
       case 'portfolio':
-        return _PortfolioView(positionsAsync: positionsAsync);
+        return _PortfolioView(
+          positionsAsync: positionsAsync,
+          syncStatusAsync: syncStatusAsync,
+        );
 
       case 'orders':
-        return _OrdersView(ordersAsync: ordersAsync);
+        return _OrdersView(
+          ordersAsync: ordersAsync,
+          syncStatusAsync: syncStatusAsync,
+        );
 
       case 'trade':
         return _TradeView(
@@ -162,9 +174,37 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(portfolioSyncStatusProvider, (previous, next) {
+      final wasRunning =
+          previous?.maybeWhen(
+            data: (value) => value.isRunning,
+            orElse: () => false,
+          ) ??
+          false;
+      final syncCompleted = next.maybeWhen(
+        data: (value) => wasRunning && !value.isRunning,
+        orElse: () => false,
+      );
+      final initialSnapshotAvailable =
+          previous == null &&
+          next.maybeWhen(
+            data: (value) =>
+                !value.isRunning &&
+                (value.orders.lastSuccessAt != null ||
+                    value.positions.lastSuccessAt != null),
+            orElse: () => false,
+          );
+      if (syncCompleted || initialSnapshotAvailable) {
+        ref.invalidate(positionsProvider);
+        ref.invalidate(ordersProvider);
+        ref.invalidate(assetViewProvider);
+      }
+    });
+
     final positionsAsync = ref.watch(positionsProvider);
     final assetViewAsync = ref.watch(assetViewProvider);
     final ordersAsync = ref.watch(ordersProvider);
+    final syncStatusAsync = ref.watch(portfolioSyncStatusProvider);
     final suggestionsAsync = _searchQuery.isNotEmpty
         ? ref.watch(stockSearchProvider(_searchQuery))
         : const AsyncValue.data(<StockSuggestion>[]);
@@ -222,6 +262,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                     isSelectedSymbolInWatchlist: isSelectedSymbolInWatchlist,
                     positionsAsync: positionsAsync,
                     ordersAsync: ordersAsync,
+                    syncStatusAsync: syncStatusAsync,
                     assetViewAsync: assetViewAsync,
                     watchlistAsync: watchlistAsync,
                     marketQuotesAsync: marketQuotesAsync,
@@ -1077,11 +1118,13 @@ class _BottomCardsRow extends StatelessWidget {
   const _BottomCardsRow({
     required this.positionsAsync,
     required this.ordersAsync,
+    required this.syncStatusAsync,
     required this.assetViewAsync,
   });
 
   final AsyncValue<List<PositionResponse>> positionsAsync;
   final AsyncValue<List<OrderResponse>> ordersAsync;
+  final AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync;
   final AsyncValue<List<AssetViewResponse>> assetViewAsync;
 
   @override
@@ -1091,10 +1134,19 @@ class _BottomCardsRow extends StatelessWidget {
       children: [
         Flexible(
           flex: 34,
-          child: _PositionsPanel(positionsAsync: positionsAsync),
+          child: _PositionsPanel(
+            positionsAsync: positionsAsync,
+            syncStatusAsync: syncStatusAsync,
+          ),
         ),
         const SizedBox(width: 5),
-        Flexible(flex: 38, child: _OrdersPanel(ordersAsync: ordersAsync)),
+        Flexible(
+          flex: 38,
+          child: _OrdersPanel(
+            ordersAsync: ordersAsync,
+            syncStatusAsync: syncStatusAsync,
+          ),
+        ),
         const SizedBox(width: 5),
         Flexible(
           flex: 28,
@@ -1105,14 +1157,253 @@ class _BottomCardsRow extends StatelessWidget {
   }
 }
 
-class _PositionsPanel extends StatelessWidget {
-  const _PositionsPanel({required this.positionsAsync});
+class _PositionsPanel extends ConsumerStatefulWidget {
+  const _PositionsPanel({
+    required this.positionsAsync,
+    required this.syncStatusAsync,
+  });
 
   final AsyncValue<List<PositionResponse>> positionsAsync;
+  final AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync;
+
+  @override
+  ConsumerState<_PositionsPanel> createState() => _PositionsPanelState();
+}
+
+class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
+  static final Random _secureRandom = Random.secure();
+  bool _isClosingAll = false;
+
+  Future<void> _closeAllPositions() async {
+    if (_isClosingAll) return;
+    setState(() => _isClosingAll = true);
+    var shouldRefresh = false;
+    final l10n = AppLocalizations.of(context);
+    try {
+      final operationId = List<int>.generate(
+        16,
+        (_) => _secureRandom.nextInt(256),
+      ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+      final repository = ref.read(tradeRepositoryProvider);
+      final preview = await repository.previewCloseAllPositions(
+        clientOperationId: operationId,
+      );
+      if (!mounted) return;
+      if (preview.clientOperationId.toLowerCase() != operationId) {
+        throw const FormatException(
+          'Close-all preview operation identifier does not match',
+        );
+      }
+      if (preview.orders.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.closeAllPositionsEmpty)));
+        return;
+      }
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(l10n.closeAllPositionsPreviewTitle),
+          content: SizedBox(
+            width: 540,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(l10n.closeAllPositionsWarning),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: preview.orders.map((order) {
+                        final orderType = switch (order.orderType) {
+                          'MARKET' => l10n.orderTypeMarket,
+                          'LIMIT' => l10n.orderTypeLimit,
+                          _ => order.orderType,
+                        };
+                        final positionEffect = order.positionEffect == 'CLOSE'
+                            ? l10n.closeAllPositionsEffectClose
+                            : order.positionEffect;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Text(
+                            l10n.closeAllPositionsOrderLine(
+                              order.symbol,
+                              positionEffect,
+                              order.side,
+                              order.quantity,
+                              orderType,
+                              order.timeInForce,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(l10n.closeAllPositionsCancel),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.loss,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(l10n.closeAllPositionsConfirm(preview.orders.length)),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+
+      shouldRefresh = true;
+      try {
+        final execution = await repository.executeCloseAllPositions(
+          clientOperationId: preview.clientOperationId,
+          snapshotFingerprint: preview.snapshotFingerprint,
+        );
+        if (execution.clientOperationId.toLowerCase() !=
+            preview.clientOperationId.toLowerCase()) {
+          throw const FormatException(
+            'Close-all execution operation identifier does not match',
+          );
+        }
+        if (mounted) await _showCloseAllResults(execution);
+      } on DioException catch (exception) {
+        if (mounted) {
+          await _showCloseAllExecutionUnknown(
+            _responseMessage(exception) ??
+                l10n.closeAllPositionsExecutionUnknown,
+          );
+        }
+      } on FormatException {
+        if (mounted) {
+          await _showCloseAllExecutionUnknown(
+            l10n.closeAllPositionsExecutionUnknown,
+          );
+        }
+      }
+    } on DioException catch (exception) {
+      if (mounted) {
+        final message = _responseMessage(exception);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              message == null
+                  ? l10n.closeAllPositionsPreviewFailed
+                  : '${l10n.closeAllPositionsPreviewFailed} $message',
+            ),
+          ),
+        );
+      }
+    } on FormatException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.closeAllPositionsPreviewFailed)),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isClosingAll = false);
+        if (shouldRefresh) {
+          ref.invalidate(positionsProvider);
+          ref.invalidate(ordersProvider);
+          ref.invalidate(assetViewProvider);
+        }
+      }
+    }
+  }
+
+  Future<void> _showCloseAllResults(
+    CloseAllPositionsExecution execution,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.closeAllPositionsResultTitle),
+        content: SizedBox(
+          width: 540,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: execution.results.map((result) {
+                final status = switch (result.status) {
+                  'ACCEPTED' => l10n.closeAllPositionsStatusAccepted,
+                  'UNKNOWN' => l10n.closeAllPositionsStatusUnknown,
+                  'REJECTED' => l10n.closeAllPositionsStatusRejected,
+                  'NOT_SUBMITTED' => l10n.closeAllPositionsStatusNotSubmitted,
+                  _ => l10n.closeAllPositionsStatusUnknown,
+                };
+                final positionEffect = result.positionEffect == 'CLOSE'
+                    ? l10n.closeAllPositionsEffectClose
+                    : result.positionEffect;
+                const timeInForce = 'DAY';
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Text(
+                    '${l10n.closeAllPositionsOrderLine(result.symbol, positionEffect, result.side, result.quantity, l10n.orderTypeMarket, timeInForce)}\n$status'
+                    '${result.externalOrderId == null ? '' : '\n${result.externalOrderId}'}',
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l10n.closeAllPositionsDismiss),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showCloseAllExecutionUnknown(String message) async {
+    final l10n = AppLocalizations.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.closeAllPositionsResultTitle),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l10n.closeAllPositionsDismiss),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String? _responseMessage(DioException exception) {
+    final data = exception.response?.data;
+    if (data is Map && data['message'] is String) {
+      final message = (data['message'] as String).trim();
+      if (message.isNotEmpty) return message;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final supportsCloseAll = widget.syncStatusAsync.maybeWhen(
+      data: (status) => status.brokerName.toUpperCase() == 'TASTYTRADE',
+      orElse: () => false,
+    );
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -1123,19 +1414,50 @@ class _PositionsPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            l10n.desktopPositions,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.desktopPositions,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (supportsCloseAll)
+                FilledButton.icon(
+                  onPressed: _isClosingAll ? null : _closeAllPositions,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.loss,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 34),
+                  ),
+                  icon: _isClosingAll
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.close_fullscreen, size: 16),
+                  label: Text(
+                    _isClosingAll
+                        ? l10n.closeAllPositionsLoading
+                        : l10n.closeAllPositionsButton,
+                  ),
+                ),
+            ],
           ),
+          _PortfolioSnapshotNotice(syncStatusAsync: widget.syncStatusAsync),
           const SizedBox(height: 5),
           const _PositionHeader(),
           const SizedBox(height: 5),
           Expanded(
-            child: positionsAsync.when(
+            child: widget.positionsAsync.when(
               loading: () => const Center(
                 child: CircularProgressIndicator(color: AppColors.accent),
               ),
@@ -1216,7 +1538,7 @@ class _PositionsPanel extends StatelessWidget {
           ),
           const SizedBox(height: 5),
           Text(
-            '${l10n.desktopTotalMarketValue}: ${positionsAsync.maybeWhen(
+            '${l10n.desktopTotalMarketValue}: ${widget.positionsAsync.maybeWhen(
               data: (positions) => NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(positions.fold(0.0, (sum, item) => sum + item.marketValue)),
               orElse: () => '-',
             )}',
@@ -1273,9 +1595,13 @@ class _PositionHeader extends StatelessWidget {
 }
 
 class _OrdersPanel extends StatelessWidget {
-  const _OrdersPanel({required this.ordersAsync});
+  const _OrdersPanel({
+    required this.ordersAsync,
+    required this.syncStatusAsync,
+  });
 
   final AsyncValue<List<OrderResponse>> ordersAsync;
+  final AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync;
 
   @override
   Widget build(BuildContext context) {
@@ -1297,6 +1623,10 @@ class _OrdersPanel extends StatelessWidget {
               fontSize: 16,
               fontWeight: FontWeight.bold,
             ),
+          ),
+          _PortfolioSnapshotNotice(
+            syncStatusAsync: syncStatusAsync,
+            showOrders: true,
           ),
           const SizedBox(height: 5),
           Row(
@@ -1693,9 +2023,13 @@ class _StatusDivider extends StatelessWidget {
 
 // ── Portfolio View ──
 class _PortfolioView extends StatelessWidget {
-  const _PortfolioView({required this.positionsAsync});
+  const _PortfolioView({
+    required this.positionsAsync,
+    required this.syncStatusAsync,
+  });
 
   final AsyncValue<List<PositionResponse>> positionsAsync;
+  final AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync;
 
   @override
   Widget build(BuildContext context) {
@@ -1719,6 +2053,7 @@ class _PortfolioView extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
+          _PortfolioSnapshotNotice(syncStatusAsync: syncStatusAsync),
           const SizedBox(height: 16),
           Expanded(
             child: positionsAsync.when(
@@ -1835,9 +2170,10 @@ class _PortfolioView extends StatelessWidget {
 
 // ── Orders View ──
 class _OrdersView extends StatelessWidget {
-  const _OrdersView({required this.ordersAsync});
+  const _OrdersView({required this.ordersAsync, required this.syncStatusAsync});
 
   final AsyncValue<List<OrderResponse>> ordersAsync;
+  final AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync;
 
   @override
   Widget build(BuildContext context) {
@@ -1860,6 +2196,10 @@ class _OrdersView extends StatelessWidget {
               fontSize: 20,
               fontWeight: FontWeight.bold,
             ),
+          ),
+          _PortfolioSnapshotNotice(
+            syncStatusAsync: syncStatusAsync,
+            showOrders: true,
           ),
           const SizedBox(height: 16),
           Expanded(
@@ -1888,6 +2228,8 @@ class _OrdersView extends StatelessWidget {
                     columns: const [
                       DataColumn(label: Text('股票代码')),
                       DataColumn(label: Text('方向')),
+                      DataColumn(label: Text('状态')),
+                      DataColumn(label: Text('来源')),
                       DataColumn(label: Text('数量')),
                       DataColumn(label: Text('价格')),
                       DataColumn(label: Text('时间')),
@@ -1905,6 +2247,14 @@ class _OrdersView extends StatelessWidget {
                                         ? AppColors.gain
                                         : AppColors.loss,
                                   ),
+                                ),
+                              ),
+                              DataCell(Text(order.status)),
+                              DataCell(
+                                Text(
+                                  order.orderSource == 'BROKER'
+                                      ? 'Tastytrade'
+                                      : 'FlashTrade',
                                 ),
                               ),
                               DataCell(Text('${order.quantity}')),
@@ -1936,6 +2286,58 @@ class _OrdersView extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PortfolioSnapshotNotice extends StatelessWidget {
+  const _PortfolioSnapshotNotice({
+    required this.syncStatusAsync,
+    this.showOrders = false,
+  });
+
+  final AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync;
+  final bool showOrders;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return syncStatusAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => Text(
+        l10n.errorLoadFailed,
+        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+      ),
+      data: (status) {
+        final state = showOrders ? status.orders : status.positions;
+        final message = switch (state.status) {
+          'RUNNING' => l10n.portfolioSnapshotSyncRunning,
+          'FAILED' when state.lastSuccessAt != null =>
+            l10n.portfolioSnapshotSyncFailedAt(
+              state.lastSuccessAt!.replaceFirst('T', ' '),
+            ),
+          'FAILED' => l10n.portfolioSnapshotSyncFailed,
+          'NOT_SYNCED' => l10n.portfolioSnapshotNotSynced,
+          'SUCCESS' when state.lastSuccessAt != null =>
+            l10n.portfolioSnapshotUpdatedAt(
+              state.lastSuccessAt!.replaceFirst('T', ' '),
+            ),
+          _ => null,
+        };
+        if (message == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Text(
+            message,
+            style: TextStyle(
+              color: state.status == 'FAILED'
+                  ? AppColors.loss
+                  : AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+        );
+      },
     );
   }
 }

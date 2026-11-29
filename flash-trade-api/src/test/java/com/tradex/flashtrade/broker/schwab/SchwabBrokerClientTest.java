@@ -19,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
+import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.broker.schwab.config.SchwabProperties;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.service.BrokerConfigService;
@@ -35,6 +36,8 @@ class SchwabBrokerClientTest {
 
     @Mock
     private BrokerConfigService brokerConfigService;
+    @Mock
+    private FlashTradeMockClient flashTradeMockClient;
 
     private SchwabBrokerClient client;
 
@@ -43,7 +46,8 @@ class SchwabBrokerClientTest {
         SchwabProperties props = new SchwabProperties();
         props.setClientId("test-client-id");
         props.setClientSecret("test-secret");
-        client = new SchwabBrokerClient(props, schwabRestClient, schwabMapper, brokerConfigService);
+        client = new SchwabBrokerClient(
+                props, schwabRestClient, schwabMapper, brokerConfigService, flashTradeMockClient);
     }
 
     @Test
@@ -61,13 +65,16 @@ class SchwabBrokerClientTest {
     void getPortfolio_mockEnabled_returnsWithoutCallingRestClient() {
         SchwabProperties mockProps = new SchwabProperties();
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
-        SchwabBrokerClient mockClient =
-                new SchwabBrokerClient(mockProps, schwabRestClient, schwabMapper, brokerConfigService);
+        SchwabBrokerClient mockClient = new SchwabBrokerClient(
+                mockProps, schwabRestClient, schwabMapper, brokerConfigService, flashTradeMockClient);
+        BrokerPortfolio expected = BrokerPortfolio.builder()
+                .accountId("account-001").brokerName("SCHWAB").positions(List.of()).build();
+        when(flashTradeMockClient.getPortfolio("SCHWAB", "account-001")).thenReturn(expected);
 
         BrokerPortfolio portfolio = mockClient.getPortfolio("account-001");
 
-        assertThat(portfolio.getBrokerName()).isEqualTo("SCHWAB");
-        assertThat(portfolio.getPositions()).isNotEmpty();
+        assertThat(portfolio).isSameAs(expected);
+        verify(flashTradeMockClient).getPortfolio("SCHWAB", "account-001");
         verifyNoInteractions(schwabRestClient);
     }
 
@@ -76,13 +83,16 @@ class SchwabBrokerClientTest {
     void getOrders_mockEnabled_returnsMockOrders() {
         SchwabProperties mockProps = new SchwabProperties();
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
-        SchwabBrokerClient mockClient =
-                new SchwabBrokerClient(mockProps, schwabRestClient, schwabMapper, brokerConfigService);
+        SchwabBrokerClient mockClient = new SchwabBrokerClient(
+                mockProps, schwabRestClient, schwabMapper, brokerConfigService, flashTradeMockClient);
+        List<BrokerOrder> expected = List.of(BrokerOrder.builder()
+                .externalOrderId("mock-order-1").build());
+        when(flashTradeMockClient.getOrders("SCHWAB", "account-001")).thenReturn(expected);
 
         List<BrokerOrder> orders = mockClient.getOrders("account-001");
 
-        assertThat(orders).isNotEmpty();
-        assertThat(orders.get(0).getExternalOrderId()).startsWith("SCHWAB-ORD");
+        assertThat(orders).isSameAs(expected);
+        verify(flashTradeMockClient).getOrders("SCHWAB", "account-001");
         verifyNoInteractions(schwabRestClient);
     }
 

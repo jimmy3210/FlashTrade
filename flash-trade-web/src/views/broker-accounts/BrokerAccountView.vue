@@ -28,12 +28,42 @@
           :closable="false"
           class="environment-notice"
         />
+        <el-alert
+          v-if="permissionError"
+          :title="permissionError"
+          type="info"
+          show-icon
+          :closable="false"
+          class="environment-notice"
+        />
+        <el-alert
+          v-if="revealError"
+          :title="revealError"
+          type="error"
+          show-icon
+          :closable="false"
+          class="environment-notice"
+        />
         <el-descriptions :column="2" border>
           <el-descriptions-item label="账户 ID">{{ account.id }}</el-descriptions-item>
-          <el-descriptions-item label="用户 ID">{{ account.userId }}</el-descriptions-item>
-          <el-descriptions-item label="用户名">{{ account.username || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="所属公司 ID">{{ account.companyId }}</el-descriptions-item>
+          <el-descriptions-item label="所属公司">{{ account.companyName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="当前绑定用户">{{ account.currentBindingUsername || '未绑定' }}</el-descriptions-item>
           <el-descriptions-item label="券商">{{ account.brokerName || account.brokerCode || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="账户号">{{ maskAccount(account.accountNo) }}</el-descriptions-item>
+          <el-descriptions-item label="账户号">
+            <div class="account-number">
+              <span>{{ revealedAccountNo || account.accountNo }}</span>
+              <el-button
+                v-if="canRevealAccountNo"
+                link
+                type="primary"
+                :loading="revealLoading"
+                @click="toggleAccountNumber"
+              >
+                {{ revealedAccountNo ? '隐藏完整账号' : '显示完整账号' }}
+              </el-button>
+            </div>
+          </el-descriptions-item>
           <el-descriptions-item label="账户类型">{{ account.accountType }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ account.status }}</el-descriptions-item>
           <el-descriptions-item label="API 环境">
@@ -55,12 +85,16 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
+import { loadIsPlatformAdmin } from '@/utils/adminPermissions'
+import { getErrorMessage } from '@/utils/errorMessage'
 import request from '@/utils/request'
 
 interface BrokerAccount {
   id: number
-  userId: number
-  username: string | null
+  companyId: number
+  companyName: string | null
+  currentBindingUsername: string | null
   brokerName: string | null
   brokerCode: string | null
   accountNo: string
@@ -75,9 +109,11 @@ const router = useRouter()
 const account = ref<BrokerAccount | null>(null)
 const loading = ref(false)
 const loadError = ref('')
-
-const maskAccount = (accountNo: string) =>
-  accountNo.length <= 4 ? '••••' : `${'•'.repeat(Math.min(accountNo.length - 4, 8))}${accountNo.slice(-4)}`
+const canRevealAccountNo = ref(false)
+const permissionError = ref('')
+const revealedAccountNo = ref('')
+const revealLoading = ref(false)
+const revealError = ref('')
 
 const loadAccount = async () => {
   const id = Number(route.params.id)
@@ -87,12 +123,64 @@ const loadAccount = async () => {
   }
   loading.value = true
   loadError.value = ''
+  canRevealAccountNo.value = false
+  permissionError.value = ''
+  revealedAccountNo.value = ''
+  revealError.value = ''
   try {
     account.value = await request.get<BrokerAccount>(`/admin/broker-accounts/${id}`)
+    try {
+      canRevealAccountNo.value = await loadIsPlatformAdmin()
+    } catch (error) {
+      canRevealAccountNo.value = false
+      permissionError.value = `无法确认完整账户号查看权限：${getErrorMessage(error, '请重新登录后重试')}`
+    }
   } catch (error) {
-    loadError.value = error instanceof Error ? error.message : String(error)
+    loadError.value = getErrorMessage(error, '请检查管理端 API 服务后重试')
   } finally {
     loading.value = false
+  }
+}
+
+const toggleAccountNumber = async () => {
+  if (revealedAccountNo.value) {
+    revealedAccountNo.value = ''
+    return
+  }
+
+  const id = Number(route.params.id)
+  if (!canRevealAccountNo.value || !account.value || !Number.isInteger(id) || id <= 0 || revealLoading.value) {
+    return
+  }
+
+  try {
+    await ElMessageBox.confirm(
+      '完整账户号属于敏感信息。确认后仅在当前详情页显示，本次查看会记录在管理 API 审计日志中。',
+      '显示完整账户号',
+      {
+        type: 'warning',
+        confirmButtonText: '确认显示',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  revealLoading.value = true
+  revealError.value = ''
+  try {
+    const accountNo = await request.get<string>(
+      `/admin/broker-accounts/${id}/reveal-account-number`
+    )
+    if (typeof accountNo !== 'string' || !accountNo.trim()) {
+      throw new Error('服务器未返回有效的账户号')
+    }
+    revealedAccountNo.value = accountNo
+  } catch (error) {
+    revealError.value = getErrorMessage(error, '完整账户号读取失败，请稍后重试')
+  } finally {
+    revealLoading.value = false
   }
 }
 
@@ -132,5 +220,12 @@ onMounted(loadAccount)
 .environment-notice,
 .retry-button {
   margin-bottom: 16px;
+}
+
+.account-number {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

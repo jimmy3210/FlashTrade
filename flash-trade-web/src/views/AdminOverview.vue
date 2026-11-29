@@ -71,6 +71,10 @@ interface BrokerAccount {
   status: string
 }
 
+interface AdminPositionRecord {
+  has_position: boolean
+}
+
 interface OrderPage {
   totalElements: number
 }
@@ -114,13 +118,19 @@ const metricLoaders: Record<MetricKey, () => Promise<number>> = {
     return accounts.filter(account => account.status === 'ACTIVE').length
   },
   positions: async () => {
-    const grouped = await request.get<Record<string, unknown>>('/positions')
+    const grouped = await request.get<Record<string, AdminPositionRecord[]>>('/positions')
     if (!grouped || typeof grouped !== 'object' || Array.isArray(grouped)) {
       throw new Error('服务器返回的持仓数据格式无效')
     }
     return Object.values(grouped).reduce<number>((total, rows) => {
       if (!Array.isArray(rows)) throw new Error('服务器返回的持仓分组格式无效')
-      return total + rows.length
+      rows.forEach(row => {
+        if (!row || typeof row !== 'object'
+            || typeof row.has_position !== 'boolean') {
+          throw new Error('服务器返回的持仓记录格式无效')
+        }
+      })
+      return total + rows.filter(row => row.has_position).length
     }, 0)
   },
   pendingOrders: async () => {

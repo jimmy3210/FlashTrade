@@ -6,7 +6,12 @@ class OrderResponse {
     required this.side,
     this.positionEffect,
     this.orderType,
+    this.timeInForce,
+    this.stopPrice,
+    this.brokerName,
+    this.orderSource = 'FLASH_TRADE',
     required this.quantity,
+    this.filledQuantity,
     this.price,
     required this.status,
     required this.createdAt,
@@ -18,21 +23,33 @@ class OrderResponse {
   final String side;
   final String? positionEffect;
   final String? orderType;
+  final String? timeInForce;
+  final double? stopPrice;
+  final String? brokerName;
+  final String orderSource;
   final double quantity;
+  final double? filledQuantity;
   final double? price;
   final String status;
   final String createdAt;
 
   factory OrderResponse.fromJson(Map<String, dynamic> json) => OrderResponse(
     id: (json['id'] ?? json['externalOrderId']).toString(),
-    externalOrderId: json['externalOrderId'] as String,
+    externalOrderId: (json['externalOrderId'] ?? '').toString(),
     symbol: json['symbol'] as String,
     side: json['side'] as String,
     positionEffect: json['positionEffect'] as String?,
     orderType: json['orderType'] as String?,
+    timeInForce: json['timeInForce'] as String?,
+    stopPrice: json['stopPrice'] != null
+        ? (json['stopPrice'] as num).toDouble()
+        : null,
+    brokerName: json['brokerName'] as String?,
     quantity: (json['quantity'] as num).toDouble(),
+    filledQuantity: (json['filledQuantity'] as num?)?.toDouble(),
     price: json['price'] != null ? (json['price'] as num).toDouble() : null,
-    status: json['status'] as String,
+    status: json['status'] as String? ?? 'UNKNOWN',
+    orderSource: json['orderSource'] as String? ?? 'FLASH_TRADE',
     createdAt: json['createdAt'] as String? ?? '',
   );
 }

@@ -24,11 +24,19 @@ void main() {
       'lastPrice': 90,
       'marketValue': -112.5,
       'costValue': 125,
+      'avgCost': 100,
       'unrealizedPnl': 12.5,
+      'realizedPnl': 20,
+      'totalPnl': 32.5,
+      'totalQuantity': 4,
     });
 
     expect(position.quantity, -1.25);
     expect(position.currentPrice, 90);
     expect(position.unrealizedPnlRate, 0.1);
+    expect(position.averageCost, 100);
+    expect(position.realizedPnl, 20);
+    expect(position.totalPnl, 32.5);
+    expect(position.totalQuantity, 4);
   });
 }

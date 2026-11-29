@@ -38,6 +38,7 @@ public class PositionPushService {
     private final SimpUserRegistry simpUserRegistry;
     private final UserRepository userRepository;
     private final TradeExecutionService tradeExecutionService;
+    private final PortfolioSnapshotService portfolioSnapshotService;
     private final PositionAggregatorService aggregatorService;
     private final ScheduledExecutorService debounceExecutor;
     private final ConcurrentHashMap<Long, ScheduledFuture<?>> pendingPush;
@@ -46,11 +47,13 @@ public class PositionPushService {
                                SimpUserRegistry simpUserRegistry,
                                UserRepository userRepository,
                                TradeExecutionService tradeExecutionService,
+                               PortfolioSnapshotService portfolioSnapshotService,
                                PositionAggregatorService aggregatorService) {
         this.messagingTemplate = messagingTemplate;
         this.simpUserRegistry = simpUserRegistry;
         this.userRepository = userRepository;
         this.tradeExecutionService = tradeExecutionService;
+        this.portfolioSnapshotService = portfolioSnapshotService;
         this.aggregatorService = aggregatorService;
         this.debounceExecutor = Executors.newSingleThreadScheduledExecutor(
                 r -> new Thread(r, "position-debounce"));
@@ -95,10 +98,11 @@ public class PositionPushService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.RESOURCE_NOT_FOUND, "用户不存在"));
-        List<PositionResponse> positions = tradeExecutionService.getLivePositions(
-                user.getUsername(), null, null);
+        List<PositionResponse> positions =
+                portfolioSnapshotService.getPositionsFromSnapshot(user.getUsername());
         String accountId = tradeExecutionService.getAuthorizedAccountId(user.getUsername(), null);
-        List<OrderResponse> orders = tradeExecutionService.getLiveOrders(user.getUsername());
+        List<OrderResponse> orders =
+                portfolioSnapshotService.getOrdersFromSnapshot(user.getUsername());
         List<PositionView> views = aggregatorService.aggregateLive(
                 userId, accountId, positions, orders);
 

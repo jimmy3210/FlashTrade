@@ -10,12 +10,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.HashMap;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.tradex.flashtrade.broker.BrokerClient;
+import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.broker.dto.BalanceSnapshotTimeOfDay;
 import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
 import com.tradex.flashtrade.config.BrokerMode;
@@ -43,24 +43,27 @@ public class TastytradeBrokerClient implements BrokerClient {
     private final TastytradeMapper mapper;
     private final BrokerConfigService configService;
     private final BrokerAccountService accountService;
-    private final Map<String, Map<String, BrokerOrder>> mockOrders = new ConcurrentHashMap<>();
+    private final FlashTradeMockClient mockClient;
 
     @Autowired
     public TastytradeBrokerClient(TastytradeProperties props, TastytradeRestClient restClient, TastytradeMapper mapper,
-                                  BrokerConfigService configService, BrokerAccountService accountService) {
+                                  BrokerConfigService configService, BrokerAccountService accountService,
+                                  FlashTradeMockClient mockClient) {
         this.props = props;
         this.restClient = restClient;
         this.mapper = mapper;
         this.configService = configService;
         this.accountService = accountService;
+        this.mockClient = mockClient;
     }
 
     public TastytradeBrokerClient(
             TastytradeProperties props,
             TastytradeRestClient restClient,
             TastytradeMapper mapper,
-            BrokerConfigService configService) {
-        this(props, restClient, mapper, configService, null);
+            BrokerConfigService configService,
+            FlashTradeMockClient mockClient) {
+        this(props, restClient, mapper, configService, null, mockClient);
     }
 
     @Override
@@ -83,7 +86,7 @@ public class TastytradeBrokerClient implements BrokerClient {
     public BrokerPortfolio getPortfolio(String accountId) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            return BrokerPortfolio.builder().accountId(accountId).brokerName("TASTYTRADE").positions(Collections.emptyList()).build();
+            return mockClient.getPortfolio(getBrokerName(), accountId);
         }
         var resp = restClient.getPositions(accountId, mode);
         return mapper.toPortfolio(resp, accountId);
@@ -143,22 +146,25 @@ public class TastytradeBrokerClient implements BrokerClient {
     public List<BrokerOrder> getOrders(String accountId) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            Map<String, BrokerOrder> orders = mockOrders.get(accountId);
-            if (orders == null) {
-                return Collections.emptyList();
-            }
-            return orders.values().stream()
-                    .sorted(Comparator.comparing(BrokerOrder::getCreatedAt).reversed())
-                    .toList();
+            return mockClient.getOrders(getBrokerName(), accountId);
         }
         var resp = restClient.getOrders(accountId, mode);
         return mapper.toOrders(resp);
     }
 
     @Override
+    public List<BrokerOrder> getOrdersSince(String accountId, LocalDate startDate) {
+        BrokerMode mode = modeForAccount(accountId);
+        if (mode == BrokerMode.MOCK) {
+            return mockClient.getOrders(getBrokerName(), accountId);
+        }
+        return mapper.toOrders(restClient.getOrdersSince(accountId, startDate, mode));
+    }
+
+    @Override
     public java.util.List<com.tradex.flashtrade.broker.dto.BrokerTrade> getTrades(String accountId) {
         BrokerMode mode = modeForAccount(accountId);
-        if (mode == BrokerMode.MOCK) return Collections.emptyList();
+        if (mode == BrokerMode.MOCK) return mockClient.getTrades(getBrokerName(), accountId);
         return mapper.toTrades(accountId, restClient.getTransactions(accountId, null, mode));
     }
 
@@ -171,14 +177,21 @@ public class TastytradeBrokerClient implements BrokerClient {
     public java.util.List<com.tradex.flashtrade.broker.dto.BrokerTrade> getTradesSince(
             String accountId, LocalDate startDate) {
         BrokerMode mode = modeForAccount(accountId);
-        if (mode == BrokerMode.MOCK) return Collections.emptyList();
+        if (mode == BrokerMode.MOCK) {
+            var trades = mockClient.getTrades(getBrokerName(), accountId);
+            if (startDate == null) return trades;
+            return trades.stream()
+                    .filter(trade -> trade.getTradedAt() != null
+                            && !trade.getTradedAt().toLocalDate().isBefore(startDate))
+                    .toList();
+        }
         return mapper.toTrades(accountId, restClient.getTransactions(accountId, startDate, mode));
     }
 
     @Override
     public java.util.List<com.tradex.flashtrade.broker.dto.BrokerWatchlistItem> getWatchlist(String accountId) {
         BrokerMode mode = modeForAccount(accountId);
-        if (mode == BrokerMode.MOCK) return Collections.emptyList();
+        if (mode == BrokerMode.MOCK) return mockClient.getWatchlist(getBrokerName());
         var resp = restClient.getWatchlist(accountId, mode);
         if (resp == null || resp.getData() == null) {
             return Collections.emptyList();
@@ -190,26 +203,16 @@ public class TastytradeBrokerClient implements BrokerClient {
     }
 
     @Override
+    public boolean supportsWatchlist(String accountId) {
+        modeForAccount(accountId);
+        return true;
+    }
+
+    @Override
     public PlaceOrderResult placeOrder(String accountId, OrderRequest request) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            String externalOrderId = "TT-MOCK-" + UUID.randomUUID();
-            BrokerOrder order = BrokerOrder.builder()
-                    .externalOrderId(externalOrderId)
-                    .symbol(request.getSymbol())
-                    .side(request.getSide().name())
-                    .positionEffect(request.getPositionEffect())
-                    .quantity(BigDecimal.valueOf(request.getQuantity()))
-                    .price(request.getLimitPrice())
-                    .status("PENDING")
-                    .createdAt(LocalDateTime.now())
-                    .build();
-            mockOrdersFor(accountId).put(externalOrderId, order);
-            return PlaceOrderResult.builder()
-                    .success(true)
-                    .externalOrderId(externalOrderId)
-                    .message("Mock 下单已接受")
-                    .build();
+            return mockClient.placeOrder(getBrokerName(), accountId, request);
         }
         var preview = restClient.previewOrder(accountId, request, mode);
         if (!preview.isValid()) {
@@ -231,11 +234,7 @@ public class TastytradeBrokerClient implements BrokerClient {
     public com.tradex.flashtrade.broker.dto.BrokerOrderPreview previewOrder(String accountId, OrderRequest request) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            return new com.tradex.flashtrade.broker.dto.BrokerOrderPreview(
-                    true, "Received", BigDecimal.valueOf(request.getQuantity()).multiply(
-                            request.getLimitPrice() == null ? BigDecimal.ONE : request.getLimitPrice()),
-                    request.getSide() == com.tradex.flashtrade.entity.OrderSide.BUY ? "Debit" : "Credit",
-                    List.of(), "Mock preview accepted");
+            return mockClient.previewOrder(getBrokerName(), accountId, request);
         }
         return restClient.previewOrder(accountId, request, mode);
     }
@@ -244,23 +243,7 @@ public class TastytradeBrokerClient implements BrokerClient {
     public PlaceOrderResult replaceOrder(String accountId, String externalOrderId, OrderRequest request) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            BrokerOrder replacement = mockOrdersFor(accountId).get(externalOrderId);
-            if (replacement == null) {
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Mock 订单不存在");
-            }
-            BrokerOrder modified = BrokerOrder.builder()
-                    .externalOrderId(externalOrderId)
-                    .symbol(request.getSymbol())
-                    .side(request.getSide().name())
-                    .positionEffect(request.getPositionEffect())
-                    .quantity(BigDecimal.valueOf(request.getQuantity()))
-                    .price(request.getLimitPrice())
-                    .status("PENDING")
-                    .createdAt(LocalDateTime.now())
-                    .build();
-            mockOrdersFor(accountId).put(externalOrderId, modified);
-            return PlaceOrderResult.builder().success(true).externalOrderId(externalOrderId)
-                    .message("Mock 订单已改单").build();
+            return mockClient.replaceOrder(getBrokerName(), accountId, externalOrderId, request);
         }
         var resp = restClient.replaceOrder(accountId, externalOrderId, request, mode);
         return mapper.toPlaceOrderResult(resp);
@@ -271,9 +254,7 @@ public class TastytradeBrokerClient implements BrokerClient {
                                                com.tradex.flashtrade.broker.dto.ComplexOrderRequest request) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            String externalOrderId = "TT-COMPLEX-" + UUID.randomUUID();
-            return PlaceOrderResult.builder().success(true).externalOrderId(externalOrderId)
-                    .message("Mock 复杂订单已接受").build();
+            return mockClient.placeComplexOrder(getBrokerName(), accountId, request);
         }
         var preview = restClient.previewComplexOrder(accountId, request, mode);
         if (!preview.isValid()) {
@@ -289,7 +270,10 @@ public class TastytradeBrokerClient implements BrokerClient {
     @Override
     public void cancelComplexOrder(String accountId, String externalComplexOrderId) {
         BrokerMode mode = modeForAccount(accountId);
-        if (mode == BrokerMode.MOCK) return;
+        if (mode == BrokerMode.MOCK) {
+            mockClient.cancelComplexOrder(getBrokerName(), accountId, externalComplexOrderId);
+            return;
+        }
         if (!restClient.cancelComplexOrder(accountId, externalComplexOrderId, mode)) {
             throw new RuntimeException("Tastytrade cancelComplexOrder failed");
         }
@@ -299,12 +283,7 @@ public class TastytradeBrokerClient implements BrokerClient {
     public void cancelOrder(String accountId, String externalOrderId) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            Map<String, BrokerOrder> orders = mockOrders.get(accountId);
-            BrokerOrder order = orders == null ? null : orders.computeIfPresent(
-                    externalOrderId, (id, current) -> copyWithStatus(current, "CANCELLED"));
-            if (order == null) {
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Mock 订单不存在");
-            }
+            mockClient.cancelOrder(getBrokerName(), accountId, externalOrderId);
             return;
         }
         boolean ok = restClient.cancelOrder(accountId, externalOrderId, mode);
@@ -315,12 +294,7 @@ public class TastytradeBrokerClient implements BrokerClient {
     public BrokerOrder getOrderStatus(String accountId, String externalOrderId) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            Map<String, BrokerOrder> orders = mockOrders.get(accountId);
-            BrokerOrder order = orders == null ? null : orders.get(externalOrderId);
-            if (order == null) {
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "Mock 订单不存在");
-            }
-            return order;
+            return mockClient.getOrderStatus(getBrokerName(), accountId, externalOrderId);
         }
         var response = restClient.getOrder(accountId, externalOrderId, mode);
         if (response == null) {
@@ -350,23 +324,6 @@ public class TastytradeBrokerClient implements BrokerClient {
             return result;
         }
         return restClient.getBatchMarketData(symbols, mode);
-    }
-
-    private Map<String, BrokerOrder> mockOrdersFor(String accountId) {
-        return mockOrders.computeIfAbsent(accountId, ignored -> new ConcurrentHashMap<>());
-    }
-
-    private BrokerOrder copyWithStatus(BrokerOrder order, String status) {
-        return BrokerOrder.builder()
-                .externalOrderId(order.getExternalOrderId())
-                .symbol(order.getSymbol())
-                .side(order.getSide())
-                .quantity(order.getQuantity())
-                .price(order.getPrice())
-                .status(status)
-                .createdAt(order.getCreatedAt())
-                .filledAt(order.getFilledAt())
-                .build();
     }
 
     private BrokerMode modeForAccount(String accountId) {

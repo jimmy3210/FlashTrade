@@ -31,7 +31,8 @@ public class EtradeMockStrategy extends AbstractBrokerMockStrategy {
 
     @Override
     public List<MockOrderResponse> getOrders(String accountId) {
-        return List.of(new MockOrderResponse("etrade-ord-001", "AAPL", "BUY", "LIMIT", 80, 178.25, "FILLED"));
+        return includeOrderState(accountId,
+                List.of(new MockOrderResponse("etrade-ord-001", "AAPL", "BUY", "LIMIT", 80, 178.25, "FILLED")));
     }
 
     @Override

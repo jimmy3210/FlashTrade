@@ -31,12 +31,20 @@ class TastytradeMapperTest {
         o3.setId("o-3"); o3.setStatus("rejected");
         PlaceOrderResult r3 = mapper.toPlaceOrderResult(o3);
         assertFalse(r3.isSuccess());
+        assertFalse(r3.isOutcomeUnknown());
+        assertEquals(com.tradex.flashtrade.entity.OrderStatus.REJECTED, r3.getOrderStatus());
         assertEquals("REJECTED", r3.getMessage());
 
         TastytradeOrder routed = new TastytradeOrder();
         routed.setId("o-4");
         routed.setStatus("Routed");
         assertTrue(mapper.toPlaceOrderResult(routed).isSuccess());
+
+        TastytradeOrder unknown = new TastytradeOrder();
+        unknown.setStatus("unrecognized");
+        PlaceOrderResult unknownResult = mapper.toPlaceOrderResult(unknown);
+        assertFalse(unknownResult.isSuccess());
+        assertTrue(unknownResult.isOutcomeUnknown());
     }
 
     @Test

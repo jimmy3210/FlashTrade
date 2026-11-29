@@ -15,9 +15,14 @@ import com.tradex.flashtrade.broker.dto.BrokerTradingStatus;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.portfolio.OrderResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
+import com.tradex.flashtrade.dto.trade.CloseAllPositionsExecutionResponse;
+import com.tradex.flashtrade.dto.trade.CloseAllPositionsPreviewResponse;
+import com.tradex.flashtrade.dto.trade.CloseOrderExecutionResult;
+import com.tradex.flashtrade.dto.trade.CloseOrderPlan;
 import com.tradex.flashtrade.entity.Order;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
+import com.tradex.flashtrade.entity.PositionEffect;
 import com.tradex.flashtrade.entity.User;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.BrokerApiException;
@@ -26,20 +31,32 @@ import com.tradex.flashtrade.repository.OrderRepository;
 import com.tradex.flashtrade.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -58,9 +75,24 @@ public class TradeExecutionService {
     private static final Logger log = LoggerFactory.getLogger(TradeExecutionService.class);
     private static final String IDEMPOTENCY_KEY_PREFIX = "order:idempotency:";
     private static final Duration IDEMPOTENCY_TTL = Duration.ofHours(24);
+    private static final String ORDER_MUTATION_KEY_PREFIX = "order:mutation:";
+    private static final Duration ORDER_MUTATION_TTL = Duration.ofMinutes(2);
+    private static final String POSITION_NETTING_MUTATION_KEY_PREFIX = "order:position-netting:";
+    private static final String CLOSE_ALL_MUTATION_KEY_PREFIX = "order:close-all:";
+    private static final Duration CLOSE_ALL_MUTATION_TTL = Duration.ofMinutes(10);
+    private static final Pattern EXTERNAL_ORDER_ID_PATTERN =
+            Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,99}");
+    private static final Pattern CLOSE_OPERATION_ID_PATTERN = Pattern.compile("[0-9a-fA-F]{32}");
+    private static final Pattern SNAPSHOT_FINGERPRINT_PATTERN = Pattern.compile("[0-9a-fA-F]{64}");
+    private static final DefaultRedisScript<Long> RELEASE_MUTATION_LOCK_SCRIPT =
+            new DefaultRedisScript<>(
+                    "if redis.call('get', KEYS[1]) == ARGV[1] then " +
+                            "return redis.call('del', KEYS[1]) else return 0 end",
+                    Long.class);
 
     private final Map<String, BrokerClient>   brokerMap;
     private final BrokerAccountService        brokerAccountService;
+    private final BrokerService              brokerService;
     private final OrderRepository             orderRepository;
     private final UserRepository              userRepository;
     private final RedisTemplate<String, String> redisTemplate;
@@ -68,6 +100,7 @@ public class TradeExecutionService {
 
     public TradeExecutionService(List<BrokerClient> brokerClients,
                                  BrokerAccountService brokerAccountService,
+                                 BrokerService brokerService,
                                  OrderRepository orderRepository,
                                  UserRepository userRepository,
                                  RedisTemplate<String, String> redisTemplate,
@@ -75,6 +108,7 @@ public class TradeExecutionService {
         this.brokerMap       = brokerClients.stream()
                 .collect(Collectors.toMap(BrokerClient::getBrokerName, Function.identity()));
         this.brokerAccountService = brokerAccountService;
+        this.brokerService = brokerService;
         this.orderRepository = orderRepository;
         this.userRepository  = userRepository;
         this.redisTemplate   = redisTemplate;
@@ -90,7 +124,437 @@ public class TradeExecutionService {
      * @return 下单结果（含券商侧 externalOrderId）
      */
     public PlaceOrderResult placeOrder(String username, Long accountId, OrderRequest request) {
+        if (request == null) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "订单参数不能为空");
+        }
+        if (request.getPositionEffect() == null) {
+            return placeOrderWithAutomaticPositionEffect(username, accountId, request);
+        }
         AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        String lockKey = positionNettingMutationKey(mapping, request.getSymbol());
+        String lockToken = acquireOrderMutationLock(lockKey);
+        try {
+            return placeOrder(username, mapping, request, false);
+        } finally {
+            releaseOrderMutationLock(lockKey, lockToken);
+        }
+    }
+
+    private PlaceOrderResult placeOrderWithAutomaticPositionEffect(
+            String username, Long accountId, OrderRequest request) {
+        if (request == null || request.getSymbol() == null || request.getSymbol().isBlank()
+                || request.getSide() == null || request.getOrderType() == null
+                || request.getQuantity() < 1) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "订单参数无效；订单未发送");
+        }
+        AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        ensureNoCloseAllOperation(mapping);
+        BrokerClient broker = resolveCloseAllBroker(mapping);
+        validateClientOrderId(mapping, request.getClientOrderId());
+
+        String lockKey = positionNettingMutationKey(mapping, request.getSymbol());
+        String lockToken = acquireOrderMutationLock(lockKey);
+        try {
+            ensureNoCloseAllOperation(mapping);
+            ensureAccountNotRiskBlocked(mapping);
+
+            if (request.getClientOrderId() != null) {
+                Optional<Order> existing = findByClientOrderId(mapping, request.getClientOrderId());
+                if (existing.isPresent()) {
+                    OrderRequest expected = copyOrderRequest(request);
+                    expected.setSymbol(request.getSymbol().trim().toUpperCase(Locale.ROOT));
+                    expected.setPositionEffect(existing.get().getPositionEffect());
+                    if (!sameOrderIntent(existing.get(), expected)) {
+                        throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                                "幂等 ID 已用于不同的订单意图；请使用新的 clientOrderId");
+                    }
+                    return resultForExistingOrder(existing.get(), expected);
+                }
+                Optional<Order> existingSplitClose = findByClientOrderId(
+                        mapping, splitCloseClientOrderId(request.getClientOrderId()));
+                if (existingSplitClose.isPresent()) {
+                    return resumeAutomaticOrder(
+                            username, mapping, request, existingSplitClose.get());
+                }
+            }
+
+            ensureNoActiveOrdersForSymbol(mapping, broker, request.getSymbol());
+            List<OrderRequest> plan = buildAutomaticOrderPlan(mapping, broker, request);
+            if (plan.size() == 1) {
+                return placeOrder(username, mapping, plan.getFirst(), false);
+            }
+            if (request.getClientOrderId() == null) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                        "跨越现有持仓时必须提供 clientOrderId；订单未发送");
+            }
+            return submitAutomaticSplit(username, mapping, plan);
+        } finally {
+            releaseOrderMutationLock(lockKey, lockToken);
+        }
+    }
+
+    private List<OrderRequest> buildAutomaticOrderPlan(
+            AccountMapping mapping, BrokerClient broker, OrderRequest request) {
+        if (request.getSymbol() == null || request.getSymbol().isBlank()
+                || request.getSide() == null || request.getOrderType() == null
+                || request.getQuantity() < 1) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "订单参数无效；订单未发送");
+        }
+
+        String symbol = request.getSymbol().trim().toUpperCase(Locale.ROOT);
+        BrokerPortfolio portfolio = broker.getPortfolio(mapping.accountId());
+        if (portfolio == null || portfolio.getPositions() == null) {
+            throw new BrokerApiException(mapping.brokerName(), 502, "券商持仓响应无效；订单未发送");
+        }
+        if ((portfolio.getAccountId() != null
+                && !mapping.accountId().equals(portfolio.getAccountId()))
+                || (portfolio.getBrokerName() != null
+                && !mapping.brokerName().equalsIgnoreCase(portfolio.getBrokerName()))) {
+            throw new BrokerApiException(mapping.brokerName(), 502, "券商持仓账户范围不匹配；订单未发送");
+        }
+
+        BigDecimal currentQuantity = BigDecimal.ZERO;
+        Set<String> symbols = new HashSet<>();
+        for (BrokerPosition position : portfolio.getPositions()) {
+            if (position == null || position.getSymbol() == null || position.getSymbol().isBlank()
+                    || position.getQuantity() == null) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "券商持仓响应缺少标的或数量；订单未发送");
+            }
+            String positionSymbol = position.getSymbol().trim().toUpperCase(Locale.ROOT);
+            if (!symbols.add(positionSymbol)) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "券商持仓响应包含重复标的；订单未发送");
+            }
+            if (symbol.equals(positionSymbol)) {
+                currentQuantity = position.getQuantity();
+            }
+        }
+
+        int requestedQuantity = request.getQuantity();
+        boolean closesOpposingPosition = request.getSide() == OrderSide.SELL
+                ? currentQuantity.signum() > 0
+                : currentQuantity.signum() < 0;
+        if (!closesOpposingPosition) {
+            request.setSymbol(symbol);
+            request.setPositionEffect(PositionEffect.OPEN);
+            ensureSupportedOrderAction(broker, request);
+            return List.of(request);
+        }
+
+        BigDecimal closeQuantity = currentQuantity.abs()
+                .min(BigDecimal.valueOf(requestedQuantity));
+        if (closeQuantity.compareTo(BigDecimal.valueOf(requestedQuantity)) >= 0) {
+            request.setSymbol(symbol);
+            request.setPositionEffect(PositionEffect.CLOSE);
+            ensureSupportedOrderAction(broker, request);
+            return List.of(request);
+        }
+
+        final int closeShares;
+        try {
+            closeShares = closeQuantity.intValueExact();
+        } catch (ArithmeticException exception) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "当前持仓含小数股，无法安全拆分订单；订单未发送");
+        }
+        if (closeShares < 1) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "当前持仓数量无法安全拆分订单；订单未发送");
+        }
+
+        OrderRequest closeRequest = copyOrderRequest(request);
+        closeRequest.setSymbol(symbol);
+        closeRequest.setQuantity(closeShares);
+        closeRequest.setPositionEffect(PositionEffect.CLOSE);
+
+        OrderRequest openRequest = copyOrderRequest(request);
+        openRequest.setSymbol(symbol);
+        openRequest.setQuantity(requestedQuantity - closeShares);
+        openRequest.setPositionEffect(PositionEffect.OPEN);
+        ensureSupportedOrderAction(broker, closeRequest);
+        ensureSupportedOrderAction(broker, openRequest);
+        return List.of(closeRequest, openRequest);
+    }
+
+    private void ensureNoActiveOrdersForSymbol(
+            AccountMapping mapping, BrokerClient broker, String requestedSymbol) {
+        ensureNoActiveOrdersForSymbol(mapping, broker, requestedSymbol, null, null);
+    }
+
+    private void ensureNoActiveOrdersForSymbol(
+            AccountMapping mapping,
+            BrokerClient broker,
+            String requestedSymbol,
+            String allowedClientOrderId,
+            String allowedExternalOrderId) {
+        String symbol = requestedSymbol.trim().toUpperCase(Locale.ROOT);
+        List<Order> localOrders = orderRepository
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        mapping.userId(), mapping.accountId(), mapping.brokerName(),
+                        List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN));
+        if (localOrders.stream().anyMatch(order ->
+                !Objects.equals(order.getClientOrderId(), allowedClientOrderId)
+                        && (order.getSymbol() == null
+                        || symbol.equalsIgnoreCase(order.getSymbol())))) {
+            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                    "该标的存在未完成或结果未确认的订单；请先核对订单状态");
+        }
+
+        List<BrokerOrder> brokerOrders = broker.getOrders(mapping.accountId());
+        if (brokerOrders == null) {
+            throw new BrokerApiException(mapping.brokerName(), 502,
+                    "券商订单响应无效；无法确认是否存在冲突委托");
+        }
+        for (BrokerOrder order : brokerOrders) {
+            if (order == null || order.getSymbol() == null || order.getSymbol().isBlank()) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "券商订单响应缺少标的；无法确认是否存在冲突委托");
+            }
+            if (!symbol.equalsIgnoreCase(order.getSymbol().trim())) {
+                continue;
+            }
+            if (allowedExternalOrderId != null
+                    && allowedExternalOrderId.equals(order.getExternalOrderId())) {
+                continue;
+            }
+            OrderStatus status = parseOrderStatus(order.getStatus());
+            if (status == OrderStatus.PENDING || status == OrderStatus.PARTIALLY_FILLED
+                    || status == OrderStatus.UNKNOWN) {
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "该标的存在未完成或结果未确认的券商委托；请先核对订单状态");
+            }
+        }
+    }
+
+    private PlaceOrderResult submitAutomaticSplit(
+            String username, AccountMapping mapping, List<OrderRequest> plan) {
+        OrderRequest closeRequest = plan.getFirst();
+        OrderRequest openRequest = plan.getLast();
+        String operationId = closeRequest.getClientOrderId();
+        closeRequest.setClientOrderId(splitCloseClientOrderId(operationId));
+        openRequest.setClientOrderId(splitOpenClientOrderId(operationId));
+
+        PlaceOrderResult closeResult = placeOrder(
+                username, mapping, closeRequest, false);
+        if (closeResult == null || !closeResult.isSuccess()) {
+            return closeResult == null
+                    ? unknownOrderResult(null, "平仓订单响应无效；未发送后续开仓订单")
+                    : closeResult;
+        }
+        if (!isValidExternalOrderId(closeResult.getExternalOrderId())) {
+            return unknownOrderResult(closeResult.getExternalOrderId(),
+                    "平仓部分可能已受理，但订单号未确认；未发送后续开仓订单");
+        }
+
+        PlaceOrderResult openResult;
+        try {
+            openResult = placeOrder(username, mapping, openRequest, false);
+        } catch (BrokerApiException | DataAccessException exception) {
+            return partialOrderResult(
+                    closeResult.getExternalOrderId(),
+                    true,
+                    "剩余开仓部分结果未确认，请核对订单一览后再操作");
+        } catch (BusinessException exception) {
+            return partialOrderResult(
+                    closeResult.getExternalOrderId(),
+                    exception.getErrorCode() == ErrorCode.ORDER_RESULT_UNCONFIRMED
+                            || exception.getErrorCode() == ErrorCode.BROKER_UNAVAILABLE,
+                    "剩余开仓部分未能确认提交：" + exception.getMessage());
+        }
+        if (openResult == null || !openResult.isSuccess()) {
+            boolean outcomeUnknown = openResult == null || openResult.isOutcomeUnknown();
+            return partialOrderResult(
+                    closeResult.getExternalOrderId(),
+                    outcomeUnknown,
+                    "剩余开仓部分" + (outcomeUnknown ? "结果未确认" : "提交失败")
+                            + (openResult == null || openResult.getMessage() == null
+                                    ? "" : "：" + openResult.getMessage()));
+        }
+        if (!isValidExternalOrderId(openResult.getExternalOrderId())) {
+            return unknownOrderResult(closeResult.getExternalOrderId(),
+                    "平仓部分已受理，但剩余开仓部分订单号未确认；请核对订单一览");
+        }
+        return PlaceOrderResult.builder()
+                .success(true)
+                .externalOrderId(openResult.getExternalOrderId())
+                .message("平仓与剩余开仓订单均已受理；成交状态请在订单一览核对")
+                .build();
+    }
+
+    private PlaceOrderResult resumeAutomaticOrder(
+            String username, AccountMapping mapping, OrderRequest request, Order existingCloseOrder) {
+        if (!sameAutomaticOrderIntent(existingCloseOrder, request)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "幂等 ID 已用于不同的订单意图；请使用新的 clientOrderId");
+        }
+
+        int existingQuantity;
+        try {
+            existingQuantity = existingCloseOrder.getQuantity().intValueExact();
+        } catch (ArithmeticException | NullPointerException exception) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "已有订单数量无效；请核对订单状态");
+        }
+        if (existingCloseOrder.getPositionEffect() != PositionEffect.CLOSE
+                || existingQuantity < 1 || existingQuantity >= request.getQuantity()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "幂等 ID 已用于不同的订单意图；请使用新的 clientOrderId");
+        }
+
+        OrderRequest closeIntent = copyOrderRequest(request);
+        closeIntent.setQuantity(existingQuantity);
+        closeIntent.setPositionEffect(PositionEffect.CLOSE);
+        if (existingCloseOrder.getStatus() == OrderStatus.REJECTED
+                || existingCloseOrder.getStatus() == OrderStatus.CANCELLED
+                || existingCloseOrder.getStatus() == OrderStatus.EXPIRED) {
+            return resultForExistingOrder(existingCloseOrder, closeIntent);
+        }
+        OrderRequest openIntent = copyOrderRequest(request);
+        openIntent.setQuantity(request.getQuantity() - existingQuantity);
+        openIntent.setPositionEffect(PositionEffect.OPEN);
+        openIntent.setClientOrderId(splitOpenClientOrderId(request.getClientOrderId()));
+        Optional<Order> existingOpenOrder = findByClientOrderId(mapping, openIntent.getClientOrderId());
+        if (existingOpenOrder.isPresent()) {
+            return resultForExistingOrder(existingOpenOrder.get(), openIntent);
+        }
+
+        if (existingCloseOrder.getStatus() == OrderStatus.UNKNOWN
+                || !isValidExternalOrderId(existingCloseOrder.getExternalOrderId())) {
+            return resultForExistingOrder(existingCloseOrder, closeIntent);
+        }
+        BrokerOrder brokerOrder = getVerifiedBrokerOrder(
+                resolveCloseAllBroker(mapping), mapping, existingCloseOrder.getExternalOrderId());
+        if (brokerOrder.getSymbol() == null
+                || !brokerOrder.getSymbol().equalsIgnoreCase(request.getSymbol().trim())
+                || brokerOrder.getSide() == null
+                || !brokerOrder.getSide().equalsIgnoreCase(request.getSide().name())
+                || brokerOrder.getQuantity() == null
+                || brokerOrder.getQuantity().compareTo(
+                        BigDecimal.valueOf(existingQuantity)) != 0) {
+            throw new BrokerApiException(mapping.brokerName(), 502,
+                    "平仓订单状态与本地记录不匹配；未继续提交开仓部分");
+        }
+        applyBrokerOrderStatus(existingCloseOrder, brokerOrder);
+        orderRepository.save(existingCloseOrder);
+        if (existingCloseOrder.getStatus() != OrderStatus.PENDING
+                && existingCloseOrder.getStatus() != OrderStatus.PARTIALLY_FILLED
+                && existingCloseOrder.getStatus() != OrderStatus.FILLED) {
+            return existingCloseOrder.getStatus() == OrderStatus.REJECTED
+                    || existingCloseOrder.getStatus() == OrderStatus.CANCELLED
+                    || existingCloseOrder.getStatus() == OrderStatus.EXPIRED
+                    ? resultForExistingOrder(existingCloseOrder, closeIntent)
+                    : unknownOrderResult(existingCloseOrder.getExternalOrderId(),
+                            "平仓部分状态尚未确认；未继续提交开仓部分");
+        }
+        ensureNoActiveOrdersForSymbol(
+                mapping,
+                resolveCloseAllBroker(mapping),
+                request.getSymbol(),
+                existingCloseOrder.getClientOrderId(),
+                existingCloseOrder.getExternalOrderId());
+        return placeOrder(username, mapping, openIntent, false);
+    }
+
+    private boolean sameAutomaticOrderIntent(Order order, OrderRequest request) {
+        return order.getSymbol() != null
+                && order.getSymbol().equalsIgnoreCase(request.getSymbol().trim())
+                && order.getSide() == request.getSide()
+                && order.getOrderType() != null
+                && order.getOrderType().equalsIgnoreCase(request.getOrderType().name())
+                && samePrice(order.getPrice(), request.getLimitPrice())
+                && samePrice(order.getStopPrice(), request.getStopPrice())
+                && Objects.equals(order.getTimeInForce(), request.getTimeInForce());
+    }
+
+    private OrderRequest copyOrderRequest(OrderRequest source) {
+        OrderRequest copy = new OrderRequest();
+        copy.setSymbol(source.getSymbol());
+        copy.setSide(source.getSide());
+        copy.setPositionEffect(source.getPositionEffect());
+        copy.setOrderType(source.getOrderType());
+        copy.setQuantity(source.getQuantity());
+        copy.setLimitPrice(source.getLimitPrice());
+        copy.setStopPrice(source.getStopPrice());
+        copy.setTimeInForce(source.getTimeInForce());
+        copy.setClientOrderId(source.getClientOrderId());
+        return copy;
+    }
+
+    private String positionNettingMutationKey(AccountMapping mapping, String symbol) {
+        String normalizedSymbol = symbol == null ? "" : symbol.trim().toUpperCase(Locale.ROOT);
+        return POSITION_NETTING_MUTATION_KEY_PREFIX + mapping.brokerAccountId()
+                + ":" + normalizedSymbol.length() + ":" + normalizedSymbol;
+    }
+
+    private String splitCloseClientOrderId(String clientOrderId) {
+        return splitClientOrderId(clientOrderId, "CLOSE");
+    }
+
+    private String splitOpenClientOrderId(String clientOrderId) {
+        return splitClientOrderId(clientOrderId, "OPEN");
+    }
+
+    private String splitClientOrderId(String clientOrderId, String leg) {
+        String suffix = ":" + leg;
+        if (clientOrderId.length() + suffix.length() <= 100) {
+            return clientOrderId + suffix;
+        }
+        return leg + "-" + sha256(clientOrderId);
+    }
+
+    private PlaceOrderResult unknownOrderResult(String externalOrderId, String message) {
+        return PlaceOrderResult.builder()
+                .success(false)
+                .outcomeUnknown(true)
+                .externalOrderId(externalOrderId)
+                .message(message)
+                .build();
+    }
+
+    private PlaceOrderResult partialOrderResult(
+            String closeExternalOrderId, boolean outcomeUnknown, String openMessage) {
+        return PlaceOrderResult.builder()
+                .success(false)
+                .outcomeUnknown(outcomeUnknown)
+                .externalOrderId(closeExternalOrderId)
+                .message("平仓部分已受理（订单号 " + closeExternalOrderId + "），但"
+                        + openMessage + "；请核对订单一览后再操作")
+                .build();
+    }
+
+    private void validateClientOrderId(AccountMapping mapping, String clientOrderId) {
+        if ("TASTYTRADE".equals(mapping.brokerName())
+                && (clientOrderId == null || clientOrderId.isBlank())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Tastytrade 下单必须提供 clientOrderId");
+        }
+        if (clientOrderId != null && (clientOrderId.isBlank() || clientOrderId.length() > 100)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "幂等 ID 必须为 1 到 100 个字符");
+        }
+    }
+
+    private void ensureSupportedOrderAction(BrokerClient broker, OrderRequest request) {
+        if (!broker.supportsOrderAction(request.getSide(), request.getPositionEffect())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "当前券商不支持" + (request.getSide() == OrderSide.BUY ? "买入" : "卖出")
+                            + (request.getPositionEffect() == PositionEffect.OPEN ? "开仓" : "平仓")
+                            + "；订单未发送");
+        }
+    }
+
+    private PlaceOrderResult placeOrder(
+            String username, Long accountId, OrderRequest request, boolean closeAllExecution) {
+        AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        return placeOrder(username, mapping, request, closeAllExecution);
+    }
+
+    private PlaceOrderResult placeOrder(
+            String username, AccountMapping mapping, OrderRequest request, boolean closeAllExecution) {
+        if (!closeAllExecution) {
+            ensureNoCloseAllOperation(mapping);
+        }
         BrokerClient broker = resolveOrderBroker(mapping, request);
         String clientOrderId = request.getClientOrderId();
         if ("TASTYTRADE".equals(mapping.brokerName())
@@ -109,10 +573,7 @@ public class TradeExecutionService {
             }
         }
 
-        // リスクコントロールチェック
-        if (riskService.isAccountBlocked(mapping.accountId())) {
-            throw new BusinessException(ErrorCode.ACCOUNT_RISK_BLOCKED);
-        }
+        ensureAccountNotRiskBlocked(mapping);
 
         // 幂等检查
         if (clientOrderId != null) {
@@ -141,6 +602,15 @@ public class TradeExecutionService {
             orderRepository.save(order);
         }
 
+        if (!closeAllExecution && isCloseAllOperationInProgress(mapping)) {
+            if (order != null) {
+                order.setStatus(OrderStatus.REJECTED);
+                orderRepository.save(order);
+            }
+            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                    "账户正在执行一键平仓；本订单未发送");
+        }
+
         // The committed UNKNOWN intent fences retries if the broker outcome or process is lost.
         PlaceOrderResult result = broker.placeOrder(mapping.accountId(), request);
 
@@ -154,9 +624,16 @@ public class TradeExecutionService {
             order.setExternalOrderId(result.getExternalOrderId());
             order.setStatus(OrderStatus.PENDING);
             orderRepository.save(order);
+            brokerService.evictAccountCache(mapping.brokerName(), mapping.accountId());
             log.info("下单成功 broker={} account={} symbol={} externalOrderId={}",
                     mapping.brokerName(), mapping.accountId(),
                     request.getSymbol(), result.getExternalOrderId());
+        } else if (!result.isOutcomeUnknown() && order != null) {
+            order.setExternalOrderId(result.getExternalOrderId());
+            order.setStatus(result.getOrderStatus() == null
+                    ? OrderStatus.REJECTED
+                    : result.getOrderStatus());
+            orderRepository.save(order);
         }
 
         return result;
@@ -167,21 +644,34 @@ public class TradeExecutionService {
         Order order = new Order();
         order.setUser(user);
         order.setAccountId(mapping.accountId());
-        order.setSymbol(request.getSymbol().toUpperCase(Locale.ROOT));
-        order.setSide(request.getSide());
-        order.setQuantity(java.math.BigDecimal.valueOf(request.getQuantity()));
-        order.setPrice(request.getLimitPrice());
-        order.setOrderType(request.getOrderType().name());
-        order.setTimeInForce(request.getTimeInForce());
-        order.setStopPrice(request.getStopPrice());
-        order.setPositionEffect(request.getPositionEffect());
         order.setBrokerName(mapping.brokerName());
         order.setBrokerAccountId(mapping.brokerAccountId());
         order.setClientOrderId(clientOrderId);
+        applyOrderRequest(order, request);
         if (clientOrderId != null) {
             order.setStatus(OrderStatus.UNKNOWN);
         }
         return order;
+    }
+
+    private void applyOrderRequest(Order order, OrderRequest request) {
+        order.setSymbol(request.getSymbol().toUpperCase(Locale.ROOT));
+        order.setSide(request.getSide());
+        order.setQuantity(java.math.BigDecimal.valueOf(request.getQuantity()));
+        order.setPrice(request.getLimitPrice());
+        order.setLimitPrice(request.getLimitPrice());
+        order.setOrderType(request.getOrderType().name());
+        order.setTimeInForce(request.getTimeInForce());
+        order.setStopPrice(request.getStopPrice());
+        order.setPositionEffect(request.getPositionEffect());
+    }
+
+    private void clearFillDetails(Order order) {
+        order.setFilledQuantity(null);
+        order.setAveragePrice(null);
+        order.setTotalValue(null);
+        order.setCommission(null);
+        order.setFilledAt(null);
     }
 
     private Optional<Order> findByClientOrderId(AccountMapping mapping, String clientOrderId) {
@@ -201,9 +691,20 @@ public class TradeExecutionService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "幂等 ID 已用于不同的订单意图；请使用新的 clientOrderId");
         }
+        if (order.getStatus() == OrderStatus.REJECTED
+                || order.getStatus() == OrderStatus.CANCELLED
+                || order.getStatus() == OrderStatus.EXPIRED) {
+            return PlaceOrderResult.builder()
+                    .success(false)
+                    .externalOrderId(order.getExternalOrderId())
+                    .orderStatus(order.getStatus())
+                    .message("该幂等请求已结束，未受理新的订单")
+                    .build();
+        }
         if (order.getExternalOrderId() == null || order.getExternalOrderId().isBlank()) {
             return PlaceOrderResult.builder()
                     .success(false)
+                    .outcomeUnknown(true)
                     .message("已有下单记录尚未确认券商订单号；请查询订单状态，不要重复提交")
                     .build();
         }
@@ -237,40 +738,69 @@ public class TradeExecutionService {
      * @param accountId       可选的本系统账户 ID；仅允许后台绑定账户
      * @param externalOrderId 券商侧订单 ID
      */
-    @Transactional
     public void cancelOrder(String username, Long accountId, String externalOrderId) {
+        validateExternalOrderId(externalOrderId);
         AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        ensureNoCloseAllOperation(mapping);
         BrokerClient broker = brokerMap.get(mapping.brokerName());
         if (broker == null) {
             throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                     "未找到券商实现: " + mapping.brokerName());
         }
 
-        broker.cancelOrder(mapping.accountId(), externalOrderId);
+        String lockKey = orderMutationKey(mapping, externalOrderId);
+        String lockToken = acquireOrderMutationLock(lockKey);
+        try {
+            Order order = findLocalOrder(mapping, externalOrderId)
+                    .orElseThrow(() -> new BusinessException(
+                            ErrorCode.RESOURCE_NOT_FOUND, "订单不存在或不属于当前账户"));
+            BrokerOrder current = getVerifiedBrokerOrder(broker, mapping, externalOrderId);
+            applyBrokerOrderStatus(order, current);
+            if (!isCancellableStatus(order.getStatus())) {
+                orderRepository.save(order);
+                throw new BusinessException(ErrorCode.INVALID_STATE,
+                        "订单当前状态不可撤销；请先刷新订单状态");
+            }
 
-        // 更新本地委托状态
-        orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
-                        mapping.userId(), mapping.accountId(), mapping.brokerName(), externalOrderId)
-                .ifPresent(order -> {
-                    order.setStatus(OrderStatus.CANCELLED);
-                    orderRepository.save(order);
-                });
-
-        log.info("撤单成功 broker={} account={} externalOrderId={}",
-                mapping.brokerName(), mapping.accountId(), externalOrderId);
+            OrderStatus verifiedStatus = order.getStatus();
+            order.setStatus(OrderStatus.UNKNOWN);
+            orderRepository.save(order);
+            if (isCloseAllOperationInProgress(mapping)) {
+                order.setStatus(verifiedStatus);
+                orderRepository.save(order);
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "账户正在执行一键平仓；撤单请求未发送");
+            }
+            broker.cancelOrder(mapping.accountId(), externalOrderId);
+            brokerService.evictAccountCache(mapping.brokerName(), mapping.accountId());
+            log.info("Order cancellation request accepted broker={}", mapping.brokerName());
+        } finally {
+            releaseOrderMutationLock(lockKey, lockToken);
+        }
     }
 
     /**
      * 查询单笔委托状态（直接调用券商 API，不走缓存）。
      */
     public BrokerOrder getOrderStatus(String username, Long accountId, String externalOrderId) {
+        validateExternalOrderId(externalOrderId);
         AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
         BrokerClient broker = brokerMap.get(mapping.brokerName());
         if (broker == null) {
             throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                     "未找到券商实现: " + mapping.brokerName());
         }
-        return broker.getOrderStatus(mapping.accountId(), externalOrderId);
+        Order order = findLocalOrder(mapping, externalOrderId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RESOURCE_NOT_FOUND, "订单不存在或不属于当前账户"));
+        BrokerOrder current = getVerifiedBrokerOrder(broker, mapping, externalOrderId);
+        String lockKey = orderMutationKey(mapping, externalOrderId);
+        if (isOrderMutationInProgress(lockKey)) {
+            return current;
+        }
+        applyBrokerOrderStatus(order, current);
+        orderRepository.save(order);
+        return current;
     }
 
     public List<PositionResponse> getLivePositions(
@@ -359,6 +889,9 @@ public class TradeExecutionService {
                 .quantity(brokerOrder.getQuantity())
                 .price(brokerOrder.getPrice())
                 .status(status)
+                .orderType(brokerOrder.getOrderType())
+                .timeInForce(brokerOrder.getTimeInForce())
+                .stopPrice(brokerOrder.getStopPrice())
                 .brokerName(mapping.brokerName())
                 .externalOrderId(brokerOrder.getExternalOrderId())
                 .createdAt(brokerOrder.getCreatedAt())
@@ -372,18 +905,148 @@ public class TradeExecutionService {
         return broker.previewOrder(mapping.accountId(), request);
     }
 
-    @Transactional
+    public CloseAllPositionsPreviewResponse previewCloseAllPositions(
+            String username, Long accountId, String clientOperationId) {
+        String normalizedOperationId = normalizeCloseOperationId(clientOperationId);
+        AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        BrokerClient broker = resolveCloseAllBroker(mapping);
+        ensureAccountNotRiskBlocked(mapping);
+        CloseAllPlan plan = buildCloseAllPlan(mapping, broker, normalizedOperationId, true);
+        return new CloseAllPositionsPreviewResponse(
+                normalizedOperationId,
+                plan.snapshotFingerprint(),
+                plan.orders().stream().map(CloseOrderSpec::plan).toList());
+    }
+
+    public CloseAllPositionsExecutionResponse executeCloseAllPositions(
+            String username, Long accountId, String clientOperationId, String snapshotFingerprint) {
+        String normalizedOperationId = normalizeCloseOperationId(clientOperationId);
+        if (snapshotFingerprint == null
+                || !SNAPSHOT_FINGERPRINT_PATTERN.matcher(snapshotFingerprint).matches()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "持仓预览指纹格式无效");
+        }
+
+        AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        BrokerClient broker = resolveCloseAllBroker(mapping);
+        ensureAccountNotRiskBlocked(mapping);
+        String lockKey = closeAllMutationKey(mapping);
+        String lockToken = acquireOrderMutationLock(lockKey, CLOSE_ALL_MUTATION_TTL);
+        try {
+            CloseAllPlan plan = buildCloseAllPlan(mapping, broker, normalizedOperationId, false);
+            if (!plan.snapshotFingerprint().equalsIgnoreCase(snapshotFingerprint)) {
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "持仓已变化，请重新预览并确认后再平仓");
+            }
+
+            List<CloseOrderExecutionResult> results = new ArrayList<>();
+            for (int i = 0; i < plan.orders().size(); i++) {
+                CloseOrderSpec spec = plan.orders().get(i);
+                PlaceOrderResult result;
+                try {
+                    result = placeOrder(username, mapping.brokerAccountId(), spec.request(), true);
+                } catch (BusinessException exception) {
+                    boolean outcomeUnknown = exception.getErrorCode() == ErrorCode.ORDER_RESULT_UNCONFIRMED
+                            || exception.getErrorCode() == ErrorCode.BROKER_UNAVAILABLE;
+                    results.add(closeOrderFailure(mapping, spec, outcomeUnknown));
+                    return stopCloseAll(normalizedOperationId, plan.orders(), results, i + 1);
+                } catch (BrokerApiException exception) {
+                    results.add(closeOrderFailure(mapping, spec, true));
+                    return stopCloseAll(normalizedOperationId, plan.orders(), results, i + 1);
+                } catch (DataAccessException exception) {
+                    results.add(closeOrderFailure(mapping, spec, true));
+                    return stopCloseAll(normalizedOperationId, plan.orders(), results, i + 1);
+                }
+
+                if (result == null || !result.isSuccess()
+                        || !isValidExternalOrderId(result.getExternalOrderId())) {
+                    results.add(closeOrderFailure(mapping, spec, true));
+                    return stopCloseAll(normalizedOperationId, plan.orders(), results, i + 1);
+                }
+                results.add(new CloseOrderExecutionResult(
+                        spec.plan().symbol(),
+                        spec.plan().side(),
+                        spec.plan().positionEffect(),
+                        spec.plan().quantity(),
+                        "ACCEPTED",
+                        result.getExternalOrderId(),
+                        "券商已受理，尚未确认成交"));
+            }
+
+            log.info("Close-all requests finished broker={} submitted={} operation={}",
+                    mapping.brokerName(), results.size(), normalizedOperationId);
+            return new CloseAllPositionsExecutionResponse(normalizedOperationId, true, results);
+        } finally {
+            releaseOrderMutationLock(lockKey, lockToken);
+        }
+    }
+
     public PlaceOrderResult replaceOrder(String username, Long accountId,
                                          String externalOrderId, OrderRequest request) {
+        validateExternalOrderId(externalOrderId);
         AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        ensureNoCloseAllOperation(mapping);
         BrokerClient broker = resolveOrderBroker(mapping, request);
-        PlaceOrderResult result = broker.replaceOrder(mapping.accountId(), externalOrderId, request);
-        if (result.isSuccess()) {
-            orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
-                            mapping.userId(), mapping.accountId(), mapping.brokerName(), externalOrderId)
-                    .ifPresent(order -> order.setStatus(OrderStatus.CANCELLED));
+        ensureAccountNotRiskBlocked(mapping);
+        String lockKey = orderMutationKey(mapping, externalOrderId);
+        String lockToken = acquireOrderMutationLock(lockKey);
+        try {
+            Order existing = findLocalOrder(mapping, externalOrderId)
+                    .orElseThrow(() -> new BusinessException(
+                            ErrorCode.RESOURCE_NOT_FOUND, "订单不存在或不属于当前账户"));
+            BrokerOrder current = getVerifiedBrokerOrder(broker, mapping, externalOrderId);
+            applyBrokerOrderStatus(existing, current);
+            if (existing.getStatus() != OrderStatus.PENDING) {
+                orderRepository.save(existing);
+                throw new BusinessException(ErrorCode.INVALID_STATE,
+                        "只有未成交订单可以改单；请刷新订单状态");
+            }
+            validateReplaceIntent(existing, current, request);
+
+            OrderStatus verifiedStatus = existing.getStatus();
+            existing.setStatus(OrderStatus.UNKNOWN);
+            orderRepository.save(existing);
+            if (isCloseAllOperationInProgress(mapping)) {
+                existing.setStatus(verifiedStatus);
+                orderRepository.save(existing);
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "账户正在执行一键平仓；改单请求未发送");
+            }
+
+            PlaceOrderResult result = broker.replaceOrder(
+                    mapping.accountId(), externalOrderId, request);
+            if (result == null) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "订单替换响应无效");
+            }
+            if (!result.isSuccess()) {
+                return result;
+            }
+            if (!isValidExternalOrderId(result.getExternalOrderId())) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "订单替换结果缺少有效的券商订单 ID");
+            }
+
+            Order replacement = existing;
+            if (!externalOrderId.equals(result.getExternalOrderId())) {
+                if (findLocalOrder(mapping, result.getExternalOrderId()).isPresent()) {
+                    throw new BrokerApiException(mapping.brokerName(), 502,
+                            "订单替换结果与现有订单编号冲突；请核对订单状态");
+                }
+                replacement = newReplacementOrder(mapping, existing, request);
+            }
+            replacement.setExternalOrderId(result.getExternalOrderId());
+            replacement.setOrderSource(existing.getOrderSource());
+            replacement.setBrokerAccountId(mapping.brokerAccountId());
+            applyOrderRequest(replacement, request);
+            clearFillDetails(replacement);
+            replacement.setStatus(OrderStatus.UNKNOWN);
+            orderRepository.save(replacement);
+            brokerService.evictAccountCache(mapping.brokerName(), mapping.accountId());
+            log.info("Order replacement request accepted broker={}", mapping.brokerName());
+            return result;
+        } finally {
+            releaseOrderMutationLock(lockKey, lockToken);
         }
-        return result;
     }
 
     public PlaceOrderResult placeComplexOrder(String username, Long accountId,
@@ -394,10 +1057,385 @@ public class TradeExecutionService {
             throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                     "未找到券商实现: " + mapping.brokerName());
         }
+        ensureAccountNotRiskBlocked(mapping);
+        ensureNoCloseAllOperation(mapping);
+        return broker.placeComplexOrder(mapping.accountId(), request);
+    }
+
+    private BrokerClient resolveCloseAllBroker(AccountMapping mapping) {
+        BrokerClient broker = brokerMap.get(mapping.brokerName());
+        if (broker == null) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "未找到券商实现: " + mapping.brokerName());
+        }
+        return broker;
+    }
+
+    private CloseAllPlan buildCloseAllPlan(
+            AccountMapping mapping, BrokerClient broker, String operationId, boolean previewOrders) {
+        BrokerPortfolio portfolio = broker.getPortfolio(mapping.accountId());
+        if (portfolio == null || portfolio.getPositions() == null) {
+            throw new BrokerApiException(mapping.brokerName(), 502, "券商持仓响应无效");
+        }
+        if ((portfolio.getAccountId() != null
+                && !mapping.accountId().equals(portfolio.getAccountId()))
+                || (portfolio.getBrokerName() != null
+                && !mapping.brokerName().equalsIgnoreCase(portfolio.getBrokerName()))) {
+            throw new BrokerApiException(mapping.brokerName(), 502, "券商持仓响应账户范围不匹配");
+        }
+
+        List<BrokerPosition> positions = new ArrayList<>();
+        Set<String> symbols = new HashSet<>();
+        for (BrokerPosition position : portfolio.getPositions()) {
+            if (position == null || position.getQuantity() == null) {
+                throw new BrokerApiException(mapping.brokerName(), 502, "券商持仓响应缺少数量");
+            }
+            if (position.getQuantity().signum() == 0) {
+                continue;
+            }
+            if (position.getSymbol() == null || position.getSymbol().isBlank()) {
+                throw new BrokerApiException(mapping.brokerName(), 502, "券商持仓响应缺少标的");
+            }
+            String symbol = position.getSymbol().trim().toUpperCase(Locale.ROOT);
+            if (!symbols.add(symbol)) {
+                throw new BrokerApiException(mapping.brokerName(), 502, "券商持仓响应包含重复标的");
+            }
+            positions.add(BrokerPosition.builder()
+                    .symbol(symbol)
+                    .quantity(position.getQuantity())
+                    .build());
+        }
+        positions.sort(Comparator.comparing(BrokerPosition::getSymbol));
+
+        List<CloseOrderSpec> orders = new ArrayList<>();
+        for (BrokerPosition position : positions) {
+            int quantity;
+            try {
+                quantity = position.getQuantity().abs().intValueExact();
+            } catch (ArithmeticException exception) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                        "持仓数量无法用整数订单安全表示: " + position.getSymbol());
+            }
+
+            OrderSide side = position.getQuantity().signum() > 0
+                    ? OrderSide.SELL : OrderSide.BUY;
+            if (!broker.supportsOrderAction(side, PositionEffect.CLOSE)) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                        "券商不支持平仓方向: " + position.getSymbol());
+            }
+
+            OrderRequest request = new OrderRequest();
+            request.setSymbol(position.getSymbol());
+            request.setSide(side);
+            request.setPositionEffect(PositionEffect.CLOSE);
+            request.setOrderType(OrderRequest.OrderType.MARKET);
+            request.setQuantity(quantity);
+            request.setTimeInForce("DAY");
+            request.setClientOrderId(closeOrderClientId(operationId, position.getSymbol()));
+
+            CloseOrderPlan orderPlan = new CloseOrderPlan(
+                    position.getSymbol(),
+                    side,
+                    PositionEffect.CLOSE,
+                    quantity,
+                    OrderRequest.OrderType.MARKET,
+                    "DAY");
+            orders.add(new CloseOrderSpec(orderPlan, request));
+        }
+
+        ensureNoConflictingActiveOrders(mapping, orders);
+        if (previewOrders) {
+            for (CloseOrderSpec spec : orders) {
+                BrokerOrderPreview preview = broker.previewOrder(mapping.accountId(), spec.request());
+                if (preview == null || !preview.isValid()) {
+                    throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                            "券商预览未通过，未生成完整平仓计划: " + spec.plan().symbol());
+                }
+            }
+        }
+
+        return new CloseAllPlan(snapshotFingerprint(mapping, positions), List.copyOf(orders));
+    }
+
+    private void ensureNoConflictingActiveOrders(
+            AccountMapping mapping, List<CloseOrderSpec> plannedOrders) {
+        List<Order> activeOrders = orderRepository
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        mapping.userId(),
+                        mapping.accountId(),
+                        mapping.brokerName(),
+                        List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN));
+        Map<String, OrderRequest> plannedIntents = plannedOrders.stream()
+                .collect(Collectors.toMap(
+                        spec -> spec.request().getClientOrderId(),
+                        CloseOrderSpec::request));
+        boolean hasConflictingOrder = activeOrders.stream()
+                .anyMatch(order -> order.getClientOrderId() == null
+                        || !plannedIntents.containsKey(order.getClientOrderId())
+                        || !sameOrderIntent(
+                                order, plannedIntents.get(order.getClientOrderId())));
+        if (hasConflictingOrder) {
+            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                    "账户存在未完成或结果未确认的订单；请先核对订单状态");
+        }
+    }
+
+    private String snapshotFingerprint(AccountMapping mapping, List<BrokerPosition> positions) {
+        StringBuilder canonical = new StringBuilder()
+                .append(mapping.brokerName()).append('\n')
+                .append(mapping.brokerAccountId()).append('\n')
+                .append(mapping.accountId()).append('\n');
+        for (BrokerPosition position : positions) {
+            String symbol = position.getSymbol();
+            canonical.append(symbol.length()).append(':').append(symbol).append('=')
+                    .append(position.getQuantity().stripTrailingZeros().toPlainString())
+                    .append('\n');
+        }
+        return sha256(canonical.toString());
+    }
+
+    private String closeOrderClientId(String operationId, String symbol) {
+        return closeOperationClientOrderPrefix(operationId) + sha256(symbol).substring(0, 32);
+    }
+
+    private String closeOperationClientOrderPrefix(String operationId) {
+        return "closeall:" + operationId + ":";
+    }
+
+    private String normalizeCloseOperationId(String operationId) {
+        if (operationId == null || !CLOSE_OPERATION_ID_PATTERN.matcher(operationId).matches()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "平仓批次 ID 格式无效");
+        }
+        return operationId.toLowerCase(Locale.ROOT);
+    }
+
+    private String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    private CloseOrderExecutionResult closeOrderFailure(
+            AccountMapping mapping, CloseOrderSpec spec, boolean brokerOutcomeUnknown) {
+        Optional<Order> savedOrder = findByClientOrderId(mapping, spec.request().getClientOrderId());
+        String status;
+        String externalOrderId = null;
+        if (savedOrder.isPresent()) {
+            Order order = savedOrder.get();
+            externalOrderId = isValidExternalOrderId(order.getExternalOrderId())
+                    ? order.getExternalOrderId() : null;
+            if (isValidExternalOrderId(externalOrderId)) {
+                status = "ACCEPTED";
+            } else if (order.getStatus() == OrderStatus.REJECTED
+                    || order.getStatus() == OrderStatus.CANCELLED) {
+                status = "REJECTED";
+            } else {
+                status = "UNKNOWN";
+            }
+        } else {
+            status = brokerOutcomeUnknown ? "UNKNOWN" : "REJECTED";
+        }
+        String message = switch (status) {
+            case "ACCEPTED" -> "券商已受理，尚未确认成交";
+            case "REJECTED" -> "该订单未提交，后续订单未发送";
+            default -> "该订单结果未确认，后续订单未发送；请先核对订单状态";
+        };
+        return new CloseOrderExecutionResult(
+                spec.plan().symbol(),
+                spec.plan().side(),
+                spec.plan().positionEffect(),
+                spec.plan().quantity(),
+                status,
+                externalOrderId,
+                message);
+    }
+
+    private void appendNotSubmitted(
+            List<CloseOrderExecutionResult> results, List<CloseOrderSpec> orders, int startIndex) {
+        for (int i = startIndex; i < orders.size(); i++) {
+            CloseOrderPlan plan = orders.get(i).plan();
+            results.add(new CloseOrderExecutionResult(
+                    plan.symbol(),
+                    plan.side(),
+                    plan.positionEffect(),
+                    plan.quantity(),
+                    "NOT_SUBMITTED",
+                    null,
+                    "前序订单未确认，未继续提交"));
+        }
+    }
+
+    private CloseAllPositionsExecutionResponse stopCloseAll(
+            String operationId,
+            List<CloseOrderSpec> orders,
+            List<CloseOrderExecutionResult> results,
+            int nextOrderIndex) {
+        String outcome = results.get(results.size() - 1).status();
+        appendNotSubmitted(results, orders, nextOrderIndex);
+        log.warn("Close-all requests stopped operation={} outcome={}",
+                operationId, outcome);
+        return new CloseAllPositionsExecutionResponse(operationId, false, results);
+    }
+
+    private String closeAllMutationKey(AccountMapping mapping) {
+        return CLOSE_ALL_MUTATION_KEY_PREFIX + mapping.brokerAccountId();
+    }
+
+    private boolean isCloseAllOperationInProgress(AccountMapping mapping) {
+        return redisTemplate.opsForValue().get(closeAllMutationKey(mapping)) != null;
+    }
+
+    private void ensureNoCloseAllOperation(AccountMapping mapping) {
+        if (isCloseAllOperationInProgress(mapping)) {
+            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                    "账户正在执行一键平仓；请稍后再操作");
+        }
+    }
+
+    private void ensureAccountNotRiskBlocked(AccountMapping mapping) {
         if (riskService.isAccountBlocked(mapping.accountId())) {
             throw new BusinessException(ErrorCode.ACCOUNT_RISK_BLOCKED);
         }
-        return broker.placeComplexOrder(mapping.accountId(), request);
+    }
+
+    private Optional<Order> findLocalOrder(AccountMapping mapping, String externalOrderId) {
+        return orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
+                mapping.userId(), mapping.accountId(), mapping.brokerName(), externalOrderId);
+    }
+
+    private BrokerOrder getVerifiedBrokerOrder(
+            BrokerClient broker, AccountMapping mapping, String externalOrderId) {
+        BrokerOrder current = broker.getOrderStatus(mapping.accountId(), externalOrderId);
+        if (current == null || !externalOrderId.equals(current.getExternalOrderId())) {
+            throw new BrokerApiException(mapping.brokerName(), 502,
+                    "券商订单状态响应无效");
+        }
+        return current;
+    }
+
+    private OrderStatus parseOrderStatus(String status) {
+        if (status == null || status.isBlank()) return OrderStatus.UNKNOWN;
+        try {
+            return OrderStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            return OrderStatus.UNKNOWN;
+        }
+    }
+
+    private boolean isCancellableStatus(OrderStatus status) {
+        return status == OrderStatus.PENDING || status == OrderStatus.PARTIALLY_FILLED;
+    }
+
+    private void applyBrokerOrderStatus(Order order, BrokerOrder brokerOrder) {
+        order.setStatus(parseOrderStatus(brokerOrder.getStatus()));
+        if (brokerOrder.getFilledAt() != null) {
+            order.setFilledAt(brokerOrder.getFilledAt());
+        }
+    }
+
+    private void validateReplaceIntent(
+            Order order, BrokerOrder brokerOrder, OrderRequest request) {
+        if (request.getOrderType() == null || request.getSymbol() == null
+                || request.getSide() == null || request.getPositionEffect() == null
+                || !Objects.equals(order.getSymbol(), request.getSymbol().trim().toUpperCase(Locale.ROOT))
+                || order.getSide() != request.getSide()
+                || order.getPositionEffect() != request.getPositionEffect()
+                || order.getQuantity() == null
+                || order.getQuantity().compareTo(
+                        java.math.BigDecimal.valueOf(request.getQuantity())) != 0
+                || brokerOrder.getSymbol() == null
+                || !brokerOrder.getSymbol().equalsIgnoreCase(request.getSymbol().trim())
+                || !request.getSide().name().equalsIgnoreCase(brokerOrder.getSide())
+                || brokerOrder.getPositionEffect() != request.getPositionEffect()
+                || brokerOrder.getQuantity() == null
+                || brokerOrder.getQuantity().compareTo(
+                        java.math.BigDecimal.valueOf(request.getQuantity())) != 0
+                || !isReplaceableOrderType(brokerOrder.getOrderType())
+                || !isValidReplaceRequest(request)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "订单参数无效或超出当前券商的改单范围");
+        }
+    }
+
+    private boolean isReplaceableOrderType(String orderType) {
+        if (orderType == null) return false;
+        String normalized = orderType.trim().toUpperCase(Locale.ROOT);
+        return "MARKET".equals(normalized) || "LIMIT".equals(normalized);
+    }
+
+    private boolean isValidReplaceRequest(OrderRequest request) {
+        if (request.getStopPrice() != null) return false;
+        if (request.getOrderType() == OrderRequest.OrderType.LIMIT
+                && (request.getLimitPrice() == null
+                || request.getLimitPrice().signum() <= 0)) {
+            return false;
+        }
+        if (request.getOrderType() == OrderRequest.OrderType.MARKET
+                && request.getLimitPrice() != null) {
+            return false;
+        }
+        String timeInForce = request.getTimeInForce();
+        if (timeInForce == null) return true;
+        return switch (timeInForce.trim().toUpperCase(Locale.ROOT)) {
+            case "DAY", "GTC", "IOC", "FOK" -> true;
+            default -> false;
+        };
+    }
+
+    private Order newReplacementOrder(
+            AccountMapping mapping, Order original, OrderRequest request) {
+        User user = userRepository.findById(mapping.userId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在"));
+        Order replacement = createOrder(mapping, user, request, null);
+        replacement.setOrderSource(original.getOrderSource());
+        return replacement;
+    }
+
+    private String orderMutationKey(AccountMapping mapping, String externalOrderId) {
+        return ORDER_MUTATION_KEY_PREFIX + mapping.brokerAccountId()
+                + ":" + externalOrderId.length() + ":" + externalOrderId;
+    }
+
+    private String acquireOrderMutationLock(String key) {
+        return acquireOrderMutationLock(key, ORDER_MUTATION_TTL);
+    }
+
+    private String acquireOrderMutationLock(String key, Duration ttl) {
+        String token = UUID.randomUUID().toString();
+        Boolean acquired = redisTemplate.opsForValue()
+                .setIfAbsent(key, token, ttl);
+        if (!Boolean.TRUE.equals(acquired)) {
+            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                    "订单操作正在处理或结果尚未确认，请先查询订单状态");
+        }
+        return token;
+    }
+
+    private boolean isOrderMutationInProgress(String key) {
+        return redisTemplate.opsForValue().get(key) != null;
+    }
+
+    private void releaseOrderMutationLock(String key, String token) {
+        try {
+            redisTemplate.execute(RELEASE_MUTATION_LOCK_SCRIPT, List.of(key), token);
+        } catch (DataAccessException exception) {
+            log.warn("Could not release order mutation lock ({})",
+                    exception.getClass().getSimpleName());
+        }
+    }
+
+    private void validateExternalOrderId(String externalOrderId) {
+        if (!isValidExternalOrderId(externalOrderId)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "券商订单 ID 格式无效");
+        }
+    }
+
+    private boolean isValidExternalOrderId(String externalOrderId) {
+        return externalOrderId != null
+                && EXTERNAL_ORDER_ID_PATTERN.matcher(externalOrderId).matches();
     }
 
     public void cancelComplexOrder(String username, Long accountId,
@@ -408,6 +1446,7 @@ public class TradeExecutionService {
             throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                     "未找到券商实现: " + mapping.brokerName());
         }
+        ensureNoCloseAllOperation(mapping);
         broker.cancelComplexOrder(mapping.accountId(), externalComplexOrderId);
     }
 
@@ -447,7 +1486,7 @@ public class TradeExecutionService {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在"));
         BrokerAccountDto account = brokerAccountService.getCurrentAccountForUser(user.getId());
-        if (!Objects.equals(account.getUserId(), user.getId())) {
+        if (!Objects.equals(account.getCurrentBindingUserId(), user.getId())) {
             throw new BusinessException(ErrorCode.ACCESS_DENIED);
         }
         if (accountId != null && !Objects.equals(account.getId(), accountId)) {
@@ -501,4 +1540,8 @@ public class TradeExecutionService {
 
     private record AccountMapping(
             Long userId, Long brokerAccountId, String accountId, String brokerName) {}
+
+    private record CloseOrderSpec(CloseOrderPlan plan, OrderRequest request) {}
+
+    private record CloseAllPlan(String snapshotFingerprint, List<CloseOrderSpec> orders) {}
 }

@@ -11,7 +11,7 @@ public class UserAdminDto {
     @Schema(description = "用户名")
     private String username;
 
-    @Schema(description = "账户名")
+    @Schema(description = "当前绑定的券商账户号，脱敏显示")
     private String accountUserId;
 
     @Schema(description = "券商名称")

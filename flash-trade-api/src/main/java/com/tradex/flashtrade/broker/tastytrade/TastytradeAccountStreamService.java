@@ -61,8 +61,8 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
     private final BrokerSyncService brokerSyncService;
     private final ObjectMapper objectMapper;
     private final boolean enabled;
-    private final Map<String, AccountMapping> accountsByNumber;
-    private final List<String> accountNumbers;
+    private volatile Map<String, AccountMapping> accountsByNumber = Map.of();
+    private volatile List<String> accountNumbers = List.of();
     private final AtomicLong requestId = new AtomicLong();
     private final Map<String, ScheduledFuture<?>> pendingRefreshes = new ConcurrentHashMap<>();
     private final ScheduledThreadPoolExecutor refreshExecutor = new ScheduledThreadPoolExecutor(1, runnable -> {
@@ -104,28 +104,8 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
         this.objectMapper = objectMapper;
         this.enabled = enabled;
         this.refreshExecutor.setRemoveOnCancelPolicy(true);
+        refreshAccountMappings(false);
 
-        Map<String, AccountMapping> configuredAccounts = new HashMap<>();
-        Set<String> ambiguousAccounts = new HashSet<>();
-        for (AccountMapping mapping : brokerSyncProperties.getAccounts()) {
-            if (mapping == null || mapping.getUserId() == null
-                    || !"TASTYTRADE".equalsIgnoreCase(mapping.getBrokerName())
-                    || mapping.getAccountId() == null || mapping.getAccountId().isBlank()) {
-                continue;
-            }
-            String accountNumber = mapping.getAccountId().trim();
-            AccountMapping existing = configuredAccounts.putIfAbsent(accountNumber, mapping);
-            if (existing != null && !existing.getUserId().equals(mapping.getUserId())) {
-                configuredAccounts.remove(accountNumber);
-                ambiguousAccounts.add(accountNumber);
-            }
-        }
-        ambiguousAccounts.forEach(configuredAccounts::remove);
-        if (!ambiguousAccounts.isEmpty()) {
-            log.warn("Skipping ambiguous Tastytrade account mappings");
-        }
-        this.accountsByNumber = Map.copyOf(configuredAccounts);
-        this.accountNumbers = List.copyOf(configuredAccounts.keySet());
     }
 
     public TastytradeAccountStreamService(
@@ -142,9 +122,11 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
     }
 
     public boolean isEnabled() {
-        if (!enabled || !brokerSyncProperties.isEnabled() || accountNumbers.isEmpty()) {
+        if (!enabled || !brokerSyncProperties.isEnabled()) {
             return false;
         }
+        refreshAccountMappings();
+        if (accountNumbers.isEmpty()) return false;
         try {
             BrokerMode selectedMode = resolveStreamMode();
             if (selectedMode == null || selectedMode == BrokerMode.MOCK) {
@@ -157,6 +139,60 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
             log.warn("Tastytrade account stream disabled because account environment is unavailable ({})",
                     exception.getClass().getSimpleName());
             return false;
+        }
+    }
+
+    private void refreshAccountMappings() {
+        refreshAccountMappings(true);
+    }
+
+    private void refreshAccountMappings(boolean includeBoundAccounts) {
+        Map<String, AccountMapping> configuredAccounts = new HashMap<>();
+        Set<String> ambiguousAccounts = new HashSet<>();
+        for (AccountMapping mapping : brokerSyncProperties.getAccounts()) {
+            if (mapping == null || mapping.getUserId() == null
+                    || !"TASTYTRADE".equalsIgnoreCase(mapping.getBrokerName())
+                    || mapping.getAccountId() == null || mapping.getAccountId().isBlank()) {
+                continue;
+            }
+            addAccountMapping(configuredAccounts, ambiguousAccounts, mapping);
+        }
+        if (includeBoundAccounts && accountService != null) {
+            try {
+                for (var account : accountService.getActiveBoundTastytradeAccountsForSync()) {
+                    AccountMapping mapping = new AccountMapping();
+                    mapping.setUserId(account.getCurrentBindingUserId());
+                    mapping.setBrokerName("TASTYTRADE");
+                    mapping.setAccountId(account.getAccountNo());
+                    mapping.setBrokerAccountId(account.getId());
+                    addAccountMapping(configuredAccounts, ambiguousAccounts, mapping);
+                }
+            } catch (DataAccessException exception) {
+                log.warn("Could not refresh bound Tastytrade account mappings ({})",
+                        exception.getClass().getSimpleName());
+            }
+        }
+        ambiguousAccounts.forEach(configuredAccounts::remove);
+        if (!ambiguousAccounts.isEmpty()) {
+            log.warn("Skipping ambiguous Tastytrade account mappings");
+        }
+        this.accountsByNumber = Map.copyOf(configuredAccounts);
+        this.accountNumbers = List.copyOf(configuredAccounts.keySet());
+    }
+
+    private void addAccountMapping(
+            Map<String, AccountMapping> accounts,
+            Set<String> ambiguousAccounts,
+            AccountMapping mapping) {
+        String accountNumber = mapping.getAccountId().trim();
+        if (ambiguousAccounts.contains(accountNumber)) return;
+        AccountMapping existing = accounts.putIfAbsent(accountNumber, mapping);
+        if (existing == null) return;
+        if (!existing.getUserId().equals(mapping.getUserId())) {
+            accounts.remove(accountNumber);
+            ambiguousAccounts.add(accountNumber);
+        } else if (mapping.getBrokerAccountId() != null) {
+            existing.setBrokerAccountId(mapping.getBrokerAccountId());
         }
     }
 

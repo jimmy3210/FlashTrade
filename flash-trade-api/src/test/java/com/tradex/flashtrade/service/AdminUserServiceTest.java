@@ -15,6 +15,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementCreator;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -53,10 +54,14 @@ class AdminUserServiceTest {
     }
 
     @Test
-    void updateUser_preservesExistingRole() throws Exception {
+    void updateUserPreservesRoleAndDoesNotBindBrokerAccount() throws Exception {
         AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
         when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
         when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(7L))).thenReturn(1);
+        when(jdbc.queryForObject(
+                contains("FROM t_user_broker_account_binding WHERE user_id = ?"),
+                eq(Integer.class),
+                eq(12L))).thenReturn(0);
         ResultSet resultSet = mock(ResultSet.class);
         when(resultSet.getLong("user_id")).thenReturn(12L);
         when(resultSet.getString("username")).thenReturn("operator");
@@ -71,18 +76,8 @@ class AdminUserServiceTest {
                     RowMapper<UserAdminDto> mapper = invocation.getArgument(1);
                     return List.of(mapper.mapRow(resultSet, 0));
                 });
-        when(jdbc.queryForList(contains("FROM t_broker"), eq("schwab"), eq("schwab")))
-                .thenReturn(List.of(Map.of("id", 4L, "broker_code", "SCHWAB", "broker_name", "Schwab")));
-        when(jdbc.queryForObject(contains("FROM t_broker_account"), eq(Integer.class), eq(12L)))
-                .thenReturn(1);
-        when(jdbc.queryForList(contains("SELECT id FROM t_broker_account"),
-                eq(12L), eq(4L), eq("account-1")))
-                .thenReturn(List.of(Map.of("id", 44L)));
-
         UserCreateRequest request = new UserCreateRequest();
         request.setUsername("operator-updated");
-        request.setBrokerName("Schwab");
-        request.setAccountUserId("account-1");
         request.setCompanyId(7L);
 
         SecurityContextHolder.getContext().setAuthentication(
@@ -96,11 +91,7 @@ class AdminUserServiceTest {
         ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(contains("UPDATE users SET username"), arguments.capture());
         assertThat(arguments.getValue()).containsExactly("operator-updated", 7L, "ROLE_ADMIN", true, 12L);
-        verify(jdbc).update(
-                contains("api_environment = COALESCE(api_environment, 'SANDBOX')"),
-                eq(4L), eq("account-1"), eq(12L));
-        verify(jdbc).update(
-                "UPDATE users SET current_broker_account_id = ? WHERE id = ?", 44L, 12L);
+        verify(jdbc, never()).queryForList(contains("FROM t_broker"), any(Object[].class));
         verify(passwordEncoder, never()).encode(anyString());
         verify(auditLogger).logOperation(
                 isNull(),
@@ -120,6 +111,41 @@ class AdminUserServiceTest {
     }
 
     @Test
+    void updateUserCannotChangeCompanyWhileAccountIsBound() throws Exception {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(7L))).thenReturn(1);
+        when(jdbc.queryForObject(
+                contains("FROM t_user_broker_account_binding WHERE user_id = ?"),
+                eq(Integer.class),
+                eq(12L))).thenReturn(1);
+        ResultSet resultSet = mock(ResultSet.class);
+        when(resultSet.getLong("user_id")).thenReturn(12L);
+        when(resultSet.getString("username")).thenReturn("operator");
+        when(resultSet.getString("role")).thenReturn("ROLE_TRADER");
+        when(resultSet.getBoolean("enabled")).thenReturn(true);
+        when(resultSet.getString("account_user_id")).thenReturn("••••1234");
+        when(resultSet.getString("broker_name")).thenReturn("SCHWAB");
+        when(resultSet.getObject("company_id")).thenReturn(5L);
+        when(resultSet.getString("company_name")).thenReturn("Old Company");
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(12L)))
+                .thenAnswer(invocation -> {
+                    RowMapper<UserAdminDto> mapper = invocation.getArgument(1);
+                    return List.of(mapper.mapRow(resultSet, 0));
+                });
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUsername("operator");
+        request.setCompanyId(7L);
+
+        assertThatThrownBy(() -> service.updateUser(12L, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("解除绑定");
+
+        verify(jdbc, never()).update(contains("UPDATE users SET username"), any(Object[].class));
+        verifyNoInteractions(passwordEncoder, auditLogger);
+    }
+
+    @Test
     void listUsersFiltersRowsToCurrentCompany() {
         AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
         when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.of(42L));
@@ -132,6 +158,38 @@ class AdminUserServiceTest {
                 contains("WHERE u.company_id = ?"),
                 ArgumentMatchers.<RowMapper<UserAdminDto>>any(),
                 eq(new Object[]{42L}));
+    }
+
+    @Test
+    void userListUsesCurrentBindingAndMasksAccountNumber() throws Exception {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        ResultSet resultSet = mock(ResultSet.class);
+        when(resultSet.getLong("user_id")).thenReturn(12L);
+        when(resultSet.getString("username")).thenReturn("trader");
+        when(resultSet.getString("role")).thenReturn("ROLE_TRADER");
+        when(resultSet.getBoolean("enabled")).thenReturn(true);
+        when(resultSet.getString("account_user_id")).thenReturn("123456789");
+        when(resultSet.getString("broker_name")).thenReturn("TASTYTRADE");
+        when(resultSet.getObject("company_id")).thenReturn(42L);
+        when(resultSet.getString("company_name")).thenReturn("Company");
+        String[] query = new String[1];
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any()))
+                .thenAnswer(invocation -> {
+                    query[0] = invocation.getArgument(0);
+                    RowMapper<UserAdminDto> mapper = invocation.getArgument(1);
+                    return List.of(mapper.mapRow(resultSet, 0));
+                });
+
+        List<UserAdminDto> users = service.listUsers();
+
+        assertThat(query[0])
+                .contains("binding.user_id = u.id")
+                .contains("a.id = binding.broker_account_id")
+                .doesNotContain("WHERE user_id = u.id AND status = 'ACTIVE'");
+        assertThat(users).singleElement()
+                .extracting(UserAdminDto::getAccountUserId)
+                .isEqualTo("•••••6789");
     }
 
     @Test
@@ -170,8 +228,6 @@ class AdminUserServiceTest {
         when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(9L))).thenReturn(0);
         UserCreateRequest request = new UserCreateRequest();
         request.setUsername("new-user");
-        request.setAccountUserId("account-9");
-        request.setBrokerName("SCHWAB");
         request.setPassword("valid-password");
         request.setCompanyId(9L);
 
@@ -180,6 +236,92 @@ class AdminUserServiceTest {
 
         verifyNoInteractions(passwordEncoder, auditLogger);
         verify(jdbc, never()).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+    }
+
+    @Test
+    void createUserWithoutBrokerFieldsDoesNotCreateBinding() throws Exception {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(7L))).thenReturn(1);
+        when(jdbc.queryForObject(contains("FROM users WHERE username"), eq(Integer.class), eq("new-user")))
+                .thenReturn(0);
+        when(passwordEncoder.encode("valid-password")).thenReturn("hashed-password");
+        doAnswer(invocation -> {
+            GeneratedKeyHolder keyHolder = invocation.getArgument(1);
+            keyHolder.getKeyList().add(Map.of("GENERATED_KEY", 13L));
+            return 1;
+        }).when(jdbc).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+        ResultSet resultSet = mock(ResultSet.class);
+        when(resultSet.getLong("user_id")).thenReturn(13L);
+        when(resultSet.getString("username")).thenReturn("new-user");
+        when(resultSet.getString("role")).thenReturn("ROLE_TRADER");
+        when(resultSet.getBoolean("enabled")).thenReturn(true);
+        when(resultSet.getString("account_user_id")).thenReturn(null);
+        when(resultSet.getString("broker_name")).thenReturn(null);
+        when(resultSet.getObject("company_id")).thenReturn(7L);
+        when(resultSet.getString("company_name")).thenReturn("Company");
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(13L)))
+                .thenAnswer(invocation -> {
+                    RowMapper<UserAdminDto> mapper = invocation.getArgument(1);
+                    return List.of(mapper.mapRow(resultSet, 0));
+                });
+
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUsername("new-user");
+        request.setPassword("valid-password");
+        request.setCompanyId(7L);
+
+        UserAdminDto created = service.createUser(request);
+
+        assertThat(created.getAccountUserId()).isNull();
+        assertThat(created.getBrokerName()).isNull();
+        verify(jdbc).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+        verify(jdbc, never()).queryForList(anyString(), any(Object[].class));
+        verify(auditLogger).logOperation(
+                isNull(),
+                isNull(),
+                eq("CREATE_USER_WITH_COMPANY"),
+                eq("USER"),
+                eq(13L),
+                eq("new-user"),
+                isNull(),
+                eq(7L),
+                eq("创建用户并分配公司 Scope"),
+                isNull(),
+                eq("/users"),
+                eq("POST"),
+                eq(201),
+                isNull());
+    }
+
+    @Test
+    void createUserRejectsBrokerBindingFieldsBeforeWriting() {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUsername("new-user");
+        request.setAccountUserId("account-9");
+        request.setBrokerName("SCHWAB");
+
+        assertThatThrownBy(() -> service.createUser(request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("请使用券商账户管理接口");
+
+        verifyNoInteractions(jdbc, passwordEncoder, auditLogger);
+    }
+
+    @Test
+    void updateUserRejectsBrokerBindingFieldsBeforeWriting() {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUsername("new-user");
+        request.setAccountUserId("account-9");
+        request.setBrokerName("SCHWAB");
+
+        assertThatThrownBy(() -> service.updateUser(12L, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("请使用券商账户管理接口");
+
+        verifyNoInteractions(jdbc, passwordEncoder, auditLogger);
     }
 
     @Test

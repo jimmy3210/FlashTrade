@@ -10,6 +10,9 @@ import org.springframework.stereotype.Service;
 
 import com.tradex.flashtrade.mock.dto.MockOrderRequest;
 import com.tradex.flashtrade.mock.dto.MockOrderResponse;
+import com.tradex.flashtrade.mock.dto.MockOrderPreview;
+import com.tradex.flashtrade.mock.dto.MockComplexOrderRequest;
+import com.tradex.flashtrade.mock.dto.MockComplexOrderResponse;
 import com.tradex.flashtrade.mock.dto.MockPosition;
 import com.tradex.flashtrade.mock.dto.MockTrade;
 import com.tradex.flashtrade.mock.dto.MockWatchlistItem;
@@ -51,6 +54,31 @@ public class BrokerMockService {
     public MockOrderResponse placeOrder(String brokerName, String accountId, MockOrderRequest request) {
         orderRequestValidator.validate(request);
         return placeOrderValidated(brokerName, accountId, request);
+    }
+
+    public MockOrderResponse getOrderStatus(String brokerName, String accountId, String orderId) {
+        return strategyFor(brokerName).getOrderStatus(accountId, orderId);
+    }
+
+    public MockOrderPreview previewOrder(String brokerName, MockOrderRequest request) {
+        orderRequestValidator.validate(request);
+        return strategyFor(brokerName).previewOrder(request);
+    }
+
+    public MockOrderResponse replaceOrder(
+            String brokerName, String accountId, String orderId, MockOrderRequest request) {
+        orderRequestValidator.validate(request);
+        return strategyFor(brokerName).replaceOrder(accountId, orderId, request);
+    }
+
+    public MockComplexOrderResponse placeComplexOrder(
+            String brokerName, String accountId, MockComplexOrderRequest request) {
+        return strategyFor(brokerName).placeComplexOrder(accountId, request);
+    }
+
+    public MockComplexOrderResponse cancelComplexOrder(
+            String brokerName, String accountId, String complexOrderId) {
+        return strategyFor(brokerName).cancelComplexOrder(accountId, complexOrderId);
     }
 
     public MockScenarioResult placeOrder(String brokerName, String accountId,

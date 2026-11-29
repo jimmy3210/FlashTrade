@@ -95,6 +95,25 @@
 
   "desktopAssetOverview": "資産概要",
   "desktopPositions": "保有ポジション",
+  "closeAllPositionsButton": "全ポジション決済",
+  "closeAllPositionsPreviewTitle": "決済プランの確認",
+  "closeAllPositionsWarning": "以下は現在の証券口座の全ポジションに基づくプランです。確認すると各注文を成行 DAY で送信します。証券会社の受付は約定を意味しません。結果が未確認の場合は注文を確認し、再送信しないでください。",
+  "closeAllPositionsConfirm": "{count} 件の決済注文を送信",
+  "@closeAllPositionsConfirm": { "placeholders": { "count": { "type": "int" } } },
+  "closeAllPositionsCancel": "キャンセル",
+  "closeAllPositionsDismiss": "閉じる",
+  "closeAllPositionsEffectClose": "決済",
+  "closeAllPositionsEmpty": "証券口座に決済可能なポジションはありません",
+  "closeAllPositionsLoading": "処理中…",
+  "closeAllPositionsResultTitle": "決済注文の送信結果",
+  "closeAllPositionsStatusAccepted": "証券会社が受付（約定未確認）",
+  "closeAllPositionsStatusUnknown": "未確認。注文を確認してください",
+  "closeAllPositionsStatusNotSubmitted": "未送信",
+  "closeAllPositionsStatusRejected": "未送信 / 拒否",
+  "closeAllPositionsPreviewFailed": "証券会社の完全な決済プレビューを取得できませんでした。注文は送信されていません。",
+  "closeAllPositionsExecutionUnknown": "送信結果を確認できません。再送信せず、先に証券会社の注文を確認してください。",
+  "closeAllPositionsOrderLine": "{symbol} · {positionEffect} {side} {quantity} · {orderType} / {timeInForce}",
+  "@closeAllPositionsOrderLine": { "placeholders": { "symbol": { "type": "String" }, "positionEffect": { "type": "String" }, "side": { "type": "String" }, "quantity": { "type": "int" }, "orderType": { "type": "String" }, "timeInForce": { "type": "String" } } },
   "desktopDailyPnl": "日次損益",
   "desktopOrderPanel": "注文・成約",
   "desktopRefreshAll": "全データ更新",
@@ -144,6 +163,18 @@
   "desktopConnected": "接続済",
 
   "errorLoadFailed": "データを取得できませんでした",
+  "portfolioSnapshotSyncRunning": "バックグラウンドで同期中です。最新の保存済みスナップショットを表示しています",
+  "portfolioSnapshotSyncFailed": "同期に失敗しました。最新の保存済みスナップショットを表示しています",
+  "portfolioSnapshotSyncFailedAt": "同期に失敗しました。{time} 時点の最後に成功したスナップショットを表示しています",
+  "portfolioSnapshotNotSynced": "アカウントの初回同期を待っています",
+  "portfolioSnapshotUpdatedAt": "スナップショット更新日時: {time}",
+  "@portfolioSnapshotUpdatedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "errorRetry": "再試行",
   "btnConfirm": "確認",
   "btnCancel": "キャンセル"

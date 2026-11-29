@@ -8,8 +8,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,6 +47,35 @@ class RiskServiceTest {
     void limitAccountRejectsUntilScopeAuthorizationIsImplemented() {
         assertRejected(() -> riskService.limitAccount("account", 1L), ErrorCode.ACCESS_DENIED);
         verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void accountRiskStatusesBlockTradingExceptNormalAndMissingRows() {
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq("account")))
+                .thenReturn("NORMAL", "DISABLED", "LIMITED", "LIQUIDATED", "UNKNOWN");
+
+        assertThat(riskService.isAccountBlocked("account")).isFalse();
+        assertThat(riskService.isAccountBlocked("account")).isTrue();
+        assertThat(riskService.isAccountBlocked("account")).isTrue();
+        assertThat(riskService.isAccountBlocked("account")).isTrue();
+        assertThat(riskService.isAccountBlocked("account")).isTrue();
+    }
+
+    @Test
+    void missingRiskStatusRowIsTreatedAsNormal() {
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq("account")))
+                .thenThrow(new EmptyResultDataAccessException(1));
+
+        assertThat(riskService.isAccountBlocked("account")).isFalse();
+    }
+
+    @Test
+    void riskStoreFailurePropagatesSoTradeCannotFailOpen() {
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq("account")))
+                .thenThrow(new DataAccessResourceFailureException("risk store unavailable"));
+
+        assertThatThrownBy(() -> riskService.isAccountBlocked("account"))
+                .isInstanceOf(DataAccessResourceFailureException.class);
     }
 
     private void assertRejected(Runnable action, ErrorCode expectedCode) {

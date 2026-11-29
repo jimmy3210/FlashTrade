@@ -5,13 +5,15 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
@@ -53,7 +55,7 @@ public class BrokerAccountService {
     public List<BrokerAccountDto> listAccounts() {
         OptionalLong companyScope = tenantScopeService.currentCompanyScope();
         String sql = accountSelect(companyScope.isPresent())
-                + (companyScope.isPresent() ? "WHERE u.company_id = ? " : "")
+                + (companyScope.isPresent() ? "WHERE a.company_id = ? " : "")
                 + "ORDER BY a.id";
         if (companyScope.isPresent()) {
             return jdbc.query(sql, this::mapRow, companyScope.getAsLong());
@@ -65,7 +67,7 @@ public class BrokerAccountService {
         OptionalLong companyScope = tenantScopeService.currentCompanyScope();
         String sql = accountSelect(companyScope.isPresent())
                 + "WHERE a.id = ? "
-                + (companyScope.isPresent() ? "AND u.company_id = ?" : "");
+                + (companyScope.isPresent() ? "AND a.company_id = ?" : "");
         List<BrokerAccountDto> list = companyScope.isPresent()
                 ? jdbc.query(sql, this::mapRow, accountId, companyScope.getAsLong())
                 : jdbc.query(sql, this::mapRow, accountId);
@@ -75,24 +77,33 @@ public class BrokerAccountService {
         return list.get(0);
     }
 
+    public String revealAccountNumber(@NotNull Long accountId) {
+        tenantScopeService.requirePlatformAdmin();
+        return getAccount(accountId).getAccountNo();
+    }
+
     @Transactional
     public BrokerAccountDto createAccount(BrokerAccountRequest request) {
         tenantScopeService.requirePlatformAdmin();
         validateBrokerAccountRequest(request);
         Long brokerId = resolveBrokerId(request.getBrokerName());
-        validateUserId(request.getUserId());
-        validateDevAccountId(request.getDevAccountId(), brokerId);
+        validateCompanyId(request.getCompanyId());
+        validateDevAccountId(request.getDevAccountId(), brokerId, null);
 
         if (existsAccountForBrokerAndNumber(brokerId, request.getAccountNo())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "券商账户号已存在: " + request.getAccountNo());
+                    "券商账户号已存在");
         }
 
-        jdbc.update("INSERT INTO t_broker_account " +
-                        "(user_id, broker_id, account_no, account_type, status, dev_account_id, api_environment, created_at) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",
-                request.getUserId(), brokerId, request.getAccountNo(), request.getAccountType(),
-                request.getStatus(), request.getDevAccountId(), request.getApiEnvironment());
+        try {
+            jdbc.update("INSERT INTO t_broker_account " +
+                            "(company_id, broker_id, account_no, account_type, status, dev_account_id, api_environment, created_at) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",
+                    request.getCompanyId(), brokerId, request.getAccountNo(), request.getAccountType(),
+                    request.getStatus(), request.getDevAccountId(), request.getApiEnvironment());
+        } catch (DuplicateKeyException exception) {
+            throw duplicateAccountException();
+        }
         return getLatestAccountByBrokerAndNumber(brokerId, request.getAccountNo());
     }
 
@@ -101,19 +112,32 @@ public class BrokerAccountService {
         tenantScopeService.requirePlatformAdmin();
         validateBrokerAccountRequest(request);
         BrokerAccountDto existing = getAccount(accountId);
-        Long brokerId = resolveBrokerId(request.getBrokerName());
-        validateUserId(request.getUserId());
-        validateDevAccountId(request.getDevAccountId(), brokerId);
-
-        if (!existing.getAccountNo().equals(request.getAccountNo()) && existsAccountForBrokerAndNumber(brokerId, request.getAccountNo())) {
+        String existingAccountNo = existing.getAccountNo();
+        if (!existingAccountNo.equals(request.getAccountNo())
+                && !BrokerAccountDto.maskAccountNo(existingAccountNo).equals(request.getAccountNo())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "券商账户号为只读字段，不能修改");
+        }
+        if (request.getCompanyId() == null || !request.getCompanyId().equals(existing.getCompanyId())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "券商账户号已存在: " + request.getAccountNo());
+                    "账户所属公司创建后不可修改");
+        }
+        Long brokerId = resolveBrokerId(request.getBrokerName());
+        validateDevAccountId(request.getDevAccountId(), brokerId, existing.getDevAccountId());
+
+        if (!brokerId.equals(existing.getBrokerId())
+                && existsAccountForBrokerAndNumber(brokerId, existingAccountNo)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "券商账户号已存在");
         }
 
-        jdbc.update("UPDATE t_broker_account SET user_id = ?, broker_id = ?, account_no = ?, account_type = ?, " +
-                        "status = ?, dev_account_id = ?, api_environment = ? WHERE id = ?",
-                request.getUserId(), brokerId, request.getAccountNo(), request.getAccountType(),
-                request.getStatus(), request.getDevAccountId(), request.getApiEnvironment(), accountId);
+        try {
+            jdbc.update("UPDATE t_broker_account SET broker_id = ?, account_no = ?, account_type = ?, " +
+                            "status = ?, dev_account_id = ?, api_environment = ? WHERE id = ?",
+                    brokerId, existingAccountNo, request.getAccountType(), request.getStatus(),
+                    request.getDevAccountId(), request.getApiEnvironment(), accountId);
+        } catch (DuplicateKeyException exception) {
+            throw duplicateAccountException();
+        }
         return getAccount(accountId);
     }
 
@@ -132,16 +156,20 @@ public class BrokerAccountService {
      */
     public BrokerAccountDto getCurrentAccountForUser(@NotNull Long userId) {
         OptionalLong companyScope = tenantScopeService.currentCompanyScopeForUser(userId);
-        String sql = "SELECT a.id, u_bind.id AS user_id, u_bind.username, a.broker_id, " +
+        String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, " +
                      "b.broker_code, b.broker_name, " +
                      "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment, " +
-                     "u_bind.username AS current_binding_user " +
+                     "u_bind.username AS current_binding_user, " +
+                     "u_bind.id AS current_binding_user_id " +
                      "FROM t_broker_account a " +
-                     "JOIN users u_owner ON a.user_id = u_owner.id " +
-                     "JOIN users u_bind ON a.id = u_bind.current_broker_account_id " +
+                     "JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
+                     "JOIN users u_bind ON binding.user_id = u_bind.id " +
+                     "JOIN t_company c ON c.id = a.company_id AND c.is_active = 1 " +
                      "LEFT JOIN t_broker b ON a.broker_id = b.id " +
-                     "WHERE u_bind.id = ? AND u_owner.company_id = u_bind.company_id " +
-                     (companyScope.isPresent() ? "AND u_bind.company_id = ?" : "");
+                     "WHERE u_bind.id = ? AND u_bind.enabled = 1 AND a.company_id = u_bind.company_id " +
+                     "AND (SELECT COUNT(1) FROM t_user_broker_account_binding other_binding " +
+                     "WHERE other_binding.broker_account_id = a.id) = 1 " +
+                     (companyScope.isPresent() ? "AND a.company_id = ?" : "");
         List<BrokerAccountDto> list = companyScope.isPresent()
                 ? jdbc.query(sql, this::mapRow, userId, companyScope.getAsLong())
                 : jdbc.query(sql, this::mapRow, userId);
@@ -149,6 +177,44 @@ public class BrokerAccountService {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户未绑定券商账户: " + userId);
         }
         return list.get(0);
+    }
+
+    public List<BrokerAccountDto> getActiveBoundTastytradeAccountsForSync() {
+        String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, " +
+                     "b.broker_code, b.broker_name, a.account_no, a.account_type, a.status, " +
+                     "a.dev_account_id, a.api_environment, u_bind.username AS current_binding_user, " +
+                     "u_bind.id AS current_binding_user_id " +
+                     "FROM t_broker_account a " +
+                     "JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
+                     "JOIN users u_bind ON binding.user_id = u_bind.id " +
+                     "JOIN t_company c ON c.id = a.company_id AND c.is_active = 1 " +
+                     "JOIN t_broker b ON a.broker_id = b.id " +
+                     "WHERE b.broker_code = 'TASTYTRADE' AND a.status = 'ACTIVE' " +
+                     "AND u_bind.enabled = 1 AND a.company_id = u_bind.company_id " +
+                     "AND (SELECT COUNT(1) FROM t_user_broker_account_binding other_binding " +
+                     "WHERE other_binding.broker_account_id = a.id) = 1 " +
+                     "ORDER BY a.id";
+        return jdbc.query(sql, this::mapRow);
+    }
+
+    public Optional<BrokerAccountDto> findActiveBoundTastytradeAccountForSync(
+            Long userId, String accountNo) {
+            String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, " +
+                     "b.broker_code, b.broker_name, a.account_no, a.account_type, a.status, " +
+                     "a.dev_account_id, a.api_environment, u_bind.username AS current_binding_user, " +
+                     "u_bind.id AS current_binding_user_id " +
+                     "FROM t_broker_account a " +
+                     "JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
+                     "JOIN users u_bind ON binding.user_id = u_bind.id " +
+                         "JOIN t_company c ON c.id = a.company_id AND c.is_active = 1 " +
+                     "JOIN t_broker b ON a.broker_id = b.id " +
+                     "WHERE u_bind.id = ? AND a.account_no = ? " +
+                     "AND b.broker_code = 'TASTYTRADE' AND a.status = 'ACTIVE' " +
+                         "AND u_bind.enabled = 1 AND a.company_id = u_bind.company_id " +
+                     "AND (SELECT COUNT(1) FROM t_user_broker_account_binding other_binding " +
+                     "WHERE other_binding.broker_account_id = a.id) = 1";
+        List<BrokerAccountDto> list = jdbc.query(sql, this::mapRow, userId, accountNo);
+        return list.stream().findFirst();
     }
 
     public BrokerMode getTastytradeModeForAccount(String accountNo) {
@@ -167,12 +233,12 @@ public class BrokerAccountService {
 
     /**
      * 为用户切换或设置当前绑定的券商账户
-     * 同一个账户只能被一个用户绑定，自动解绑其他用户的绑定
+     * 同一个账户只能被一个用户绑定，已被其他用户绑定时拒绝切换
      */
     @Transactional
     public BrokerAccountDto setCurrentAccountForUser(@NotNull Long userId, @NotNull Long accountId) {
         tenantScopeService.requirePlatformAdmin();
-        validateUserId(userId);
+        validateBindableUserId(userId);
         BrokerAccountDto account = getAccount(accountId);
         requireTastytradeMode(account.getBrokerCode(), account.getApiEnvironment());
 
@@ -183,32 +249,86 @@ public class BrokerAccountService {
 
         Integer sameCompanyAccount = jdbc.queryForObject(
                 "SELECT COUNT(1) FROM t_broker_account a " +
-                        "JOIN users u_owner ON a.user_id = u_owner.id " +
                         "JOIN users u_target ON u_target.id = ? " +
-                        "WHERE a.id = ? AND u_owner.company_id IS NOT NULL " +
-                        "AND u_owner.company_id = u_target.company_id",
+                        "JOIN t_company c ON c.id = a.company_id AND c.is_active = 1 " +
+                        "WHERE a.id = ? AND a.company_id = u_target.company_id " +
+                        "AND u_target.enabled = 1",
                 Integer.class, userId, accountId);
         if (sameCompanyAccount == null || sameCompanyAccount == 0) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "券商账户与目标用户不属于同一公司");
         }
 
-        // 检查该账户是否已被其他用户绑定
+        // Check the account's unique current binding before replacing the target user's binding.
         List<Map<String, Object>> boundUsers = jdbc.queryForList(
-                "SELECT id FROM users WHERE current_broker_account_id = ? AND id != ?",
+                "SELECT user_id FROM t_user_broker_account_binding " +
+                        "WHERE broker_account_id = ? AND user_id != ?",
                 accountId, userId);
         if (!boundUsers.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "该券商账户已被其他用户绑定");
         }
 
-        // 解绑当前用户的旧账户
-        jdbc.update("UPDATE users SET current_broker_account_id = NULL WHERE id = ?", userId);
+        Long currentAccountId = currentBrokerAccountId(userId);
+        if (accountId.equals(currentAccountId)) {
+            return getAccount(accountId);
+        }
 
-        // 绑定新账户
-        jdbc.update("UPDATE users SET current_broker_account_id = ? WHERE id = ?", accountId, userId);
+        jdbc.update("DELETE FROM t_user_broker_account_binding WHERE user_id = ?", userId);
+        try {
+            jdbc.update(
+                    "INSERT INTO t_user_broker_account_binding (user_id, broker_account_id) VALUES (?, ?)",
+                    userId,
+                    accountId);
+        } catch (DuplicateKeyException exception) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "绑定关系已变化，请刷新后重试");
+        }
 
-        return account;
+        return getAccount(accountId);
+    }
+
+    @Transactional
+    public void unbindCurrentAccountForUser(@NotNull Long userId, @NotNull Long accountId) {
+        tenantScopeService.requirePlatformAdmin();
+
+        List<Map<String, Object>> users = jdbc.queryForList(
+                "SELECT id FROM users WHERE id = ?",
+                userId);
+        if (users.isEmpty()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在: " + userId);
+        }
+
+        Long currentAccountId = currentBrokerAccountId(userId);
+        if (currentAccountId == null) {
+            return;
+        }
+        if (!currentAccountId.equals(accountId)) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "用户当前绑定已变化，请刷新后重试");
+        }
+
+        int updated = jdbc.update(
+                "DELETE FROM t_user_broker_account_binding WHERE user_id = ? AND broker_account_id = ?",
+                userId, accountId);
+        if (updated != 1) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "用户当前绑定已变化，请刷新后重试");
+        }
+    }
+
+    private Long currentBrokerAccountId(Long userId) {
+        List<Map<String, Object>> bindings = jdbc.queryForList(
+                "SELECT broker_account_id FROM t_user_broker_account_binding WHERE user_id = ?",
+                userId);
+        if (bindings.isEmpty()) {
+            return null;
+        }
+        Object accountId = bindings.get(0).get("broker_account_id");
+        if (!(accountId instanceof Number number)) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "当前绑定记录无效");
+        }
+        return number.longValue();
     }
 
     private void validateBrokerAccountRequest(BrokerAccountRequest request) {
@@ -295,7 +415,8 @@ public class BrokerAccountService {
         }
         String normalized = brokerName.trim().toLowerCase(Locale.ROOT);
         List<Map<String, Object>> brokers = jdbc.queryForList(
-                "SELECT id FROM t_broker WHERE LOWER(broker_code) = ? OR LOWER(broker_name) = ? LIMIT 1",
+                "SELECT id FROM t_broker WHERE (LOWER(broker_code) = ? OR LOWER(broker_name) = ?) " +
+                        "AND is_active = 1 LIMIT 1",
                 normalized, normalized);
         if (brokers.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "未知的券商: " + brokerName);
@@ -303,17 +424,30 @@ public class BrokerAccountService {
         return ((Number) brokers.get(0).get("id")).longValue();
     }
 
-    private void validateUserId(Long userId) {
+    private void validateCompanyId(Long companyId) {
+        if (companyId == null) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "公司 ID 不能为空");
+        }
+        List<Map<String, Object>> companies = jdbc.queryForList(
+                "SELECT id FROM t_company WHERE id = ? AND is_active = 1",
+                companyId);
+        if (companies.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "所属公司不存在或未启用: " + companyId);
+        }
+    }
+
+    private void validateBindableUserId(Long userId) {
         if (userId == null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "用户 ID 不能为空");
         }
         List<Map<String, Object>> users = jdbc.queryForList(
                 "SELECT c.id AS active_company_id FROM users u " +
                 "LEFT JOIN t_company c ON c.id = u.company_id AND c.is_active = 1 " +
-                "WHERE u.id = ?",
+                "WHERE u.id = ? AND u.enabled = 1",
                 userId);
         if (users.isEmpty()) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在: " + userId);
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在或已停用: " + userId);
         }
         if (!(users.get(0).get("active_company_id") instanceof Number)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
@@ -321,15 +455,26 @@ public class BrokerAccountService {
         }
     }
 
-    private void validateDevAccountId(Long devAccountId, Long brokerId) {
+    private void validateDevAccountId(Long devAccountId, Long brokerId, Long existingDevAccountId) {
         if (devAccountId == null) {
             return;
         }
-        Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM t_broker_dev_account WHERE id = ? AND broker_id = ?", Integer.class, devAccountId, brokerId);
-        if (count == null || count == 0) {
+        boolean keepExistingInactiveAccount = devAccountId.equals(existingDevAccountId);
+        List<Map<String, Object>> accounts = jdbc.queryForList(
+                "SELECT is_active FROM t_broker_dev_account WHERE id = ? AND broker_id = ? FOR UPDATE",
+                devAccountId,
+                brokerId);
+        boolean active = !accounts.isEmpty() && isTruthy(accounts.get(0).get("is_active"));
+        if (accounts.isEmpty() || (!active && !keepExistingInactiveAccount)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "开发者账号不存在或不属于指定券商: " + devAccountId);
+                    "开发者账号不存在、未启用或不属于指定券商: " + devAccountId);
         }
+    }
+
+    private boolean isTruthy(Object value) {
+        return value instanceof Boolean booleanValue
+                ? booleanValue
+                : value instanceof Number number && number.intValue() != 0;
     }
 
     private boolean existsAccountForBrokerAndNumber(Long brokerId, String accountNo) {
@@ -339,14 +484,20 @@ public class BrokerAccountService {
         return count != null && count > 0;
     }
 
+    private BusinessException duplicateAccountException() {
+        return new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                "该券商账户号已存在");
+    }
+
     private BrokerAccountDto getLatestAccountByBrokerAndNumber(Long brokerId, String accountNo) {
-        String sql = "SELECT a.id, a.user_id, u.username, a.broker_id, b.broker_code, b.broker_name, " +
+        String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, b.broker_code, b.broker_name, " +
                      "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment, " +
-                     "u_bind.username AS current_binding_user " +
+                     "u_bind.username AS current_binding_user, u_bind.id AS current_binding_user_id " +
                      "FROM t_broker_account a " +
-                     "LEFT JOIN users u ON a.user_id = u.id " +
+                     "LEFT JOIN t_company c ON a.company_id = c.id " +
                      "LEFT JOIN t_broker b ON a.broker_id = b.id " +
-                     "LEFT JOIN users u_bind ON a.id = u_bind.current_broker_account_id " +
+                     "LEFT JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
+                     "LEFT JOIN users u_bind ON binding.user_id = u_bind.id " +
                      "WHERE a.broker_id = ? AND a.account_no = ? ORDER BY a.id DESC LIMIT 1";
         List<BrokerAccountDto> list = jdbc.query(sql, this::mapRow, brokerId, accountNo);
         if (list.isEmpty()) {
@@ -355,23 +506,24 @@ public class BrokerAccountService {
         return list.get(0);
     }
 
-    private String accountSelect(boolean restrictBindingToOwnerCompany) {
-        return "SELECT a.id, a.user_id, u.username, a.broker_id, b.broker_code, b.broker_name, " +
+    private String accountSelect(boolean restrictBindingToAccountCompany) {
+        return "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, b.broker_code, b.broker_name, " +
                "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment, " +
-               "u_bind.username AS current_binding_user " +
+               "u_bind.username AS current_binding_user, u_bind.id AS current_binding_user_id " +
                "FROM t_broker_account a " +
-               "LEFT JOIN users u ON a.user_id = u.id " +
+               "LEFT JOIN t_company c ON a.company_id = c.id " +
                "LEFT JOIN t_broker b ON a.broker_id = b.id " +
-               "LEFT JOIN users u_bind ON a.id = u_bind.current_broker_account_id " +
-               (restrictBindingToOwnerCompany ? "AND u_bind.company_id = u.company_id " : "");
+               "LEFT JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
+               "LEFT JOIN users u_bind ON binding.user_id = u_bind.id " +
+               (restrictBindingToAccountCompany ? "AND u_bind.company_id = a.company_id " : "");
     }
 
     @SuppressWarnings("unused")
     private BrokerAccountDto mapRow(ResultSet rs, int ignoredRowNum) throws SQLException {
         BrokerAccountDto dto = new BrokerAccountDto();
         dto.setId(rs.getLong("id"));
-        dto.setUserId(rs.getLong("user_id"));
-        dto.setUsername(rs.getString("username"));
+        dto.setCompanyId(rs.getLong("company_id"));
+        dto.setCompanyName(rs.getString("company_name"));
         dto.setBrokerId(rs.getLong("broker_id"));
         dto.setBrokerCode(rs.getString("broker_code"));
         dto.setBrokerName(rs.getString("broker_name"));
@@ -381,6 +533,7 @@ public class BrokerAccountService {
         dto.setDevAccountId(rs.getObject("dev_account_id") != null ? rs.getLong("dev_account_id") : null);
         dto.setApiEnvironment(rs.getString("api_environment"));
         dto.setCurrentBindingUsername(rs.getString("current_binding_user"));
+        dto.setCurrentBindingUserId(rs.getObject("current_binding_user_id", Long.class));
         return dto;
     }
 }

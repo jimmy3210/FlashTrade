@@ -1,4 +1,5 @@
 import axios, { type AxiosResponse } from 'axios'
+import { ref } from 'vue'
 
 const webAuthClient = axios.create({
     baseURL: '/',
@@ -16,6 +17,7 @@ const logoutPath = '/api/v1/auth/web/logout'
 
 let accessToken: string | null = null
 let refreshInFlight: Promise<string> | null = null
+export const currentSessionUsername = ref<string | null>(null)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null
@@ -58,12 +60,14 @@ export const setAccessToken = (token: string): void => {
 
 export const clearAccessToken = (): void => {
     accessToken = null
+    currentSessionUsername.value = null
 }
 
 export const loginWebSession = async (
     username: string,
     password: string
 ): Promise<void> => {
+    currentSessionUsername.value = null
     await ensureCsrfCookie()
     accessToken = getAccessTokenFromResponse(
         await webAuthClient.post(loginPath, { username, password })

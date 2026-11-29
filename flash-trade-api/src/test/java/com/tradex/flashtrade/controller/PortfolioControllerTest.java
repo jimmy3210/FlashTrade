@@ -2,6 +2,7 @@ package com.tradex.flashtrade.controller;
 
 import com.tradex.flashtrade.dto.portfolio.OrderResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
+import com.tradex.flashtrade.dto.portfolio.PortfolioSyncStatusResponse;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.exception.GlobalExceptionHandler;
@@ -10,6 +11,7 @@ import com.tradex.flashtrade.security.JwtTokenProvider;
 import com.tradex.flashtrade.security.UserDetailsServiceImpl;
 import com.tradex.flashtrade.service.PositionAggregatorService;
 import com.tradex.flashtrade.service.PortfolioService;
+import com.tradex.flashtrade.service.PortfolioSnapshotService;
 import com.tradex.flashtrade.service.TokenBlacklistService;
 import com.tradex.flashtrade.service.TradeExecutionService;
 import com.tradex.flashtrade.service.UserLookupService;
@@ -51,6 +53,8 @@ class PortfolioControllerTest {
     @MockitoBean
     private TradeExecutionService tradeExecutionService;
     @MockitoBean
+    private PortfolioSnapshotService portfolioSnapshotService;
+    @MockitoBean
     private UserLookupService userLookupService;
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
@@ -79,7 +83,7 @@ class PortfolioControllerTest {
                 .updatedAt(LocalDateTime.now())
                 .build();
 
-        when(tradeExecutionService.getLivePositions(anyString(), isNull(), isNull())).thenReturn(List.of(pos));
+        when(portfolioSnapshotService.getPositions(anyString(), isNull(), isNull())).thenReturn(List.of(pos));
 
         mockMvc.perform(get("/api/v1/portfolio/positions"))
                 .andExpect(status().isOk())
@@ -91,7 +95,7 @@ class PortfolioControllerTest {
     @Test
     @DisplayName("GET /api/portfolio/positions - 无持仓时返回空数组")
     void getPositions_emptyList() throws Exception {
-        when(tradeExecutionService.getLivePositions(anyString(), isNull(), isNull())).thenReturn(List.of());
+        when(portfolioSnapshotService.getPositions(anyString(), isNull(), isNull())).thenReturn(List.of());
 
         mockMvc.perform(get("/api/v1/portfolio/positions"))
                 .andExpect(status().isOk())
@@ -118,7 +122,7 @@ class PortfolioControllerTest {
                 .createdAt(LocalDateTime.now())
                 .build();
 
-        when(tradeExecutionService.getLiveOrders(anyString())).thenReturn(List.of(order));
+        when(portfolioSnapshotService.getOrders(anyString())).thenReturn(List.of(order));
 
         mockMvc.perform(get("/api/v1/orders"))
                 .andExpect(status().isOk())
@@ -135,12 +139,28 @@ class PortfolioControllerTest {
                 .side(OrderSide.BUY)
                 .status(OrderStatus.PENDING)
                 .build();
-        when(tradeExecutionService.getLiveOrders(anyString())).thenReturn(List.of(pendingOrder));
+        when(portfolioSnapshotService.getOrders(anyString())).thenReturn(List.of(pendingOrder));
 
         mockMvc.perform(get("/api/v1/orders").param("status", "PENDING"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].status").value("PENDING"));
 
-        verify(tradeExecutionService).getLiveOrders(anyString());
+        verify(portfolioSnapshotService).getOrders(anyString());
+    }
+
+    @Test
+    @DisplayName("GET /api/portfolio/sync-status - 返回订单与持仓快照状态")
+    void getSyncStatus_success() throws Exception {
+        when(portfolioSnapshotService.getSyncStatus(anyString())).thenReturn(
+                new PortfolioSyncStatusResponse(
+                        "TASTYTRADE",
+                        new PortfolioSyncStatusResponse.SyncState("SUCCESS", null, null, null),
+                        new PortfolioSyncStatusResponse.SyncState("RUNNING", null, null, null)));
+
+        mockMvc.perform(get("/api/v1/portfolio/sync-status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.brokerName").value("TASTYTRADE"))
+                .andExpect(jsonPath("$.data.orders.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.positions.status").value("RUNNING"));
     }
 }

@@ -83,6 +83,10 @@ public class Order {
     @Column(name = "broker_name", nullable = false, length = 50)
     private String brokerName;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "order_source", nullable = false, length = 20)
+    private OrderSource orderSource = OrderSource.FLASH_TRADE;
+
     @Column(name = "external_order_id", length = 100)
     private String externalOrderId;
 
@@ -133,7 +137,9 @@ public class Order {
 
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
+        }
         updatedAt = LocalDateTime.now();
     }
 
@@ -183,6 +189,9 @@ public class Order {
     public String getBrokerName() { return brokerName; }
     public void setBrokerName(String brokerName) { this.brokerName = brokerName; }
 
+    public OrderSource getOrderSource() { return orderSource; }
+    public void setOrderSource(OrderSource orderSource) { this.orderSource = orderSource; }
+
     public String getExternalOrderId() { return externalOrderId; }
     public void setExternalOrderId(String externalOrderId) { this.externalOrderId = externalOrderId; }
 
@@ -223,6 +232,7 @@ public class Order {
     public void setAdminActionTime(LocalDateTime adminActionTime) { this.adminActionTime = adminActionTime; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getFilledAt() { return filledAt; }
     public void setFilledAt(LocalDateTime filledAt) { this.filledAt = filledAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

@@ -8,8 +8,7 @@ import 'features/auth/presentation/login_screen.dart';
 import 'features/auth/presentation/logout_action.dart';
 import 'features/auth/presentation/splash_screen.dart';
 import 'features/desktop/desktop_dashboard.dart';
-import 'features/trade/presentation/quick_trade_prototype_screen.dart';
-import 'features/trade/presentation/quick_trade_screen.dart';
+import 'features/trade/presentation/quick_trade_workspace_screen.dart';
 import 'l10n/app_localizations.dart';
 
 // ─────────────────────────────────────────
@@ -30,13 +29,8 @@ final _router = GoRouter(
         ),
         GoRoute(
           path: '/home/quick-trade',
-          builder: (_, _) => const QuickTradeScreen(),
+          builder: (_, _) => const QuickTradeWorkspaceScreen(),
         ),
-        if (kDebugMode)
-          GoRoute(
-            path: '/home/quick-trade-prototype',
-            builder: (_, _) => const QuickTradePrototypeScreen(),
-          ),
       ],
     ),
   ],
@@ -297,17 +291,12 @@ class MainShell extends StatelessWidget {
   final Widget child;
 
   int get _currentIndex {
-    if (location == '/home/quick-trade-prototype') return 2;
     if (location.startsWith('/home/quick-trade')) return 1;
     return 0;
   }
 
   void _onTap(BuildContext context, int index) {
-    final routes = [
-      '/home/dashboard',
-      '/home/quick-trade',
-      if (kDebugMode) '/home/quick-trade-prototype',
-    ];
+    final routes = ['/home/dashboard', '/home/quick-trade'];
     context.go(routes[index]);
   }
 
@@ -325,12 +314,6 @@ class MainShell extends StatelessWidget {
         activeIcon: Icons.bolt,
         label: '快速交易',
       ),
-      if (kDebugMode)
-        const _NavDestination(
-          icon: Icons.dashboard_customize_outlined,
-          activeIcon: Icons.dashboard_customize,
-          label: 'UI 原型',
-        ),
     ];
 
     return LayoutBuilder(
@@ -418,19 +401,6 @@ class _DesktopShell extends ConsumerWidget {
                             onTap: () =>
                                 GoRouter.of(context).go('/home/quick-trade'),
                           ),
-                          if (kDebugMode) ...[
-                            const SizedBox(height: 12),
-                            _DesktopNavButton(
-                              icon: Icons.dashboard_customize_outlined,
-                              label: 'UI 原型',
-                              active: _isSelected(
-                                '/home/quick-trade-prototype',
-                              ),
-                              onTap: () => GoRouter.of(
-                                context,
-                              ).go('/home/quick-trade-prototype'),
-                            ),
-                          ],
                         ],
                       ),
                       InkWell(
@@ -489,21 +459,29 @@ class _DesktopWindowHeader extends StatelessWidget {
         ),
         child: Row(
           children: [
-            SizedBox(
-              width: 24,
-              height: 24,
-              child: Image.asset(
-                'assets/icons/ft_icon.png',
-                fit: BoxFit.contain,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              l10n.appName,
-              style: const TextStyle(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
+            Listener(
+              onPointerDown: (_) => windowManager.startDragging(),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: Image.asset(
+                      'assets/icons/ft_icon.png',
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    l10n.appName,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 15),
@@ -534,14 +512,30 @@ class _DesktopWindowHeader extends StatelessWidget {
                 ),
               ),
             ),
-            const Spacer(),
-            _HeaderStatus(label: l10n.desktopMarket, value: '—'),
-            const _HeaderStatusDivider(),
-            _HeaderStatus(label: l10n.desktopBuyingPower, value: '—'),
-            const _HeaderStatusDivider(),
-            _HeaderStatus(label: l10n.desktopCash, value: '—'),
+            Expanded(
+              child: Listener(
+                key: const Key('desktop-window-drag-area'),
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (_) => windowManager.startDragging(),
+                child: const SizedBox.expand(),
+              ),
+            ),
+            Listener(
+              onPointerDown: (_) => windowManager.startDragging(),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _HeaderStatus(label: l10n.desktopMarket, value: '—'),
+                  const _HeaderStatusDivider(),
+                  _HeaderStatus(label: l10n.desktopBuyingPower, value: '—'),
+                  const _HeaderStatusDivider(),
+                  _HeaderStatus(label: l10n.desktopCash, value: '—'),
+                ],
+              ),
+            ),
             Flexible(
               child: Listener(
+                behavior: HitTestBehavior.opaque,
                 onPointerDown: (_) => windowManager.startDragging(),
                 child: const SizedBox(width: 200, height: 48),
               ),

@@ -172,16 +172,30 @@ public class TastytradeRestClient {
     }
 
     public TastytradeOrdersResponse getOrders(String accountNumber, BrokerMode mode) {
-        String path = "/accounts/" + accountNumber + "/orders";
-        List<TastytradeOrder> orders = new ArrayList<>();
-        int pageOffset = 0;
-        int totalPages = -1;
         int lookbackDays = props.getOrderHistoryLookbackDays();
         if (lookbackDays < 1 || lookbackDays > MAX_ORDER_HISTORY_LOOKBACK_DAYS) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "Tastytrade order history lookback must be between 1 and 3650 days");
         }
         LocalDate startDate = LocalDate.now(ZoneId.of("America/New_York")).minusDays(lookbackDays);
+        return getOrdersSince(accountNumber, startDate, mode);
+    }
+
+    public TastytradeOrdersResponse getOrdersSince(
+            String accountNumber, LocalDate requestedStartDate, BrokerMode mode) {
+        if (requestedStartDate == null) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Tastytrade order history start date is required");
+        }
+        LocalDate today = LocalDate.now(ZoneId.of("America/New_York"));
+        LocalDate earliestSupportedDate = today.minusDays(MAX_ORDER_HISTORY_LOOKBACK_DAYS);
+        LocalDate startDate = requestedStartDate.isBefore(earliestSupportedDate)
+                ? earliestSupportedDate
+                : requestedStartDate.isAfter(today) ? today : requestedStartDate;
+        String path = "/accounts/" + accountNumber + "/orders";
+        List<TastytradeOrder> orders = new ArrayList<>();
+        int pageOffset = 0;
+        int totalPages = -1;
         while (true) {
             if (pageOffset >= MAX_ORDER_PAGES) {
                 throw new BrokerApiException(BROKER, 502,

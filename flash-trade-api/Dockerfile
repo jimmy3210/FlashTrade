@@ -1,26 +1,24 @@
 # =============================================================
 # FlashTradeAPI — マルチステージ Dockerfile
 # ステージ1: Maven ビルド
-# ステージ2: 軽量 Alpine JRE ランタイム（非 root ユーザー）
+# ステージ2: Java 21 JRE ランタイム（非 root ユーザー）
 # =============================================================
 
 # ---- ステージ 1: ビルド ----
-FROM mcr.microsoft.com/openjdk/jdk:21-ubuntu AS builder
-
-RUN apt-get update && apt-get install -y maven && rm -rf /var/lib/apt/lists/*
+FROM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS builder
 WORKDIR /build
 
 # 依存関係キャッシュのために pom.xml を先にコピー
 COPY pom.xml .
-RUN mvn dependency:go-offline -q
+RUN --mount=type=cache,id=flashtrade-maven,target=/root/.m2,sharing=locked mvn dependency:go-offline -q
 
 # ソースコピー & ビルド（テストはスキップ）
 COPY src ./src
 # Run Maven in non-quiet, batch mode and show errors to make build failures visible in Docker logs
-RUN mvn -e -B package -DskipTests
+RUN --mount=type=cache,id=flashtrade-maven,target=/root/.m2,sharing=locked mvn -e -B package -DskipTests
 
 # ---- ステージ 2: ランタイム ----
-FROM mcr.microsoft.com/openjdk/jdk:21-ubuntu
+FROM eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d
 
 # セキュリティ: 非 root ユーザーでアプリを実行
 RUN groupadd -r appgroup && useradd -r -g appgroup appuser

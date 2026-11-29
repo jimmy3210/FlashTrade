@@ -33,7 +33,7 @@
               v-for="account in accounts"
               :key="account.id"
               :label="accountLabel(account)"
-              :value="account.accountNo"
+              :value="String(account.id)"
             />
           </el-select>
         </el-form-item>
@@ -41,9 +41,10 @@
 
       <template v-if="selectedAccount && !accountsError">
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="用户">{{ selectedAccount.username || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="所属公司">{{ selectedAccount.companyName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="当前绑定用户">{{ selectedAccount.currentBindingUsername || '未绑定' }}</el-descriptions-item>
           <el-descriptions-item label="券商">{{ selectedAccount.brokerName || selectedAccount.brokerCode || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="账户">{{ maskAccount(selectedAccount.accountNo) }}</el-descriptions-item>
+          <el-descriptions-item label="账户">{{ selectedAccount.accountNo }}</el-descriptions-item>
           <el-descriptions-item label="API 环境">
             <el-tag :type="selectedAccount.apiEnvironment === 'SANDBOX' ? 'success' : 'warning'">
               {{ selectedAccount.apiEnvironment || '未知' }}
@@ -123,8 +124,10 @@ import request from '@/utils/request'
 
 interface BrokerAccount {
   id: number
-  userId: number
-  username: string | null
+  companyId: number
+  companyName?: string | null
+  currentBindingUserId?: number | null
+  currentBindingUsername?: string | null
   brokerName: string | null
   brokerCode: string | null
   accountNo: string
@@ -148,7 +151,7 @@ let statusRequestId = 0
 let accountsRequestId = 0
 
 const selectedAccount = computed(
-  () => accounts.value.find(account => account.accountNo === selectedAccountId.value) ?? null
+  () => accounts.value.find(account => String(account.id) === selectedAccountId.value) ?? null
 )
 
 const errorMessage = (error: unknown, fallback: string) => {
@@ -161,10 +164,7 @@ const errorMessage = (error: unknown, fallback: string) => {
 }
 
 const accountLabel = (account: BrokerAccount) =>
-  `${account.username || `用户 ${account.userId}`} · ${account.brokerName || account.brokerCode || '券商'} · ${maskAccount(account.accountNo)} · ${account.apiEnvironment || '未知环境'}`
-
-const maskAccount = (accountNo: string) =>
-  accountNo.length <= 4 ? '••••' : `${'•'.repeat(Math.min(accountNo.length - 4, 8))}${accountNo.slice(-4)}`
+  `${account.currentBindingUsername || '未绑定'} · ${account.companyName || `公司 ${account.companyId}`} · ${account.brokerName || account.brokerCode || '券商'} · ${account.accountNo} · ${account.apiEnvironment || '未知环境'}`
 
 const statusLabel = (status: string) => ({
   NORMAL: '正常',
@@ -189,7 +189,14 @@ const loadAccounts = async () => {
     if (!Array.isArray(result)) throw new Error('服务器返回的账户列表格式无效')
     if (result.some(account => !account
         || !Number.isSafeInteger(account.id)
-        || !Number.isSafeInteger(account.userId)
+        || account.id <= 0
+        || !Number.isSafeInteger(account.companyId)
+        || account.companyId <= 0
+        || (account.currentBindingUserId != null
+          && (!Number.isSafeInteger(account.currentBindingUserId) || account.currentBindingUserId <= 0))
+        || (account.companyName != null && typeof account.companyName !== 'string')
+        || (account.currentBindingUsername != null
+          && typeof account.currentBindingUsername !== 'string')
         || typeof account.accountNo !== 'string'
         || !account.accountNo
         || typeof account.status !== 'string'
@@ -199,8 +206,8 @@ const loadAccounts = async () => {
 
     if (requestId === accountsRequestId) {
       accounts.value = result.filter(account => account.status === 'ACTIVE')
-      if (!accounts.value.some(account => account.accountNo === selectedAccountId.value)) {
-        selectedAccountId.value = accounts.value[0]?.accountNo ?? ''
+      if (!accounts.value.some(account => String(account.id) === selectedAccountId.value)) {
+        selectedAccountId.value = accounts.value[0] ? String(accounts.value[0].id) : ''
         riskStatus.value = ''
         if (selectedAccountId.value) await loadStatus()
       }

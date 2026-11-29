@@ -235,7 +235,8 @@ Tastytrade 没有公布这些 REST 订单端点的固定每秒/每端点配额�
 ## FlashTrade Adapter 当前接入
 
 - 股票下单、Dry Run、撤单、单笔订单状态查询、改单和复杂订单提交/撤销已接入 Adapter。
-- FlashTrade 的单笔订单请求必须提供 `side`（`BUY`/`SELL`）和 `positionEffect`（`OPEN`/`CLOSE`）；映射为 `BUY+OPEN` → `Buy to Open`、`BUY+CLOSE` → `Buy to Close`、`SELL+OPEN` → `Sell to Open`、`SELL+CLOSE` → `Sell to Close`。系统不根据本地或缓存持仓猜测开平仓。
+- `POST /api/v1/trade/order` 必须提供 `side`（`BUY`/`SELL`）；省略 `positionEffect` 时，后端读取当前券商持仓，以多仓为正、空仓为负推断开平。反向订单不超过现有持仓时按 `CLOSE` 提交；超过时拆为 `CLOSE` 和剩余数量的 `OPEN`，先提交平仓单，收到券商受理后再提交开仓单。受理不代表成交，期间仓位可能暂时偏离预期；第一笔失败或结果未确认时不会提交第二笔。旧 API 客户端仍可显式传 `positionEffect`。
+- 动作映射为 `BUY+OPEN` → `Buy to Open`、`BUY+CLOSE` → `Buy to Close`、`SELL+OPEN` → `Sell to Open`、`SELL+CLOSE` → `Sell to Close`。自动推断使用券商实时持仓，不使用本地或客户端缓存；持仓/订单读取无效或存在同标的未完成订单时安全拒绝下单。
 - 订单动作会在服务端按券商 Adapter 能力校验；未声明支持的动作在执行 Dry Run/下单前拒绝，不会调用券商。当前 Tastytrade Adapter 声明支持上述四种动作；其他 Adapter 在完成对应映射和验证前保持拒绝。
 - Tastytrade Dry Run 仍会检查具体账户的权限、购买力、持仓及订单数量限制；预检拒绝时不会提交真实订单。开空仓须由账户本身具备相应交易权限。
 - Tastytrade 下单必须提供客户端生成的 `clientOrderId`；同一订单意图在结果未确认时重试须复用原 ID，编辑订单意图后须使用新 ID。

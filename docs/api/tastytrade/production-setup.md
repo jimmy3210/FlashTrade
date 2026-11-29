@@ -116,7 +116,7 @@ Sandbox 账户环境不通过全局券商配置切换。`sandbox` profile 会限
 | 账户所有者 | 在 Production 建 OAuth 应用并创建 personal Grant；确认该账户属于 Grant 持有人 |
 | 运维 | 将 Client Secret/Refresh Token 写入服务器 Secret 文件；用 `prod` profile、Production URL 部署 API；先保持券商模式 `MOCK` |
 | 运维 | 经过审批后将 `PRODUCTION` 纳入部署准入，并确认 Production Secret 可用 |
-| `SUPER_ADMIN` | 从 Production Grant 发现账户，在 FlashTrade 创建 `LIVE` 本地账户并绑定给正确的账户所有者/公司 |
+| `SUPER_ADMIN` | 从 Production Grant 发现账户，在 FlashTrade 按正确公司创建 `LIVE` 本地账户，再通过“用户账户绑定”页面绑定给获授权用户 |
 | 账户所有者 / 验收人 | 做只读验证并记录 Go/No-Go；真实下单另行审批 |
 
 Client Secret/Refresh Token 不在管理界面输入或回显，只由运维通过服务器 Secret 管理。FlashTrade 后台配置的是**运行模式和本地账户映射**，不是 Tastytrade OAuth 凭证。
@@ -187,11 +187,11 @@ chmod 600 secrets/*.txt
 
    这是单次 Compose 命令示例；若未在部署环境持久配置此变量，每次重建 API 都必须再次显式传入。
 2. 使用 `SUPER_ADMIN` 调用 `GET /admin/broker-accounts/discover/tastytrade?apiEnvironment=LIVE`，确认只返回 Production Grant 持有人可访问的账户。账户发现是只读操作，不会自动创建或绑定。
-3. 确认账户所有者对应的 FlashTrade `userId` 和公司 Scope，然后由 `SUPER_ADMIN` 通过管理端 `POST /admin/broker-accounts` 创建本地账户：
+3. 确认账户所属的 FlashTrade 公司，然后由 `SUPER_ADMIN` 通过管理端 `POST /admin/broker-accounts` 创建本地账户。此步骤只创建公司范围内的账户记录，不绑定用户：
 
    ```json
    {
-     "userId": 123,
+     "companyId": 456,
      "brokerName": "TASTYTRADE",
      "accountNo": "<Production account number>",
      "accountType": "<CASH or MARGIN, matching the discovered account>",
@@ -200,8 +200,8 @@ chmod 600 secrets/*.txt
    }
    ```
 
-   使用创建响应中的本地账户 `id`，调用 `POST /admin/broker-accounts/user/{userId}/bind/{accountId}` 完成绑定。券商的 `accountNo` 与 FlashTrade 的本地账户 `id` 是不同字段，不要互换；账户号只通过受控管理端提交，不写进工单或日志。
-4. 用账户所有者的登录身份执行只读验收，按 4.4 的清单检查。发现、创建、绑定券商账户需要 `SUPER_ADMIN`。每次请求仍由后端校验部署准入、账户环境和相应凭证。
+   确认账户持有人对应的交易用户属于同一公司后，在“用户账户绑定”页面选择用户并绑定此账户；这是唯一创建当前绑定的入口。券商的 `accountNo` 与 FlashTrade 的本地账户 `id` 是不同字段，不要互换；账户号只通过受控管理端提交，不写进工单或日志。
+4. 用已绑定用户的登录身份执行只读验收，按 4.4 的清单检查。账户发现、创建和绑定需要 `SUPER_ADMIN`。每次请求仍由后端校验部署准入、公司 Scope、账户环境和相应凭证。
 
 ### 4.4 只读验收与真实交易边界
 
@@ -214,7 +214,7 @@ chmod 600 secrets/*.txt
 
 确认资源归属、数据映射、分页、错误状态与审计记录。401 检查 Production Grant/Secret 和 URL；403 检查账户归属及 `read`/`trade` Scope，不得绕过授权；429 按退避策略处理。DXLink Stream 在完成独立验收前保持关闭。
 
-完成标准：Production 准入包含 `PRODUCTION`；本地账户环境为 `LIVE` 且绑定到授权的账户所有者和正确 Scope；只读接口按预期返回该账户数据；OAuth 刷新通过；日志和工单未泄露凭证或完整账户号。管理端的全局运行配置不是账户级环境的验收依据。
+完成标准：Production 准入包含 `PRODUCTION`；本地账户环境为 `LIVE`、归属正确公司且仅通过绑定页绑定给获授权用户；只读接口按预期返回该账户数据；OAuth 刷新通过；日志和工单未泄露凭证或完整账户号。管理端的全局运行配置不是账户级环境的验收依据。
 
 **Production 配置完成不代表已经验证真实交易。真实下单不是本 Runbook 的自动验收步骤。**只有账户所有者明确授权，且风控、审计、告警、人工复核及未知结果处置流程已验证后，才能另立变更审批。订单超时、断网或 5xx 导致结果未知时，先查订单状态，不得盲目重放。
 

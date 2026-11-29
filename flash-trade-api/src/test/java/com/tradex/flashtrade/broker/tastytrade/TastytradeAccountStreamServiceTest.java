@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
@@ -15,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.config.BrokerSyncProperties;
 import com.tradex.flashtrade.config.BrokerSyncProperties.AccountMapping;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.service.BrokerConfigService;
 import com.tradex.flashtrade.service.BrokerAccountService;
 import com.tradex.flashtrade.service.BrokerService;
@@ -119,6 +121,51 @@ class TastytradeAccountStreamServiceTest {
             verify(brokerService, timeout(3000))
                     .evictAccountCache("TASTYTRADE", "sandbox-account");
             verify(brokerSyncService, timeout(3000)).syncAccount(mapping);
+        } finally {
+            service.stop();
+        }
+    }
+
+    @Test
+    void boundAccountNotificationUsesDatabaseMapping() throws Exception {
+        BrokerSyncProperties syncProperties = new BrokerSyncProperties();
+        syncProperties.setEnabled(true);
+        BrokerAccountDto account = new BrokerAccountDto();
+        account.setId(101L);
+        account.setCurrentBindingUserId(12L);
+        account.setAccountNo("bound-account");
+        account.setBrokerCode("TASTYTRADE");
+
+        BrokerConfigService configService = mock(BrokerConfigService.class);
+        BrokerAccountService accountService = mock(BrokerAccountService.class);
+        when(accountService.getActiveBoundTastytradeAccountsForSync())
+                .thenReturn(List.of(account));
+        when(accountService.getTastytradeModeForAccount("bound-account"))
+                .thenReturn(BrokerMode.SANDBOX);
+        BrokerService brokerService = mock(BrokerService.class);
+        BrokerSyncService brokerSyncService = mock(BrokerSyncService.class);
+        TastytradeAccountStreamService service = new TastytradeAccountStreamService(
+                mock(TastytradeTokenService.class),
+                new com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties(),
+                syncProperties,
+                configService,
+                brokerService,
+                brokerSyncService,
+                new ObjectMapper(),
+                accountService,
+                true);
+        try {
+            assertTrue(service.isEnabled());
+            service.handleNotification(new ObjectMapper().readTree("""
+                    {"type":"Order","data":{"account-number":"bound-account","status":"Filled"}}
+                    """));
+
+            verify(brokerService, timeout(3000))
+                    .evictAccountCache("TASTYTRADE", "bound-account");
+            verify(brokerSyncService, timeout(3000)).syncAccount(
+                    org.mockito.ArgumentMatchers.argThat(mapping ->
+                            mapping.getUserId().equals(12L)
+                                    && mapping.getBrokerAccountId().equals(101L)));
         } finally {
             service.stop();
         }

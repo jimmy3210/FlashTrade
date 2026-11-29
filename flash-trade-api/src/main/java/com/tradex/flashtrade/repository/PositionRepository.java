@@ -12,6 +12,9 @@ public interface PositionRepository extends JpaRepository<Position, Long> {
 
     List<Position> findByUserIdAndAccountId(Long userId, String accountId);
 
+    List<Position> findByUserIdAndAccountIdAndBrokerNameOrderBySymbolAsc(
+            Long userId, String accountId, String brokerName);
+
     Optional<Position> findByUserIdAndAccountIdAndSymbolAndBrokerName(
             Long userId, String accountId, String symbol, String brokerName);
 
@@ -20,4 +23,9 @@ public interface PositionRepository extends JpaRepository<Position, Long> {
     List<Position> findByUserIdAndAccountIdAndSymbolOrderBySymbolAsc(Long userId, String accountId, String symbol);
 
     List<Position> findByAccountId(String accountId);
+
+    long deleteByUserIdAndAccountIdAndBrokerName(Long userId, String accountId, String brokerName);
+
+    long deleteByUserIdAndAccountIdAndBrokerNameAndSymbolNotIn(
+            Long userId, String accountId, String brokerName, List<String> symbols);
 }

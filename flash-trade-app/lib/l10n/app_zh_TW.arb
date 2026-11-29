@@ -95,6 +95,25 @@
 
   "desktopAssetOverview": "資產概覽",
   "desktopPositions": "持倉",
+  "closeAllPositionsButton": "一鍵平倉",
+  "closeAllPositionsPreviewTitle": "確認平倉計畫",
+  "closeAllPositionsWarning": "以下計畫依據券商目前持倉，確認後將以市價 DAY 逐筆提交。券商受理不代表已成交；若結果未確認，請先核對訂單，勿重複提交。",
+  "closeAllPositionsConfirm": "確認提交 {count} 筆平倉訂單",
+  "@closeAllPositionsConfirm": { "placeholders": { "count": { "type": "int" } } },
+  "closeAllPositionsCancel": "取消",
+  "closeAllPositionsDismiss": "關閉",
+  "closeAllPositionsEffectClose": "平倉",
+  "closeAllPositionsEmpty": "券商目前沒有可平倉持倉",
+  "closeAllPositionsLoading": "處理中…",
+  "closeAllPositionsResultTitle": "平倉訂單提交結果",
+  "closeAllPositionsStatusAccepted": "券商已受理（未確認成交）",
+  "closeAllPositionsStatusUnknown": "結果未確認，請核對訂單",
+  "closeAllPositionsStatusNotSubmitted": "未提交",
+  "closeAllPositionsStatusRejected": "未提交/已拒絕",
+  "closeAllPositionsPreviewFailed": "無法取得完整的券商平倉預覽，未提交訂單。",
+  "closeAllPositionsExecutionUnknown": "提交結果未確認。請先核對券商訂單，不要重複提交。",
+  "closeAllPositionsOrderLine": "{symbol} · {positionEffect} {side} {quantity} · {orderType} / {timeInForce}",
+  "@closeAllPositionsOrderLine": { "placeholders": { "symbol": { "type": "String" }, "positionEffect": { "type": "String" }, "side": { "type": "String" }, "quantity": { "type": "int" }, "orderType": { "type": "String" }, "timeInForce": { "type": "String" } } },
   "desktopDailyPnl": "每日損益",
   "desktopOrderPanel": "委託/成交",
   "desktopRefreshAll": "重新整理全部資料",
@@ -142,6 +161,18 @@
   "desktopConnected": "已連接",
 
   "errorLoadFailed": "資料載入失敗",
+  "portfolioSnapshotSyncRunning": "背景同步中；目前顯示最近一次儲存的快照",
+  "portfolioSnapshotSyncFailed": "同步失敗；目前顯示最近一次儲存的快照",
+  "portfolioSnapshotSyncFailedAt": "同步失敗；目前顯示最近成功快照（{time}）",
+  "portfolioSnapshotNotSynced": "正在等待帳戶首次同步",
+  "portfolioSnapshotUpdatedAt": "快照更新時間：{time}",
+  "@portfolioSnapshotUpdatedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "errorRetry": "重試",
   "btnConfirm": "確認",
   "btnCancel": "取消"

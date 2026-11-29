@@ -64,10 +64,25 @@ void main() {
                   externalOrderId: 'test-order-1',
                   symbol: 'AAPL',
                   side: 'BUY',
+                  positionEffect: 'OPEN',
                   orderType: 'LIMIT',
+                  timeInForce: 'DAY',
+                  brokerName: 'TASTYTRADE',
                   quantity: 10,
                   price: 195.30,
                   status: 'PENDING',
+                  createdAt: '2026-11-21T00:00:00',
+                ),
+                OrderResponse(
+                  id: 'test-order-2',
+                  externalOrderId: 'test-order-2',
+                  symbol: 'TSLA',
+                  side: 'SELL',
+                  positionEffect: 'OPEN',
+                  orderType: 'MARKET',
+                  brokerName: 'TASTYTRADE',
+                  quantity: 1,
+                  status: 'UNKNOWN',
                   createdAt: '2026-11-21T00:00:00',
                 ),
               ],
@@ -89,8 +104,8 @@ void main() {
       expect(find.text('快速下单'), findsOneWidget);
       expect(find.text('买入参考价'), findsOneWidget);
       expect(find.text('卖出参考价'), findsOneWidget);
-      expect(find.text('开仓'), findsOneWidget);
-      expect(find.text('平仓'), findsOneWidget);
+      expect(find.text('开仓'), findsNothing);
+      expect(find.text('平仓'), findsNothing);
       expect(find.text('搜索股票代码'), findsOneWidget);
       expect(find.text('持仓一览'), findsOneWidget);
       expect(find.text('股票代码'), findsWidgets);
@@ -109,6 +124,9 @@ void main() {
       expect(find.text('已成交'), findsOneWidget);
       expect(find.text('方向'), findsWidgets);
       expect(find.text('状态'), findsWidgets);
+      expect(find.byTooltip('改单'), findsOneWidget);
+      expect(find.byTooltip('取消订单'), findsOneWidget);
+      expect(find.byTooltip('核对状态'), findsOneWidget);
       expect(find.text('实时交易面板'), findsNothing);
       expect(find.text('账户摘要'), findsNothing);
     },

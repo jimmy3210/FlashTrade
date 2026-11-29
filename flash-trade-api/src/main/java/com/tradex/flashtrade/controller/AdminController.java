@@ -33,9 +33,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * <ul>
  *   <li>GET /admin/positions — 返回全部用户仓位（按角色 Scope 过滤，当前 MVP 不过滤）</li>
  *   <li>GET /admin/users — 基础用户列表</li>
- *   <li>GET /admin/logs/api — API 调用日志</li>
- *   <li>GET /admin/logs/operations — 操作日志</li>
- *   <li>GET /admin/logs/login — 登录日志</li>
  * </ul>
  *
  * <p>所有接口均需 ROLE_ADMIN 权限。
@@ -103,60 +100,6 @@ public class AdminController {
                  ORDER BY id
                 """;
         return ResponseEntity.ok(ApiResponse.success(jdbc.queryForList(sql)));
-    }
-
-    // -------------------------------------------------------------------------
-    // 日志查询
-    // -------------------------------------------------------------------------
-
-    @GetMapping("/logs/api")
-    @Operation(summary = "API 调用日志", description = "查询 t_api_log，支持按 broker / status 过滤，按时间倒序")
-    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getApiLogs(
-            @RequestParam(required = false) String broker,
-            @RequestParam(defaultValue = "100") int limit) {
-
-        String sql = broker != null
-                ? "SELECT * FROM t_api_log WHERE broker = ? ORDER BY created_at DESC LIMIT ?"
-                : "SELECT * FROM t_api_log ORDER BY created_at DESC LIMIT ?";
-
-        List<Map<String, Object>> rows = broker != null
-                ? jdbc.queryForList(sql, broker, limit)
-                : jdbc.queryForList(sql, limit);
-
-        return ResponseEntity.ok(ApiResponse.success(rows));
-    }
-
-    @GetMapping("/logs/operations")
-    @Operation(summary = "操作日志", description = "查询 t_operation_log，按时间倒序")
-    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getOperationLogs(
-            @RequestParam(defaultValue = "100") int limit) {
-        String sql = "SELECT * FROM t_operation_log ORDER BY created_at DESC LIMIT ?";
-        return ResponseEntity.ok(ApiResponse.success(jdbc.queryForList(sql, limit)));
-    }
-
-    @GetMapping("/logs/login")
-    @Operation(summary = "登录日志", description = "查询 t_login_log，支持按 login_result 过滤")
-    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getLoginLogs(
-            @RequestParam(required = false) String result,
-            @RequestParam(defaultValue = "100") int limit) {
-
-        String sql = result != null
-                ? "SELECT * FROM t_login_log WHERE login_result = ? ORDER BY created_at DESC LIMIT ?"
-                : "SELECT * FROM t_login_log ORDER BY created_at DESC LIMIT ?";
-
-        List<Map<String, Object>> rows = result != null
-                ? jdbc.queryForList(sql, result, limit)
-                : jdbc.queryForList(sql, limit);
-
-        return ResponseEntity.ok(ApiResponse.success(rows));
-    }
-
-    @GetMapping("/logs/errors")
-    @Operation(summary = "错误日志", description = "查询 t_error_log，按时间倒序")
-    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getErrorLogs(
-            @RequestParam(defaultValue = "100") int limit) {
-        String sql = "SELECT * FROM t_error_log ORDER BY created_at DESC LIMIT ?";
-        return ResponseEntity.ok(ApiResponse.success(jdbc.queryForList(sql, limit)));
     }
 
     @GetMapping("/brokers/configs")

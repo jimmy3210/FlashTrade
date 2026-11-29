@@ -117,7 +117,7 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
         }
 
         Long brokerId = findTestBrokerId();
-        Long accountId = ensureMockAccount(user.getId(), brokerId);
+        Long accountId = ensureMockAccount(companyId, brokerId);
         ensureCurrentAccountBinding(user.getId(), accountId, normalizedUsername);
         log.info("Local frontend test data is ready: company, trader and MOCK broker account");
     }
@@ -162,15 +162,15 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
         return numberValue(brokers.get(0).get("id"), "broker id");
     }
 
-    private Long ensureMockAccount(Long userId, Long brokerId) {
+    private Long ensureMockAccount(Long companyId, Long brokerId) {
         List<Map<String, Object>> accounts = findTestAccounts(brokerId);
         boolean created = accounts.isEmpty();
         if (created) {
             jdbc.update(
                     "INSERT INTO t_broker_account " +
-                    "(user_id, broker_id, account_no, account_type, status, dev_account_id, api_environment, created_at) " +
+                    "(company_id, broker_id, account_no, account_type, status, dev_account_id, api_environment, created_at) " +
                     "VALUES (?, ?, ?, 'CASH', 'ACTIVE', NULL, 'MOCK', NOW())",
-                    userId, brokerId, ACCOUNT_NO);
+                    companyId, brokerId, ACCOUNT_NO);
             accounts = findTestAccounts(brokerId);
         }
         if (accounts.size() != 1) {
@@ -179,10 +179,10 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
 
         Map<String, Object> account = accounts.get(0);
         Long accountId = numberValue(account.get("id"), "broker account id");
-        Long ownerId = numberValue(account.get("user_id"), "broker account owner id");
-        if (!userId.equals(ownerId)) {
+        Long accountCompanyId = numberValue(account.get("company_id"), "broker account company id");
+        if (!companyId.equals(accountCompanyId)) {
             throw new IllegalStateException(
-                    "Local MOCK broker account is already assigned to another user");
+                    "Local MOCK broker account is already assigned to another company");
         }
         if (!"ACTIVE".equalsIgnoreCase(String.valueOf(account.get("status")))
                 || !"MOCK".equalsIgnoreCase(String.valueOf(account.get("api_environment")))) {
@@ -192,7 +192,7 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
 
         if (created) {
             audit("SEED_LOCAL_MOCK_BROKER_ACCOUNT", "BROKER_ACCOUNT", accountId, ACCOUNT_NO,
-                    null, "{\"userId\":" + userId + ",\"apiEnvironment\":\"MOCK\"}",
+                    null, "{\"companyId\":" + companyId + ",\"apiEnvironment\":\"MOCK\"}",
                     "Created a local-only MOCK broker account");
         }
         return accountId;
@@ -200,28 +200,24 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
 
     private List<Map<String, Object>> findTestAccounts(Long brokerId) {
         return jdbc.queryForList(
-                "SELECT id, user_id, status, api_environment FROM t_broker_account " +
+                "SELECT id, company_id, status, api_environment FROM t_broker_account " +
                 "WHERE broker_id = ? AND account_no = ?",
                 brokerId, ACCOUNT_NO);
     }
 
     private void ensureCurrentAccountBinding(Long userId, Long accountId, String normalizedUsername) {
-        List<Map<String, Object>> users = jdbc.queryForList(
-                "SELECT current_broker_account_id FROM users WHERE id = ?",
+        List<Map<String, Object>> bindings = jdbc.queryForList(
+                "SELECT broker_account_id FROM t_user_broker_account_binding WHERE user_id = ?",
                 userId);
-        if (users.size() != 1) {
-            throw new IllegalStateException("Unable to resolve the local frontend test user");
-        }
-
-        Object currentAccountId = users.get(0).get("current_broker_account_id");
-        if (currentAccountId == null) {
+        if (bindings.isEmpty()) {
             jdbc.update(
-                    "UPDATE users SET current_broker_account_id = ?, updated_at = NOW() WHERE id = ?",
-                    accountId, userId);
+                    "INSERT INTO t_user_broker_account_binding (user_id, broker_account_id) VALUES (?, ?)",
+                    userId, accountId);
             audit("BIND_LOCAL_MOCK_BROKER_ACCOUNT", "USER", userId, normalizedUsername,
-                    "null", "{\"currentBrokerAccountId\":" + accountId + "}",
+                    "null", "{\"brokerAccountId\":" + accountId + "}",
                     "Bound the local MOCK broker account to the frontend test user");
-        } else if (!accountId.equals(numberValue(currentAccountId, "current broker account id"))) {
+        } else if (bindings.size() != 1
+                || !accountId.equals(numberValue(bindings.get(0).get("broker_account_id"), "broker account id"))) {
             throw new IllegalStateException(
                     "Frontend test user is already bound to another broker account; refusing to replace it");
         }

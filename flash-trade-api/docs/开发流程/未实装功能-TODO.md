@@ -441,8 +441,8 @@ CREATE TABLE t_operation_log (
 **验收标准（最低 MVP）：**
 - [x] 角色表 + Scope 表 Flyway Migration（V11：t_company, t_group, t_user_scope）
 - [x] `GET /admin/positions` 按角色 Scope 过滤返回仓位（AdminController）
-- [x] `t_api_log` 写入（AdminController 日志查询端点）
-- [x] `t_login_log` / `t_operation_log` 写入（V11 Migration + RiskService 書き込み）
+- [x] V11 曾创建旧日志表和读取接口；V40 已移除旧 `/admin/logs/*` API 及对应 `t_*_log` 表
+- [ ] 当前审计数据以 V19 `operation_log`、`login_log`、`api_call_log`、`system_event_log` 为准
 - [ ] 超级管理员账户初始化 SQL — 後続対应
 
 ---

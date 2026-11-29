@@ -24,20 +24,6 @@
             :disabled="saving"
           />
         </el-form-item>
-        <el-form-item label="默认券商账户" prop="accountUserId">
-          <el-input
-            v-model="form.accountUserId"
-            placeholder="请输入券商账户名"
-            :disabled="saving"
-          />
-        </el-form-item>
-        <el-form-item label="券商" prop="brokerName">
-          <el-input
-            v-model="form.brokerName"
-            placeholder="请输入后端支持的券商代码或名称"
-            :disabled="saving"
-          />
-        </el-form-item>
         <el-form-item label="所属公司" prop="companyId">
           <el-select
             v-model="form.companyId"
@@ -69,7 +55,7 @@
           />
         </el-form-item>
         <el-alert
-          title="新用户将以交易用户身份创建，并使用 SANDBOX 环境；密码不会在创建后再次显示。"
+          title="新用户将以交易用户身份创建并归属所选公司，不要求先创建券商账户。券商账户可独立创建；绑定请在“用户账户绑定”页面操作。密码不会在创建后再次显示。"
           type="info"
           :closable="false"
           show-icon
@@ -87,7 +73,7 @@
           </el-button>
         </div>
         <el-alert
-          v-else-if="!companiesLoading && activeCompanies.length === 0"
+          v-if="!companiesLoadError && !companiesLoading && activeCompanies.length === 0"
           class="company-load-error"
           title="当前没有可分配的启用公司"
           type="warning"
@@ -100,7 +86,9 @@
           <el-button
             type="primary"
             :loading="saving"
-            :disabled="companiesLoading || !!companiesLoadError || activeCompanies.length === 0"
+            :disabled="companiesLoading
+              || !!companiesLoadError
+              || activeCompanies.length === 0"
             @click="save"
           >
             创建用户
@@ -120,8 +108,6 @@ import { loadAdminCompanies, type AdminCompanyOption } from '@/utils/adminCompan
 
 interface UserForm {
   username: string
-  accountUserId: string
-  brokerName: string
   companyId: number | null
   password: string
 }
@@ -135,8 +121,6 @@ const companiesLoading = ref(false)
 const companiesLoadError = ref('')
 const form = reactive<UserForm>({
   username: '',
-  accountUserId: '',
-  brokerName: '',
   companyId: null,
   password: ''
 })
@@ -165,8 +149,6 @@ const companyRule = (_rule: unknown, value: number | null, callback: (error?: Er
 
 const rules: FormRules<UserForm> = {
   username: [requiredRule('用户名')],
-  accountUserId: [requiredRule('默认券商账户')],
-  brokerName: [requiredRule('券商')],
   companyId: [{ validator: companyRule, trigger: ['blur', 'change'] }],
   password: [{ validator: passwordRule, trigger: ['blur', 'change'] }]
 }
@@ -194,7 +176,10 @@ const errorMessage = (error: unknown) => {
 }
 
 const save = async () => {
-  if (saving.value || companiesLoading.value || companiesLoadError.value || !formRef.value) return
+  if (saving.value
+      || companiesLoading.value
+      || companiesLoadError.value
+      || !formRef.value) return
   try {
     await formRef.value.validate()
   } catch {
@@ -206,8 +191,6 @@ const save = async () => {
   try {
     await request.post('/users', {
       username: form.username.trim(),
-      accountUserId: form.accountUserId.trim(),
-      brokerName: form.brokerName.trim(),
       companyId: form.companyId,
       password: form.password
     })
@@ -223,7 +206,9 @@ const save = async () => {
 
 const cancel = () => router.push({ name: 'UserList' })
 
-onMounted(loadCompanies)
+onMounted(() => {
+  void loadCompanies()
+})
 </script>
 
 <style scoped>

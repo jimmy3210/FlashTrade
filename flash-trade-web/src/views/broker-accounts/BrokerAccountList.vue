@@ -24,7 +24,7 @@
           <el-input
             v-model="keyword"
             clearable
-            placeholder="用户名、券商或账户 ID"
+            placeholder="所属公司、当前绑定用户、券商或账户 ID"
             class="search-input"
           />
         </el-form-item>
@@ -73,7 +73,7 @@
         :empty-text="emptyText"
       >
         <el-table-column prop="id" label="账户 ID" width="95" />
-        <el-table-column prop="username" label="用户名" min-width="130" show-overflow-tooltip />
+        <el-table-column prop="companyName" label="所属公司" min-width="130" show-overflow-tooltip />
         <el-table-column prop="brokerName" label="券商" min-width="130" />
         <el-table-column label="账户号" min-width="140">
           <template #default="{ row }: { row: BrokerAccount }">
@@ -138,8 +138,8 @@ import request from '@/utils/request'
 
 interface BrokerAccount {
   id: number
-  userId: number
-  username: string | null
+  companyId: number
+  companyName: string | null
   brokerCode: string | null
   brokerName: string | null
   accountNo: string
@@ -166,7 +166,8 @@ const filteredAccounts = computed(() => {
   return accounts.value.filter(account => {
     const matchesSearch = !search
       || String(account.id).includes(search)
-      || (account.username ?? '').toLocaleLowerCase().includes(search)
+      || (account.companyName ?? '').toLocaleLowerCase().includes(search)
+      || (account.currentBindingUsername ?? '').toLocaleLowerCase().includes(search)
       || (account.brokerName ?? '').toLocaleLowerCase().includes(search)
       || (account.brokerCode ?? '').toLocaleLowerCase().includes(search)
     const matchesEnvironment = environmentFilter.value === 'all'
@@ -259,7 +260,7 @@ const goView = (account: BrokerAccount) => router.push({ name: 'BrokerAccountVie
 const deactivate = async (account: BrokerAccount) => {
   try {
     await ElMessageBox.confirm(
-      `确认停用用户“${account.username || account.userId}”的 ${account.brokerName || ''} 账户 ${maskAccount(account.accountNo)}？`,
+      `确认停用公司“${account.companyName || account.companyId}”下的 ${account.brokerName || ''} 账户 ${maskAccount(account.accountNo)}？`,
       '停用券商账户',
       {
         type: 'warning',
