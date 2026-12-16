@@ -87,7 +87,8 @@ const navSections = [
     label: "用户与组织",
     items: [
       { to: "/dashboard/users", label: "用户管理" },
-      { to: "/dashboard/companies", label: "公司管理" }
+      { to: "/dashboard/companies", label: "公司管理" },
+      { to: "/dashboard/notifications", label: "消息通知" }
     ]
   },
   {
@@ -96,8 +97,7 @@ const navSections = [
     items: [
       { to: "/dashboard/broker-accounts", label: "券商账户" },
       { to: "/dashboard/user-broker-binding", label: "账户绑定" },
-      { to: "/dashboard/broker-dev-accounts", label: "开发者账号" },
-      { to: "/dashboard/brokers", label: "券商配置" }
+      { to: "/dashboard/broker-dev-accounts", label: "开发者账号" }
     ]
   },
   {
@@ -105,7 +105,8 @@ const navSections = [
     label: "风控与审计",
     items: [
       { to: "/dashboard/risk", label: "账户风控" },
-      { to: "/dashboard/audit-logs", label: "审计日志" }
+      { to: "/dashboard/audit-logs", label: "审计日志" },
+      { to: "/dashboard/log-retention", label: "日志保留策略" }
     ]
   }
 ];

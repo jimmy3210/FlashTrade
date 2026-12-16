@@ -2,10 +2,16 @@ package com.tradex.flashtrade.broker.tastytrade;
 
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerOrderPreview;
+import com.tradex.flashtrade.broker.dto.BrokerResponseDetails;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
+import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeWatchlist;
+import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeWatchlistResponse;
+import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeCurrentEquitiesSession;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
 import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.entity.OrderSide;
@@ -14,19 +20,30 @@ import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.exception.BrokerApiException;
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.service.BrokerConfigService;
+import com.tradex.flashtrade.service.BrokerAccountService;
+import com.tradex.flashtrade.service.UsEquityMarketHoursService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 
 import java.math.BigDecimal;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.ArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,14 +64,21 @@ class TastytradeBrokerClientTest {
     @Mock
     private BrokerConfigService configService;
     @Mock
+    private BrokerAccountService accountService;
+    @Mock
     private FlashTradeMockClient mockClient;
+    @Mock
+    private UsEquityMarketHoursService marketHours;
 
     private TastytradeBrokerClient client;
 
     @BeforeEach
     void setUp() {
-        client = new TastytradeBrokerClient(properties, restClient, mapper, configService, mockClient);
-        lenient().when(configService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
+        client = new TastytradeBrokerClient(
+                properties, restClient, mapper, configService, accountService, mockClient,
+                marketHours);
+        lenient().when(accountService.getTastytradeModeForAccount(anyString())).thenReturn(BrokerMode.MOCK);
+        lenient().when(properties.isOrderDryRunEnabled()).thenReturn(true);
     }
 
     @Test
@@ -136,6 +160,131 @@ class TastytradeBrokerClientTest {
     }
 
     @Test
+    void automaticTimeInForceMapsInternalUsEquityWindows() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(marketHours.resolveCurrentWindowForOrder()).thenReturn(
+                OrderValidityWindow.PRE_MARKET,
+                OrderValidityWindow.REGULAR,
+                OrderValidityWindow.POST_MARKET,
+                OrderValidityWindow.OVERNIGHT);
+
+        assertThat(client.resolveAutomaticTimeInForce(
+                "account-1", orderRequest("LIMIT")))
+                .isEqualTo("EXT");
+        assertThat(client.resolveAutomaticTimeInForce(
+                "account-1", orderRequest("LIMIT")))
+                .isEqualTo("DAY");
+        assertThat(client.resolveAutomaticTimeInForce(
+                "account-1", orderRequest("LIMIT")))
+                .isEqualTo("EXT");
+        assertThat(client.resolveAutomaticTimeInForce(
+                "account-1", orderRequest("LIMIT")))
+                .isEqualTo("EXT OVERNIGHT");
+        verifyNoInteractions(restClient);
+    }
+
+    @Test
+    void orderValidityWindowUsesInternalMarketHours() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        var session = marketSession();
+        when(restClient.getCurrentEquitiesSession("account-1", BrokerMode.SANDBOX))
+                .thenReturn(session, session, session, session, session);
+        when(marketHours.resolve(session)).thenReturn(
+                OrderValidityWindow.PRE_MARKET,
+                OrderValidityWindow.REGULAR,
+                OrderValidityWindow.POST_MARKET,
+                OrderValidityWindow.OVERNIGHT,
+                OrderValidityWindow.UNAVAILABLE);
+
+        assertThat(client.getOrderValidityWindow("account-1"))
+                .isEqualTo(OrderValidityWindow.PRE_MARKET);
+        assertThat(client.getOrderValidityWindow("account-1"))
+                .isEqualTo(OrderValidityWindow.REGULAR);
+        assertThat(client.getOrderValidityWindow("account-1"))
+                .isEqualTo(OrderValidityWindow.POST_MARKET);
+        assertThat(client.getOrderValidityWindow("account-1"))
+                .isEqualTo(OrderValidityWindow.OVERNIGHT);
+        assertThat(client.getOrderValidityWindow("account-1"))
+                .isEqualTo(OrderValidityWindow.UNAVAILABLE);
+    }
+
+    @Test
+    void automaticTimeInForceDoesNotRejectWhenMarketWindowIsUnavailable() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(marketHours.resolveCurrentWindowForOrder()).thenReturn(OrderValidityWindow.UNAVAILABLE);
+
+        assertThat(client.resolveAutomaticTimeInForce(
+                "account-1", orderRequest("LIMIT")))
+                .isEqualTo("DAY");
+        verifyNoInteractions(restClient);
+    }
+
+    @Test
+    void automaticTimeInForceDoesNotLocallyRejectOpeningMarketOrdersOutsideRegularSession() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(marketHours.resolveCurrentWindowForOrder()).thenReturn(OrderValidityWindow.OVERNIGHT);
+
+        assertThat(client.resolveAutomaticTimeInForce(
+                "account-1", orderRequest("MARKET")))
+                .isEqualTo("EXT OVERNIGHT");
+        verifyNoInteractions(restClient);
+    }
+
+    @Test
+    void automaticTimeInForceDelegatesClosingMarketOrdersOutsideRegularSessionToBroker() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(marketHours.resolveCurrentWindowForOrder()).thenReturn(OrderValidityWindow.OVERNIGHT);
+        OrderRequest request = orderRequest("MARKET");
+        request.setPositionEffect(com.tradex.flashtrade.entity.PositionEffect.CLOSE);
+
+        assertThat(client.resolveAutomaticTimeInForce("account-1", request))
+                .isEqualTo("EXT OVERNIGHT");
+        verifyNoInteractions(restClient);
+    }
+
+    @Test
+    void mockMarketWindowDoesNotCallTheBrokerSessionApi() {
+        assertThat(client.getOrderValidityWindow("account-1")).isEqualTo(OrderValidityWindow.DAY);
+
+        verifyNoInteractions(restClient, marketHours);
+    }
+
+    @Test
+    void marketWindowDoesNotFallBackToLocalHoursWhenBrokerApiFails() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(restClient.getCurrentEquitiesSession("account-1", BrokerMode.SANDBOX))
+                .thenThrow(new BusinessException(ErrorCode.BROKER_UNAVAILABLE, "market session unavailable"));
+
+        assertThatThrownBy(() -> client.getOrderValidityWindow("account-1"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.BROKER_UNAVAILABLE);
+        verifyNoInteractions(marketHours);
+    }
+
+    private OrderRequest orderRequest(String orderType) {
+        OrderRequest request = new OrderRequest();
+        request.setSymbol("AAPL");
+        request.setSide(OrderSide.BUY);
+        request.setPositionEffect(com.tradex.flashtrade.entity.PositionEffect.OPEN);
+        request.setOrderType(OrderRequest.OrderType.valueOf(orderType));
+        request.setQuantity(1);
+        return request;
+    }
+
+    private TastytradeCurrentEquitiesSession marketSession() {
+        return new TastytradeCurrentEquitiesSession(
+                "Equity",
+                new TastytradeCurrentEquitiesSession.Session(
+                        Instant.parse("2026-12-11T09:00:00Z"),
+                        Instant.parse("2026-12-11T14:30:00Z"),
+                        Instant.parse("2026-12-11T21:00:00Z"),
+                        Instant.parse("2026-12-12T01:00:00Z")),
+                null,
+                null);
+    }
+
+    @Test
     void mockIncrementalTradeSyncReadsAndFiltersTradesFromHttpMock() {
         var oldTrade = com.tradex.flashtrade.broker.dto.BrokerTrade.builder()
                 .externalTradeId("trade-old")
@@ -168,6 +317,58 @@ class TastytradeBrokerClientTest {
     }
 
     @Test
+    void sandboxWatchlistSyncCreatesOnlyAfterReadAndConfirmsTheWrite() {
+        when(accountService.getTastytradeModeForAccount("sandbox-account")).thenReturn(BrokerMode.SANDBOX);
+        TastytradeWatchlistResponse empty = new TastytradeWatchlistResponse();
+        empty.setData(List.of());
+        TastytradeWatchlist remote = new TastytradeWatchlist();
+        remote.setName("FlashTrade");
+        remote.setSymbols(List.of("AAPL", "MSFT"));
+        TastytradeWatchlistResponse verified = new TastytradeWatchlistResponse();
+        verified.setData(List.of(remote));
+        when(restClient.getWatchlist("sandbox-account", BrokerMode.SANDBOX))
+                .thenReturn(empty, verified);
+
+        assertThat(client.supportsWatchlistSync("sandbox-account")).isTrue();
+        assertThat(client.upsertWatchlist(
+                "sandbox-account", "FlashTrade", List.of("AAPL", "MSFT")))
+                .isEqualTo(new BrokerWatchlist("FlashTrade", List.of("AAPL", "MSFT")));
+
+        verify(restClient).createWatchlist(
+                "sandbox-account", "FlashTrade", List.of("AAPL", "MSFT"), BrokerMode.SANDBOX);
+        verify(restClient, never()).replaceWatchlist(
+                anyString(), anyString(), org.mockito.ArgumentMatchers.anyList(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void watchlistReplacementPreservesProviderGroupAndOrderingMetadata() {
+        when(accountService.getTastytradeModeForAccount("sandbox-account")).thenReturn(BrokerMode.SANDBOX);
+        TastytradeWatchlist existing = new TastytradeWatchlist();
+        existing.setName("FlashTrade");
+        existing.setGroupName("Core");
+        existing.setOrderIndex(17);
+        existing.setSymbols(List.of("AAPL", "MSFT"));
+        TastytradeWatchlistResponse current = new TastytradeWatchlistResponse();
+        current.setData(List.of(existing));
+        TastytradeWatchlist saved = new TastytradeWatchlist();
+        saved.setName("FlashTrade");
+        saved.setSymbols(List.of("AAPL", "MSFT"));
+        TastytradeWatchlistResponse verified = new TastytradeWatchlistResponse();
+        verified.setData(List.of(saved));
+        when(restClient.getWatchlist("sandbox-account", BrokerMode.SANDBOX))
+                .thenReturn(current, verified);
+
+        assertThat(client.upsertWatchlist(
+                "sandbox-account", "FlashTrade", List.of("AAPL", "MSFT")))
+                .isEqualTo(new BrokerWatchlist("FlashTrade", List.of("AAPL", "MSFT")));
+
+        verify(restClient).replaceWatchlist(
+                "sandbox-account", "FlashTrade", List.of("AAPL", "MSFT"),
+                existing, BrokerMode.SANDBOX);
+    }
+
+    @Test
     void declaresSupportForAllBuySellOpenCloseActions() {
         for (OrderSide side : OrderSide.values()) {
             for (com.tradex.flashtrade.entity.PositionEffect effect
@@ -192,16 +393,6 @@ class TastytradeBrokerClientTest {
     }
 
     @Test
-    void accountDiscoveryIsDisabledInMockMode() {
-        assertThatThrownBy(() -> client.getCustomerAccounts())
-                .isInstanceOf(BusinessException.class)
-                .extracting(exception -> ((BusinessException) exception).getErrorCode())
-                .isEqualTo(ErrorCode.BROKER_UNAVAILABLE);
-
-        verifyNoInteractions(restClient, mapper);
-    }
-
-    @Test
     void historicalBalanceSnapshotsAreUnavailableInMockMode() {
         assertThatThrownBy(() -> client.getBalanceSnapshots(
                 "account-1",
@@ -216,11 +407,12 @@ class TastytradeBrokerClientTest {
 
     @Test
     void liveOrderIsNotSubmittedWhenDryRunReturnsWarnings() {
-        when(configService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
         when(restClient.previewOrder(
                 anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new BrokerOrderPreview(
-                        false, "Received", null, null, List.of("preflight warning"), "Preview rejected"));
+                        false, "Received", null, null, List.of("preflight warning"),
+                        "账户购买力不足，请减少订单数量或检查账户资金"));
         OrderRequest request = new OrderRequest();
         request.setSymbol("AAPL");
         request.setSide(OrderSide.BUY);
@@ -232,14 +424,104 @@ class TastytradeBrokerClientTest {
         var result = client.placeOrder("account-1", request);
 
         assertThat(result.isSuccess()).isFalse();
-        assertThat(result.getMessage()).isEqualTo("Preview rejected");
+        assertThat(result.getMessage()).isEqualTo(
+                "账户购买力不足，请减少订单数量或检查账户资金");
         verify(restClient).previewOrder("account-1", request, BrokerMode.SANDBOX);
         verify(restClient, never()).placeOrder("account-1", request, BrokerMode.SANDBOX);
     }
 
     @Test
+    void livePreviewReturnsBrokerMarketOrderRestrictionWithoutSubmittingOrder() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        BrokerResponseDetails responseDetails = new BrokerResponseDetails(
+                422, "preflight_check_failure", "preflight failed",
+                List.of("code=invalid_price, message=invalid limit price"), List.of(),
+                "provider-request-422", "unavailable");
+        when(restClient.previewOrder(
+                anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new BrokerApiException(
+                        "TASTYTRADE", 422, "美股开盘期间才能提交开仓市价单", responseDetails));
+        OrderRequest request = new OrderRequest();
+        request.setSymbol("AAPL");
+        request.setSide(OrderSide.BUY);
+        request.setPositionEffect(com.tradex.flashtrade.entity.PositionEffect.OPEN);
+        request.setOrderType(OrderRequest.OrderType.MARKET);
+        request.setQuantity(1);
+
+        PlaceOrderResult result = client.placeOrder("account-1", request);
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isOutcomeUnknown()).isFalse();
+        assertThat(result.isOrderNotSubmitted()).isTrue();
+        assertThat(result.getResponseDetails()).isEqualTo(responseDetails);
+        assertThat(result.getMessage())
+                .isEqualTo("美股开盘期间才能提交开仓市价单");
+        verify(restClient).previewOrder("account-1", request, BrokerMode.SANDBOX);
+        verify(restClient, never()).placeOrder(
+                "account-1", request, BrokerMode.SANDBOX);
+    }
+
+    @Test
+    void livePreviewServerFailureSaysOrderWasNotSubmitted() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(restClient.previewOrder(
+                anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new BusinessException(
+                        ErrorCode.BROKER_UNAVAILABLE, "Tastytrade 服务暂时不可用"));
+        OrderRequest request = new OrderRequest();
+        request.setSymbol("AAPL");
+        request.setSide(OrderSide.BUY);
+        request.setPositionEffect(com.tradex.flashtrade.entity.PositionEffect.OPEN);
+        request.setOrderType(OrderRequest.OrderType.MARKET);
+        request.setQuantity(1);
+
+        PlaceOrderResult result = client.placeOrder("account-1", request);
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isOutcomeUnknown()).isFalse();
+        assertThat(result.getMessage())
+                .isEqualTo("券商预检服务暂时不可用，订单未提交，请稍后重试");
+        verify(restClient, never()).placeOrder(
+                "account-1", request, BrokerMode.SANDBOX);
+    }
+
+    @Test
+    void connectionFailureBeforeOrderSendIsDefinitiveButReadTimeoutIsUnknown() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(restClient.previewOrder(
+                anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new BrokerOrderPreview(true, "Received", null, null, List.of(), "accepted"));
+        OrderRequest request = new OrderRequest();
+        request.setSymbol("AAPL");
+        request.setSide(OrderSide.BUY);
+        request.setPositionEffect(com.tradex.flashtrade.entity.PositionEffect.OPEN);
+        request.setOrderType(OrderRequest.OrderType.MARKET);
+        request.setQuantity(1);
+        when(restClient.placeOrder(
+                anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new WebClientRequestException(
+                        new ConnectException("Connection refused"),
+                        HttpMethod.POST,
+                        URI.create("https://broker.example/orders"),
+                        HttpHeaders.EMPTY))
+                .thenThrow(new WebClientRequestException(
+                        new SocketTimeoutException("Read timed out"),
+                        HttpMethod.POST,
+                        URI.create("https://broker.example/orders"),
+                        HttpHeaders.EMPTY));
+
+        PlaceOrderResult result = client.placeOrder("account-1", request);
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isOutcomeUnknown()).isFalse();
+        assertThat(result.getMessage()).isEqualTo("未能连接到券商，订单未发送，请稍后重试");
+        assertThatThrownBy(() -> client.placeOrder("account-1", request))
+                .isInstanceOf(WebClientRequestException.class);
+    }
+
+    @Test
     void liveOrderRunsDryRunBeforeSubmission() {
-        when(configService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
         when(restClient.previewOrder(
                 anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new BrokerOrderPreview(true, "Received", null, null, List.of(), "Preview accepted"));
@@ -266,11 +548,40 @@ class TastytradeBrokerClientTest {
         inOrder.verify(restClient).previewOrder("account-1", request, BrokerMode.SANDBOX);
         inOrder.verify(restClient).placeOrder("account-1", request, BrokerMode.SANDBOX);
         inOrder.verify(mapper).toPlaceOrderResult(providerOrder);
+        verify(properties, never()).isOrderDryRunEnabled();
+    }
+
+    @Test
+    void sandboxOrderAlwaysRunsDryRun() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        when(restClient.previewOrder(
+                eq("account-1"), org.mockito.ArgumentMatchers.any(), eq(BrokerMode.SANDBOX)))
+                .thenReturn(new BrokerOrderPreview(true, "Received", null, null, List.of(), "Preview accepted"));
+        var providerOrder = new com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrder();
+        providerOrder.setId("provider-order-1");
+        var expectedResult = PlaceOrderResult.builder()
+                .success(true).externalOrderId("provider-order-1").message("accepted").build();
+        when(restClient.placeOrder(anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(providerOrder);
+        when(mapper.toPlaceOrderResult(providerOrder)).thenReturn(expectedResult);
+        OrderRequest request = new OrderRequest();
+        request.setSymbol("AAPL");
+        request.setSide(OrderSide.BUY);
+        request.setPositionEffect(com.tradex.flashtrade.entity.PositionEffect.OPEN);
+        request.setOrderType(OrderRequest.OrderType.MARKET);
+        request.setQuantity(1);
+
+        assertThat(client.placeOrder("account-1", request)).isSameAs(expectedResult);
+
+        var inOrder = inOrder(restClient, mapper);
+        inOrder.verify(restClient).previewOrder("account-1", request, BrokerMode.SANDBOX);
+        inOrder.verify(restClient).placeOrder("account-1", request, BrokerMode.SANDBOX);
+        inOrder.verify(mapper).toPlaceOrderResult(providerOrder);
     }
 
     @Test
     void complexOrderIsNotSubmittedWhenDryRunIsRejected() {
-        when(configService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
         when(restClient.previewComplexOrder(
                 anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new BrokerOrderPreview(
@@ -286,8 +597,32 @@ class TastytradeBrokerClientTest {
     }
 
     @Test
+    void sandboxComplexOrderAlwaysRunsDryRun() {
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
+        var request = new com.tradex.flashtrade.broker.dto.ComplexOrderRequest();
+        when(restClient.previewComplexOrder(
+                "account-1", request, BrokerMode.SANDBOX))
+                .thenReturn(new BrokerOrderPreview(true, "Received", null, null, List.of(), "Preview accepted"));
+        var providerOrder = new com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrder();
+        providerOrder.setId("provider-complex-order-1");
+        var expectedResult = PlaceOrderResult.builder()
+                .success(true).externalOrderId("provider-complex-order-1").message("accepted").build();
+        when(restClient.placeComplexOrder(
+                "account-1", request, BrokerMode.SANDBOX)).thenReturn(providerOrder);
+        when(mapper.toPlaceOrderResult(providerOrder)).thenReturn(expectedResult);
+
+        assertThat(client.placeComplexOrder("account-1", request)).isSameAs(expectedResult);
+
+        var inOrder = inOrder(restClient, mapper);
+        inOrder.verify(restClient).previewComplexOrder("account-1", request, BrokerMode.SANDBOX);
+        inOrder.verify(restClient).placeComplexOrder("account-1", request, BrokerMode.SANDBOX);
+        inOrder.verify(mapper).toPlaceOrderResult(providerOrder);
+        verify(properties, never()).isOrderDryRunEnabled();
+    }
+
+    @Test
     void riskReducingTradingStatusIsExposedAsRestricted() {
-        when(configService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
+        when(accountService.getTastytradeModeForAccount("account-1")).thenReturn(BrokerMode.SANDBOX);
         var providerStatus = new com.tradex.flashtrade.broker.tastytrade.dto.TastytradeTradingStatus();
         providerStatus.setRiskReducingOnly(true);
         when(restClient.getTradingStatus("account-1", BrokerMode.SANDBOX)).thenReturn(providerStatus);

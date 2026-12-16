@@ -1,10 +1,12 @@
 # 券商环境切换与 API 接入设计
 
+> **实现状态说明（2026-12-03）**：本文第 2–5 节中按 `t_broker_runtime_config` 选择全局券商模式的方案已被当前实现替代。该表和全局配置页面/API 写入口由 Flyway V035 移除。现行行为以[管理端账户级操作说明](./api/tastytrade/flashtrade-web-steps.md)为准：Tastytrade 环境和 OAuth 凭证绑定单个券商账户，其他券商的账户级环境与凭证流程尚未接入（TODO），只能使用 MOCK。
+
 ## 1. 目的与边界
 
 定义 FlashTrade 从本地 Mock、券商 Sandbox 到生产 API 的安全切换方式。切换只影响后端 Adapter；Flutter、Web 和获授权 API 客户端始终调用 FlashTrade 后端，不直接访问券商。
 
-本设计不代表外部券商 API 已接入。当前实现阶段固定使用 Mock，不连接 Sandbox、生产券商、真实账户或外部行情服务。
+当前 Tastytrade 已实现按券商账户路由 Sandbox/Production REST 并使用账户级加密 OAuth 凭证，但真实 Sandbox/Production 端到端验收尚未完成。默认本地 `dev` 环境允许 Tastytrade 账户选择 `MOCK`/`SANDBOX`；`test` 仅允许 `MOCK`，`LIVE` 仅能在生产准入后开放。其他券商仍未接入账户级环境，使用 MOCK。
 
 ## 2. 模式模型
 
@@ -27,7 +29,7 @@
 
 规则如下：
 
-- 本地开发和测试部署只允许 `MOCK`，不论数据库、账户绑定或券商属性中的旧值是什么。
+- 测试部署只允许 `MOCK`；本地开发默认仅对 Tastytrade 允许 `MOCK`/`SANDBOX`，不开放 `LIVE`。其他券商使用 `MOCK`。
 - Sandbox 部署可按券商允许 `MOCK`、`SANDBOX`；某券商的 Sandbox Adapter、端点和凭证未完成专项验收前，不应将其加入允许集合。
 - 生产部署只有在单独授权后才允许对应券商的 `PRODUCTION`。不允许因数据库被修改、凭证存在或管理端操作而隐式开放。
 - 没有数据库配置、配置无法读取、模式无效或与允许集合不符时，采用 `MOCK` 或安全失败；不得回退到生产端点。
@@ -81,7 +83,7 @@ app:
 当前阶段：
 
 - `MOCK` 是默认且唯一允许模式。
-- 开发/测试环境强制 `MOCK`，管理端数据库配置不能切换到 Sandbox 或生产。
+- `test` 环境强制 `MOCK`；`dev` 环境默认允许 Tastytrade 账户选择 `MOCK`/`SANDBOX`，但不允许 `LIVE`。管理端选择的账户环境仍受后端部署准入限制。
 - 券商端点由服务端属性提供，数据库 URL 不作为请求目标。
 - 后端保留 `BrokerMode`、允许模式校验及按券商读取模式的扩展点；此阶段不开放外部模式。
 

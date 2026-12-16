@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
+import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
@@ -23,6 +25,7 @@ import org.springframework.web.reactive.function.client.WebClientRequestExceptio
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -31,6 +34,7 @@ public class TastytradeRequestRateLimiter {
 
     private static final Logger log = LoggerFactory.getLogger(TastytradeRequestRateLimiter.class);
     private static final String BROKER = "tastytrade";
+    static final String PRIORITY_ORDER_READ_ATTRIBUTE = "flashtrade.priority-order-read";
     private static final String GLOBAL_BUCKET = "broker:rate-limit:{" + BROKER + "}:global-read";
     private static final String LANE_BUCKET_PREFIX = "broker:rate-limit:{" + BROKER + "}:lane:";
     private static final long BUCKET_TTL_MILLIS = 120_000;
@@ -150,7 +154,32 @@ public class TastytradeRequestRateLimiter {
                     .then(exchangeAttempt(request, next, lane, operation, retriesUsed + 1));
         }
         logResponse(operation, retriesUsed + 1, status, elapsedMillis);
-        return Mono.just(response);
+        long responseContentLength = response.headers().contentLength().orElse(-1L);
+        AtomicLong responseBytes = new AtomicLong();
+        AtomicLong bodyStartedAt = new AtomicLong();
+        Flux<DataBuffer> monitoredBody = Flux.defer(() -> {
+            bodyStartedAt.set(System.nanoTime());
+            return response.bodyToFlux(DataBuffer.class)
+                    .doOnNext(buffer -> responseBytes.addAndGet(buffer.readableByteCount()))
+                    .doOnComplete(() -> log.debug(
+                            "Tastytrade REST response body operation={} attempt={} content_length={} body_bytes={} body_read_ms={} exchange_to_body_complete_ms={}",
+                            operation,
+                            retriesUsed + 1,
+                            responseContentLength,
+                            responseBytes.get(),
+                            elapsedMillis(bodyStartedAt.get()),
+                            elapsedMillis(startedAt)))
+                    .doOnError(exception -> log.debug(
+                            "Tastytrade REST response body failed operation={} attempt={} body_read_ms={} failure_type={}",
+                            operation,
+                            retriesUsed + 1,
+                            elapsedMillis(bodyStartedAt.get()),
+                            exception.getClass().getSimpleName()));
+        });
+        ClientResponse timedResponse = ClientResponse.from(response)
+                .body(monitoredBody)
+                .build();
+        return Mono.just(timedResponse);
     }
 
     private Mono<ClientResponse> handleNetworkFailure(
@@ -215,6 +244,11 @@ public class TastytradeRequestRateLimiter {
                         "Tastytrade 请求限速服务未返回结果");
             }
             if (waitMillis <= 0) {
+                long waitedMillis = elapsedMillis(startNanos);
+                if (waitedMillis > 0) {
+                    log.debug("Tastytrade REST rate-limit wait operation={} lane={} wait_ms={}",
+                            operation, lane, waitedMillis);
+                }
                 return;
             }
 
@@ -238,6 +272,13 @@ public class TastytradeRequestRateLimiter {
     Lane classify(ClientRequest request) {
         String path = request.url().getPath();
         HttpMethod method = request.method();
+        if (method == HttpMethod.GET
+                && path.matches("^/accounts/[^/]+/orders/[^/]+$")
+                && request.attribute(PRIORITY_ORDER_READ_ATTRIBUTE)
+                        .filter(Boolean.TRUE::equals)
+                        .isPresent()) {
+            return Lane.ORDER_READ_AFTER_SUBMIT;
+        }
         if ("/oauth/token".equals(path)) {
             return Lane.AUTHENTICATION;
         }
@@ -268,6 +309,16 @@ public class TastytradeRequestRateLimiter {
         if ("/oauth/token".equals(path)) {
             return "authentication.refresh-token";
         }
+        if ("/watchlists".equals(path)) {
+            return method == HttpMethod.GET ? "watchlists.read" : "watchlists.mutate";
+        }
+        if (method == HttpMethod.GET
+                && path.matches("^/accounts/[^/]+/orders/[^/]+$")
+                && request.attribute(PRIORITY_ORDER_READ_ATTRIBUTE)
+                        .filter(Boolean.TRUE::equals)
+                        .isPresent()) {
+            return "orders.read-after-submit";
+        }
         if (path.contains("/complex-orders")) {
             return method == HttpMethod.GET ? "complex-orders.read" : "complex-orders.mutate";
         }
@@ -291,6 +342,7 @@ public class TastytradeRequestRateLimiter {
     private BucketLimit laneLimit(Lane lane) {
         return switch (lane) {
             case ORDER_READ -> new BucketLimit(1, 1.0 / orderReadIntervalSeconds);
+            case ORDER_READ_AFTER_SUBMIT -> new BucketLimit(globalReadPerSecond, globalReadPerSecond);
             case POSITIONS_READ -> new BucketLimit(1, 1.0 / positionsReadIntervalSeconds);
             case ACCOUNT_READ, ACCOUNT_WRITE -> new BucketLimit(accountReadPerSecond, accountReadPerSecond);
             case MARKET_DATA -> new BucketLimit(marketDataPerSecond, marketDataPerSecond);
@@ -308,7 +360,7 @@ public class TastytradeRequestRateLimiter {
 
     private boolean isRead(Lane lane) {
         return switch (lane) {
-            case ORDER_READ, POSITIONS_READ, ACCOUNT_READ, MARKET_DATA -> true;
+            case ORDER_READ, ORDER_READ_AFTER_SUBMIT, POSITIONS_READ, ACCOUNT_READ, MARKET_DATA -> true;
             case AUTHENTICATION, ORDER_WRITE, ACCOUNT_WRITE -> false;
         };
     }
@@ -332,13 +384,13 @@ public class TastytradeRequestRateLimiter {
 
     private void logResponse(String operation, int attempt, int status, long elapsedMillis) {
         if (status >= 400) {
-            log.warn("Tastytrade REST response operation={} attempt={} status={} duration_ms={}",
+            log.warn("Tastytrade REST response operation={} attempt={} status={} exchange_to_headers_ms={}",
                     operation, attempt, status, elapsedMillis);
         } else if (isImportantOperation(operation)) {
-            log.info("Tastytrade REST response operation={} attempt={} status={} duration_ms={}",
+            log.info("Tastytrade REST response operation={} attempt={} status={} exchange_to_headers_ms={}",
                     operation, attempt, status, elapsedMillis);
         } else {
-            log.debug("Tastytrade REST response operation={} attempt={} status={} duration_ms={}",
+            log.debug("Tastytrade REST response operation={} attempt={} status={} exchange_to_headers_ms={}",
                     operation, attempt, status, elapsedMillis);
         }
     }
@@ -360,6 +412,7 @@ public class TastytradeRequestRateLimiter {
 
     enum Lane {
         ORDER_READ,
+        ORDER_READ_AFTER_SUBMIT,
         POSITIONS_READ,
         ACCOUNT_READ,
         MARKET_DATA,

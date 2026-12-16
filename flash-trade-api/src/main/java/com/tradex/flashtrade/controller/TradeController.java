@@ -24,6 +24,7 @@ import com.tradex.flashtrade.broker.dto.BrokerOrderPreview;
 import com.tradex.flashtrade.broker.dto.ComplexOrderRequest;
 import com.tradex.flashtrade.broker.dto.BrokerAccountSummary;
 import com.tradex.flashtrade.broker.dto.BrokerTradingStatus;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
 import com.tradex.flashtrade.broker.dto.BalanceSnapshotTimeOfDay;
 import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
@@ -241,6 +242,16 @@ public class TradeController {
             @RequestParam(required = false) Long accountId) {
         return ResponseEntity.ok(ApiResponse.success(
                 tradeExecutionService.getTradingStatus(userDetails.getUsername(), accountId)));
+    }
+
+    @GetMapping("/current-account/order-validity")
+    @Operation(summary = "获取当前订单有效时段")
+    public ResponseEntity<ApiResponse<OrderValidityWindow>> getOrderValidityWindow(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @RequestParam(required = false) Long accountId) {
+        return ResponseEntity.ok(ApiResponse.success(
+                tradeExecutionService.getOrderValidityWindow(
+                        userDetails.getUsername(), accountId)));
     }
 
     @GetMapping("/current-account/balance-snapshots")

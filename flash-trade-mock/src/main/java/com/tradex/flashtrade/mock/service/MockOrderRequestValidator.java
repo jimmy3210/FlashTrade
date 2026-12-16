@@ -21,8 +21,19 @@ public class MockOrderRequestValidator {
             if ("MARKET".equals(request.orderType()) && request.limitPrice() != null) {
                 fieldErrors.put("limitPrice", "must be omitted for MARKET orders");
             }
+            if ("MARKET".equals(request.orderType()) && request.marketExecutionPrice() == null) {
+                fieldErrors.put("marketExecutionPrice", "is required for MARKET orders");
+            }
+            if (!"MARKET".equals(request.orderType()) && request.marketExecutionPrice() != null) {
+                fieldErrors.put("marketExecutionPrice", "is only allowed for MARKET orders");
+            }
             if (request.limitPrice() != null && !Double.isFinite(request.limitPrice())) {
                 fieldErrors.put("limitPrice", "must be a finite number");
+            }
+            if (request.marketExecutionPrice() != null
+                    && (!Double.isFinite(request.marketExecutionPrice())
+                    || request.marketExecutionPrice() <= 0)) {
+                fieldErrors.put("marketExecutionPrice", "must be a finite positive number");
             }
             if (request.positionEffect() != null
                     && !request.positionEffect().equals("OPEN")

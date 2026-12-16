@@ -1,6 +1,8 @@
 package com.tradex.flashtrade.controller;
 
 import com.tradex.flashtrade.dto.common.ApiResponse;
+import com.tradex.flashtrade.dto.analytics.PnlRangeResponse;
+import com.tradex.flashtrade.service.AnalyticsService;
 import com.tradex.flashtrade.service.UserLookupService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -8,12 +10,12 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -24,16 +26,22 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/v1/analytics")
+@PreAuthorize("hasRole('TRADER')")
 @Tag(name = "历史分析", description = "每日盈亏快照查询")
 @SecurityRequirement(name = "bearerAuth")
 public class AnalyticsController {
 
     private final JdbcTemplate      jdbc;
     private final UserLookupService userLookupService;
+    private final AnalyticsService analyticsService;
 
-    public AnalyticsController(JdbcTemplate jdbc, UserLookupService userLookupService) {
+    public AnalyticsController(
+            JdbcTemplate jdbc,
+            UserLookupService userLookupService,
+            AnalyticsService analyticsService) {
         this.jdbc             = jdbc;
         this.userLookupService = userLookupService;
+        this.analyticsService = analyticsService;
     }
 
     /**
@@ -121,34 +129,25 @@ public class AnalyticsController {
      * @param to   结束日期（包含）
      */
     @GetMapping("/pnl/range")
-    @Operation(summary = "日期范围盈亏趋势", description = "返回当前用户在指定日期范围内每日账户总盈亏，适合前端折线图展示")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> getPnlRange(
+    @Operation(summary = "日期范围盈亏趋势", description = "返回当前用户最近三个月内的每日账户盈亏快照")
+    public ResponseEntity<ApiResponse<PnlRangeResponse>> getPnlRange(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
 
         Long userId = userLookupService.getUserIdByUsername(userDetails.getUsername());
+        return ResponseEntity.ok(
+                ApiResponse.success(analyticsService.getPnlRange(userId, from, to)));
+    }
 
-        String sql = """
-                SELECT a.snapshot_date, SUM(a.total_pnl) AS total_pnl,
-                       SUM(a.total_realized_pnl) AS total_realized_pnl,
-                       SUM(a.total_market_value)  AS total_market_value
-                  FROM t_daily_pnl_account a
-                 WHERE a.snapshot_date BETWEEN ? AND ?
-                   AND a.broker_account_id IN (
-                       SELECT DISTINCT p.account_id FROM positions p WHERE p.user_id = ?
-                   )
-                 GROUP BY a.snapshot_date
-                 ORDER BY a.snapshot_date
-                """;
+    @GetMapping("/pnl/month")
+    @Operation(summary = "按月查询业绩", description = "按快照时区返回当前月或之前两个月的每日账户盈亏快照")
+    public ResponseEntity<ApiResponse<PnlRangeResponse>> getPnlMonth(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @RequestParam(name = "months_ago", defaultValue = "0") int monthsAgo) {
 
-        List<Map<String, Object>> rows = jdbc.queryForList(sql, from, to, userId);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("from", from);
-        result.put("to", to);
-        result.put("data", rows);
-
-        return ResponseEntity.ok(ApiResponse.success(result));
+        Long userId = userLookupService.getUserIdByUsername(userDetails.getUsername());
+        return ResponseEntity.ok(
+                ApiResponse.success(analyticsService.getPnlMonth(userId, monthsAgo)));
     }
 }

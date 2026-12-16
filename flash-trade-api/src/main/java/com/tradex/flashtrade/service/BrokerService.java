@@ -7,6 +7,9 @@ import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
+import com.tradex.flashtrade.broker.dto.BrokerAccountSummary;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
@@ -21,6 +24,7 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.time.LocalDate;
 import java.util.concurrent.CompletableFuture;
@@ -63,7 +67,7 @@ public class BrokerService {
                          MeterRegistry meterRegistry) {
         this.brokerMap     = brokerClients.stream()
                 .collect(Collectors.toMap(
-                        BrokerClient::getBrokerName,
+                        client -> normalizeBrokerName(client.getBrokerName()),
                         Function.identity()
                 ));
         this.redisTemplate = redisTemplate;
@@ -94,6 +98,14 @@ public class BrokerService {
         });
     }
 
+    public BrokerPortfolio getPortfolioFresh(String brokerName, String accountId) {
+        return timedCall("portfolio", brokerName, () -> {
+            BrokerPortfolio portfolio = resolveBroker(brokerName).getPortfolio(accountId);
+            cacheValue(CACHE_PREFIX_PORTFOLIO + brokerName + ":" + accountId, portfolio);
+            return portfolio;
+        });
+    }
+
     public void evictAccountCache(String brokerName, String accountId) {
         List<String> keys = List.of(
                 CACHE_PREFIX_PORTFOLIO + brokerName + ":" + accountId,
@@ -105,6 +117,16 @@ public class BrokerService {
             log.error("Failed to evict broker cache broker={} account={} errorType={}",
                     brokerName, accountId, exception.getClass().getSimpleName());
         }
+    }
+
+    public BrokerAccountSummary getAccountSummary(String brokerName, String accountId) {
+        return timedCall("account-summary", brokerName,
+                () -> resolveBroker(brokerName).getAccountSummary(accountId));
+    }
+
+    public OrderValidityWindow getOrderValidityWindow(String brokerName, String accountId) {
+        return timedCall("order-validity", brokerName,
+                () -> resolveBroker(brokerName).getOrderValidityWindow(accountId));
     }
 
     /** 熔断器打开时的降级处理：优先返回缓存数据，无缓存则抛出 503 */
@@ -254,8 +276,24 @@ public class BrokerService {
     }
 
     public boolean supportsWatchlist(String brokerName, String accountId) {
-        BrokerClient client = brokerMap.get(brokerName);
+        BrokerClient client = brokerMap.get(normalizeBrokerName(brokerName));
         return client != null && client.supportsWatchlist(accountId);
+    }
+
+    public boolean supportsWatchlistSync(String brokerName, String accountId) {
+        BrokerClient client = brokerMap.get(normalizeBrokerName(brokerName));
+        return client != null && client.supportsWatchlistSync(accountId);
+    }
+
+    public List<BrokerWatchlist> getWatchlists(String brokerName, String accountId) {
+        return timedCall("watchlist", brokerName,
+                () -> resolveBroker(brokerName).getWatchlists(accountId));
+    }
+
+    public BrokerWatchlist upsertWatchlist(
+            String brokerName, String accountId, String name, List<String> symbols) {
+        return timedCall("watchlist", brokerName,
+                () -> resolveBroker(brokerName).upsertWatchlist(accountId, name, symbols));
     }
 
     public List<BrokerWatchlistItem> fallbackWatchlist(String brokerName, String accountId, Throwable ex) {
@@ -275,12 +313,16 @@ public class BrokerService {
     // -------------------------------------------------------------------------
 
     private BrokerClient resolveBroker(String brokerName) {
-        BrokerClient client = brokerMap.get(brokerName);
+        BrokerClient client = brokerMap.get(normalizeBrokerName(brokerName));
         if (client == null) {
             throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                     "不支持的券商: " + brokerName);
         }
         return client;
+    }
+
+    private static String normalizeBrokerName(String brokerName) {
+        return brokerName == null ? null : brokerName.trim().toUpperCase(Locale.ROOT);
     }
 
     /**

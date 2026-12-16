@@ -4,12 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -39,6 +42,31 @@ class TastytradeRequestRateLimiterTest {
                 limiter.classify(request(HttpMethod.GET, "/accounts/acct/positions")));
         assertEquals(TastytradeRequestRateLimiter.Lane.ORDER_WRITE,
                 limiter.classify(request(HttpMethod.POST, "/accounts/acct/orders")));
+        ClientRequest priorityRead = ClientRequest.create(
+                        HttpMethod.GET, URI.create("https://api.tastyworks.com/accounts/acct/orders/123"))
+                .attribute(TastytradeRequestRateLimiter.PRIORITY_ORDER_READ_ATTRIBUTE, true)
+                .build();
+        assertEquals(TastytradeRequestRateLimiter.Lane.ORDER_READ_AFTER_SUBMIT,
+                limiter.classify(priorityRead));
+    }
+
+    @Test
+    void postSubmitOrderReadUsesGlobalBudgetInsteadOfPollingInterval() {
+        @SuppressWarnings("unchecked")
+        RedisTemplate<String, String> redisTemplate = mock(RedisTemplate.class);
+        when(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
+                .thenReturn(0L);
+        TastytradeRequestRateLimiter limiter = limiter(redisTemplate, 0);
+
+        limiter.acquire(TastytradeRequestRateLimiter.Lane.ORDER_READ_AFTER_SUBMIT);
+
+        verify(redisTemplate).execute(
+                any(RedisScript.class),
+                eq(List.of(
+                        "broker:rate-limit:{tastytrade}:global-read",
+                        "broker:rate-limit:{tastytrade}:lane:order_read_after_submit")),
+                eq("10"), eq("10"), eq("10"), eq("10.0"), eq("120000"));
     }
 
     @Test
@@ -83,6 +111,34 @@ class TastytradeRequestRateLimiterTest {
         assertEquals(1, calls.get());
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, response.statusCode());
         response.releaseBody().block();
+    }
+
+    @Test
+    void responseBodyInstrumentationPreservesTokenJson() {
+        @SuppressWarnings("unchecked")
+        RedisTemplate<String, String> redisTemplate = mock(RedisTemplate.class);
+        when(redisTemplate.execute(
+                any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
+                .thenReturn(0L);
+        TastytradeRequestRateLimiter limiter = limiter(redisTemplate, 0);
+        String expectedBody = "{\"access_token\":\"test-token\"}";
+        ClientResponse originalResponse = ClientResponse.create(HttpStatus.OK)
+                .header("Content-Type", "application/json")
+                .body(expectedBody)
+                .build();
+        assertEquals(expectedBody,
+                originalResponse.bodyToMono(String.class).block(Duration.ofSeconds(2)));
+
+        ExchangeFunction exchange = ignored -> Mono.just(ClientResponse.create(HttpStatus.OK)
+                .header("Content-Type", "application/json")
+                .body(expectedBody)
+                .build());
+
+        ClientResponse response = limiter.exchangeFilter()
+                .filter(request(HttpMethod.POST, "/oauth/token"), exchange)
+                .block(Duration.ofSeconds(2));
+
+        assertEquals(expectedBody, response.bodyToMono(String.class).block(Duration.ofSeconds(2)));
     }
 
     @Test

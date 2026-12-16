@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.controller;
 
 import com.tradex.flashtrade.broker.dto.OrderRequest;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
@@ -75,5 +76,18 @@ class TradeControllerTest {
                 .isEqualTo(ErrorCode.INVALID_ARGUMENT);
 
         verify(tradeExecutionService).placeOrder(USERNAME, ACCOUNT_ID, request);
+    }
+
+    @Test
+    void currentOrderValidityEndpointReturnsTheAuthorizedWindow() {
+        var user = User.withUsername(USERNAME).password("unused").roles("TRADER").build();
+        when(tradeExecutionService.getOrderValidityWindow(USERNAME, ACCOUNT_ID))
+                .thenReturn(OrderValidityWindow.REGULAR);
+
+        var response = tradeController.getOrderValidityWindow(user, ACCOUNT_ID);
+
+        org.assertj.core.api.Assertions.assertThat(response.getBody().data())
+                .isEqualTo(OrderValidityWindow.REGULAR);
+        verify(tradeExecutionService).getOrderValidityWindow(USERNAME, ACCOUNT_ID);
     }
 }

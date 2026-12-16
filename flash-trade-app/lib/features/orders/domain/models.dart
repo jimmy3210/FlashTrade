@@ -15,6 +15,8 @@ class OrderResponse {
     this.price,
     required this.status,
     required this.createdAt,
+    this.failureReason,
+    this.failureReasonDetail,
   });
 
   final String id;
@@ -32,6 +34,8 @@ class OrderResponse {
   final double? price;
   final String status;
   final String createdAt;
+  final String? failureReason;
+  final String? failureReasonDetail;
 
   factory OrderResponse.fromJson(Map<String, dynamic> json) => OrderResponse(
     id: (json['id'] ?? json['externalOrderId']).toString(),
@@ -51,6 +55,8 @@ class OrderResponse {
     status: json['status'] as String? ?? 'UNKNOWN',
     orderSource: json['orderSource'] as String? ?? 'FLASH_TRADE',
     createdAt: json['createdAt'] as String? ?? '',
+    failureReason: json['failureReason'] as String?,
+    failureReasonDetail: json['failureReasonDetail'] as String?,
   );
 }
 

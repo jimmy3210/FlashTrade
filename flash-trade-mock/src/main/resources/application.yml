@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: flash-trade-mock
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3308/flash_trade_dev?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${SPRING_DATASOURCE_USERNAME:flashtrade}
+    password: ${SPRING_DATASOURCE_PASSWORD:flashtrade123}
+    driver-class-name: com.mysql.cj.jdbc.Driver
 
 flashtrade:
   mock:

@@ -13,18 +13,58 @@ class LoginResponse {
   );
 }
 
+class TraderProfile {
+  const TraderProfile({required this.userId, required this.username});
+
+  final String userId;
+  final String username;
+
+  factory TraderProfile.fromJson(Map<String, dynamic> json) => TraderProfile(
+    userId: json['userId'] as String,
+    username: json['username'] as String,
+  );
+}
+
 class AuthRepository {
   const AuthRepository(this._dio);
   final Dio _dio;
 
-  Future<LoginResponse> login(String username, String password) async {
+  Future<LoginResponse> login(String userId, String password) async {
     final response = await _dio.post(
       ApiConstants.login,
-      data: {'username': username, 'password': password},
+      data: {'userId': userId, 'password': password},
     );
     final data = response.data;
     if (data is! Map<String, dynamic>) {
       throw StateError('Unexpected login response format');
+    }
+    return LoginResponse.fromJson(data);
+  }
+
+  Future<TraderProfile> getTraderProfile() async {
+    final response = await _dio.get(ApiConstants.traderProfile);
+    final data = response.data;
+    if (data is! Map<String, dynamic>) {
+      throw StateError('Unexpected profile response format');
+    }
+    return TraderProfile.fromJson(data);
+  }
+
+  Future<void> updateDisplayName(String username) async {
+    await _dio.patch(ApiConstants.traderProfile, data: {'username': username});
+  }
+
+  Future<LoginResponse> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final response = await _dio.post(
+      ApiConstants.changePassword,
+      data: {'currentPassword': currentPassword, 'newPassword': newPassword},
+    );
+    final data = response.data;
+    if (data is! Map<String, dynamic>) {
+      throw StateError('Unexpected password change response format');
     }
     return LoginResponse.fromJson(data);
   }

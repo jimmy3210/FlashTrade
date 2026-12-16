@@ -29,6 +29,7 @@ class ApiError {
   final String? traceId;
 
   static ApiError? tryParse(dynamic body) {
+    body = ApiInterceptor.fromApiCase(body);
     if (body is! Map<String, dynamic>) return null;
 
     final code = body['code'];
@@ -100,6 +101,7 @@ class ApiInterceptor extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
+    options.data = ApiInterceptor.toApiCase(options.data);
     final token = await SecureStorageService.getAccessToken();
     if (token != null) {
       options.headers['Authorization'] = 'Bearer $token';
@@ -158,7 +160,7 @@ class ApiInterceptor extends Interceptor {
 
         if (isLogoutRequest) {
           err.requestOptions.data = {
-            'refreshToken': await SecureStorageService.getRefreshToken(),
+            'refresh_token': await SecureStorageService.getRefreshToken(),
           };
         }
         err.requestOptions.extra[_refreshRetryKey] = true;
@@ -197,7 +199,7 @@ class ApiInterceptor extends Interceptor {
 
     final response = await _refreshDio.post(
       '${ApiConstants.baseUrl}${ApiConstants.refresh}',
-      data: {'refreshToken': refreshToken},
+      data: {'refresh_token': refreshToken},
     );
 
     final tokenData = ApiInterceptor.unwrapApiResponse(response.data);
@@ -217,6 +219,7 @@ class ApiInterceptor extends Interceptor {
   }
 
   static dynamic unwrapApiResponse(dynamic body) {
+    body = fromApiCase(body);
     if (body is Map<String, dynamic> && body['code'] == 'SUCCESS') {
       return body['data'];
     }
@@ -224,5 +227,54 @@ class ApiInterceptor extends Interceptor {
       return body['data'];
     }
     return body;
+  }
+
+  static dynamic toApiCase(dynamic value) => _transformApiKeys(value, true);
+
+  static dynamic fromApiCase(dynamic value) => _transformApiKeys(value, false);
+
+  static dynamic _transformApiKeys(dynamic value, bool toApi) {
+    if (value is List) {
+      return value.map((item) => _transformApiKeys(item, toApi)).toList();
+    }
+
+    if (value is! Map) return value;
+
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        _convertApiKey(
+          entry.key.toString(),
+          toApi,
+        ): !toApi && entry.key == 'field' && entry.value is String
+            ? _toClientKey(entry.value as String)
+            : _transformApiKeys(entry.value, toApi),
+    };
+  }
+
+  static String _convertApiKey(String key, bool toApi) {
+    if (!toApi) return _toClientKey(key);
+    if (key != 'username' && !RegExp(r'[a-z0-9][A-Z]').hasMatch(key)) {
+      return key;
+    }
+
+    final snakeCase = key
+        .replaceAllMapped(
+          RegExp(r'([a-z0-9])([A-Z])'),
+          (match) => '${match[1]}_${match[2]}',
+        )
+        .toLowerCase();
+    return snakeCase.replaceAllMapped(
+      RegExp(r'(^|_)username$'),
+      (match) => '${match[1]}user_name',
+    );
+  }
+
+  static String _toClientKey(String key) {
+    final camelCase = key.replaceAllMapped(
+      RegExp(r'_([a-z0-9])'),
+      (match) => match[1]!.toUpperCase(),
+    );
+    if (camelCase == 'userName') return 'username';
+    return camelCase.replaceAll('UserName', 'Username');
   }
 }

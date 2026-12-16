@@ -330,7 +330,6 @@
                     <password>${env.DB_PASSWORD}</password>
                     <locations>
                         <location>filesystem:src/main/resources/db/migration</location>
-                        <location>filesystem:src/main/resources/db/seed</location>
                     </locations>
                 </configuration>
             </plugin>

@@ -56,7 +56,7 @@ public class PortfolioController {
 
     @GetMapping("/portfolio/positions")
     @Operation(summary = "查询持仓",
-               description = "读取当前登录用户授权账户的持仓快照；Tastytrade 快照由后台异步更新。")
+               description = "读取当前登录用户授权账户的持仓快照；未绑定当前券商账户时返回空列表，显式指定账户仍需通过授权校验；Tastytrade 快照由后台异步更新。")
     public ResponseEntity<ApiResponse<List<PositionResponse>>> getPositions(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) String accountId,
@@ -70,7 +70,7 @@ public class PortfolioController {
 
     @GetMapping("/portfolio/sync-status")
     @Operation(summary = "查询组合快照同步状态",
-               description = "返回当前授权账户的订单与持仓快照同步状态及最近成功时间。")
+               description = "返回当前授权账户的订单与持仓快照同步状态及最近成功时间；未绑定当前券商账户时返回不适用状态。")
     public ResponseEntity<ApiResponse<PortfolioSyncStatusResponse>> getSyncStatus(
             @AuthenticationPrincipal UserDetails userDetails) {
         return ResponseEntity.ok(ApiResponse.success(
@@ -79,7 +79,7 @@ public class PortfolioController {
 
     @GetMapping("/orders")
     @Operation(summary = "查询订单",
-               description = "读取当前登录用户授权账户的订单；Tastytrade 订单由后台同步并持久化。paginated=true（默认）时返回分页结果；paginated=false 时返回全件列表。")
+               description = "读取当前登录用户授权账户的订单；未绑定当前券商账户时返回空列表；Tastytrade 订单由后台同步并持久化。paginated=true（默认）时返回分页结果；paginated=false 时返回全件列表。")
     public ResponseEntity<ApiResponse<?>> getOrders(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) OrderStatus status,
@@ -105,7 +105,7 @@ public class PortfolioController {
 
     @GetMapping("/trades")
     @Operation(summary = "查询成交",
-               description = "返回当前登录用户的成交记录。可选 brokerName 参数按券商过滤。")
+               description = "仅返回当前绑定账户的成交记录；可选 brokerName 与当前绑定券商不一致时返回空列表。")
     public ResponseEntity<ApiResponse<List<TradeResponse>>> getTrades(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) String brokerName) {
@@ -122,10 +122,14 @@ public class PortfolioController {
      */
     @GetMapping("/portfolio/asset-view")
     @Operation(summary = "资产视图（聚合）",
-               description = "以当前绑定券商账户的实时持仓/订单为准，并结合本地成交历史和行情计算 PositionView。可按已授权账户 ID 过滤。")
+               description = "以当前绑定券商账户的实时持仓/订单为准，并结合本地成交历史和行情计算 PositionView。未绑定当前券商账户时返回空列表；显式指定账户仍需通过授权校验。")
     public ResponseEntity<ApiResponse<List<PositionView>>> getAssetView(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) String accountId) {
+        if ((accountId == null || accountId.isBlank())
+                && !portfolioSnapshotService.hasCurrentBoundAccount(userDetails.getUsername())) {
+            return ResponseEntity.ok(ApiResponse.success(List.of()));
+        }
         Long userId = userLookupService.getUserIdByUsername(userDetails.getUsername());
         String boundAccountId = tradeExecutionService.getAuthorizedAccountId(
                 userDetails.getUsername(), accountId);

@@ -116,11 +116,20 @@ class BrokerServiceTest {
         when(valueOps.get(anyString())).thenReturn(null);
         when(mockBrokerClient.getOrders(ACCOUNT_ID)).thenReturn(orders);
 
-        List<BrokerOrder> result = brokerService.getOrders(BROKER_NAME, ACCOUNT_ID);
+        List<BrokerOrder> result = brokerService.getOrders("schwab", ACCOUNT_ID);
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getExternalOrderId()).isEqualTo("ORD-001");
         verify(valueOps).set(anyString(), anyString(), eq(5L), eq(TimeUnit.MINUTES));
+    }
+
+    @Test
+    void supportsWatchlist_normalizesBrokerName() {
+        when(mockBrokerClient.supportsWatchlist(ACCOUNT_ID)).thenReturn(true);
+        when(mockBrokerClient.supportsWatchlistSync(ACCOUNT_ID)).thenReturn(true);
+
+        assertThat(brokerService.supportsWatchlist(" schwab ", ACCOUNT_ID)).isTrue();
+        assertThat(brokerService.supportsWatchlistSync("schwab", ACCOUNT_ID)).isTrue();
     }
 
     // -------------------------------------------------------------------------

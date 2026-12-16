@@ -24,13 +24,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get navOrders => '订单';
 
   @override
+  String get navPerformance => '业绩';
+
+  @override
   String get loginTitle => 'FlashTrade';
 
   @override
   String get loginSubtitle => '登录';
 
   @override
-  String get loginUsername => '用户名';
+  String get loginUsername => '登录 ID';
 
   @override
   String get loginPassword => '密码';
@@ -88,6 +91,132 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeRefresh => '刷新';
 
   @override
+  String get networkUnavailable => '未检测到网络连接，请连接网络后重试。';
+
+  @override
+  String get serverConnectionFailed => '仍无法连接服务器，请检查网络或联系管理员。';
+
+  @override
+  String get marketStreamReconnecting => '实时行情连接中断，正在尝试重连；其他功能仍可继续使用。';
+
+  @override
+  String get settingsTitle => '设置';
+
+  @override
+  String get settingsClose => '关闭设置';
+
+  @override
+  String get settingsChangePasswordTitle => '修改密码';
+
+  @override
+  String get settingsPasswordLengthHint => '密码长度须为 6 至 100 个字符。';
+
+  @override
+  String get settingsCurrentPassword => '当前密码';
+
+  @override
+  String get settingsNewPassword => '新密码';
+
+  @override
+  String get settingsConfirmPassword => '确认新密码';
+
+  @override
+  String get settingsCurrentPasswordRequired => '请输入当前密码。';
+
+  @override
+  String get settingsNewPasswordRequired => '请输入新密码。';
+
+  @override
+  String get settingsConfirmPasswordRequired => '请再次输入新密码。';
+
+  @override
+  String get settingsPasswordsDoNotMatch => '两次输入的新密码不一致。';
+
+  @override
+  String get settingsPasswordUnchanged => '新密码不能与当前密码相同。';
+
+  @override
+  String get settingsCurrentPasswordIncorrect => '当前密码不正确。';
+
+  @override
+  String get settingsPasswordChangeSuccess => '密码已修改。';
+
+  @override
+  String get settingsPasswordChangeFailed => '密码修改失败，请检查输入后重试。';
+
+  @override
+  String get settingsPasswordChangeUnconfirmed => '暂时无法确认密码是否修改成功，请使用新密码尝试登录。';
+
+  @override
+  String get settingsSavePassword => '保存新密码';
+
+  @override
+  String get settingsShowPasswords => '显示密码';
+
+  @override
+  String get settingsHidePasswords => '隐藏密码';
+
+  @override
+  String get settingsDisplayNameTitle => '用户信息';
+
+  @override
+  String get settingsDisplayName => '用户名';
+
+  @override
+  String get settingsDisplayNameRequired => '请输入用户名。';
+
+  @override
+  String get settingsDisplayNameTooLong => '用户名最多 50 个字符。';
+
+  @override
+  String get settingsSaveDisplayName => '保存用户名';
+
+  @override
+  String get settingsDisplayNameSuccess => '用户名已更新。';
+
+  @override
+  String get settingsDisplayNameFailed => '用户名更新失败，请重试。';
+
+  @override
+  String get settingsProfileLoadFailed => '无法加载用户资料，请检查网络后重试。';
+
+  @override
+  String get notificationsTitle => '消息通知';
+
+  @override
+  String get notificationsRecentHint => '仅显示最近 7 天的通知。';
+
+  @override
+  String get notificationsEmpty => '最近 7 天没有通知。';
+
+  @override
+  String get notificationsLoadFailed => '通知加载失败，请检查连接后重试。';
+
+  @override
+  String get notificationsRetry => '重试';
+
+  @override
+  String get notificationsRefresh => '刷新通知';
+
+  @override
+  String get notificationsClose => '关闭通知';
+
+  @override
+  String get notificationsRead => '已读';
+
+  @override
+  String get notificationsUnread => '未读';
+
+  @override
+  String get notificationsMarkRead => '标记已读';
+
+  @override
+  String get notificationsMarkAllRead => '全部标记已读';
+
+  @override
+  String get notificationsActionFailed => '更新通知状态失败，请刷新后确认。';
+
+  @override
   String get portfolioTitle => '持仓';
 
   @override
@@ -104,6 +233,33 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get portfolioEmpty => '暂无持仓';
+
+  @override
+  String get performanceTitle => '业绩查询';
+
+  @override
+  String get performanceMonth => '月份';
+
+  @override
+  String get performanceDate => '日期';
+
+  @override
+  String get performanceTotalPnl => '总盈亏';
+
+  @override
+  String get performanceRealizedPnl => '已实现盈亏';
+
+  @override
+  String get performanceMarketValue => '账户市值';
+
+  @override
+  String get performanceEmpty => '所选月份暂无业绩数据。';
+
+  @override
+  String get performanceLoadFailed => '业绩数据加载失败，请稍后重试。';
+
+  @override
+  String get performanceRefresh => '刷新业绩';
 
   @override
   String get tradeTitle => '下单';
@@ -280,7 +436,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get closeAllPositionsWarning =>
-      '以下计划基于券商当前持仓，确认后将按市价 DAY 逐笔提交。券商受理不代表已成交；若结果未确认，请核对订单，勿重复提交。';
+      '以下计划基于当前持仓，确认后将按市价 DAY 逐笔提交。提交受理不代表已成交；若结果未确认，请勿重复提交。';
 
   @override
   String closeAllPositionsConfirm(int count) {
@@ -297,7 +453,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get closeAllPositionsEffectClose => '平仓';
 
   @override
-  String get closeAllPositionsEmpty => '券商当前没有可平持仓';
+  String get closeAllPositionsEmpty => '当前没有可平持仓';
 
   @override
   String get closeAllPositionsLoading => '处理中…';
@@ -306,10 +462,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get closeAllPositionsResultTitle => '平仓订单提交结果';
 
   @override
-  String get closeAllPositionsStatusAccepted => '券商已受理（未确认成交）';
+  String get closeAllPositionsStatusAccepted => '已受理（未确认成交）';
 
   @override
-  String get closeAllPositionsStatusUnknown => '结果未确认，请核对订单';
+  String get closeAllPositionsStatusUnknown => '等待订单确认结果';
 
   @override
   String get closeAllPositionsStatusNotSubmitted => '未提交';
@@ -318,10 +474,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get closeAllPositionsStatusRejected => '未提交/已拒绝';
 
   @override
-  String get closeAllPositionsPreviewFailed => '无法获取完整的券商平仓预览，未提交订单。';
+  String get closeAllPositionsPreviewFailed => '无法获取完整的平仓预览，未提交订单。';
 
   @override
-  String get closeAllPositionsExecutionUnknown => '提交结果未确认。请先核对券商订单，不要重复提交。';
+  String get closeAllPositionsExecutionUnknown => '提交结果尚未确认，请勿重复提交。';
 
   @override
   String closeAllPositionsOrderLine(
@@ -363,6 +519,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get desktopCash => '现金';
+
+  @override
+  String get desktopMarketPreMarket => '盘前';
+
+  @override
+  String get desktopMarketOpen => '盘中';
+
+  @override
+  String get desktopMarketAfterHours => '盘后';
+
+  @override
+  String get desktopMarketOvernight => '夜盘';
+
+  @override
+  String get desktopMarketClosed => '休市';
+
+  @override
+  String get desktopAccountNotBound => '未绑定';
+
+  @override
+  String get desktopHeaderDataUnavailable => '不可用';
 
   @override
   String get desktopWatchList => '自选股';
@@ -523,13 +700,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get navOrders => '訂單';
 
   @override
+  String get navPerformance => '業績';
+
+  @override
   String get loginTitle => 'FlashTrade';
 
   @override
   String get loginSubtitle => '登入';
 
   @override
-  String get loginUsername => '使用者名稱';
+  String get loginUsername => '登入 ID';
 
   @override
   String get loginPassword => '密碼';
@@ -587,6 +767,132 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get homeRefresh => '重新整理';
 
   @override
+  String get networkUnavailable => '未偵測到網路連線，請連線後重試。';
+
+  @override
+  String get serverConnectionFailed => '仍無法連線伺服器，請檢查網路或聯絡管理員。';
+
+  @override
+  String get marketStreamReconnecting => '即時行情連線中斷，正在嘗試重新連線；其他功能仍可繼續使用。';
+
+  @override
+  String get settingsTitle => '設定';
+
+  @override
+  String get settingsClose => '關閉設定';
+
+  @override
+  String get settingsChangePasswordTitle => '修改密碼';
+
+  @override
+  String get settingsPasswordLengthHint => '密碼長度須為 6 至 100 個字元。';
+
+  @override
+  String get settingsCurrentPassword => '目前密碼';
+
+  @override
+  String get settingsNewPassword => '新密碼';
+
+  @override
+  String get settingsConfirmPassword => '確認新密碼';
+
+  @override
+  String get settingsCurrentPasswordRequired => '請輸入目前密碼。';
+
+  @override
+  String get settingsNewPasswordRequired => '請輸入新密碼。';
+
+  @override
+  String get settingsConfirmPasswordRequired => '請再次輸入新密碼。';
+
+  @override
+  String get settingsPasswordsDoNotMatch => '兩次輸入的新密碼不一致。';
+
+  @override
+  String get settingsPasswordUnchanged => '新密碼不能與目前密碼相同。';
+
+  @override
+  String get settingsCurrentPasswordIncorrect => '目前密碼不正確。';
+
+  @override
+  String get settingsPasswordChangeSuccess => '密碼已修改。';
+
+  @override
+  String get settingsPasswordChangeFailed => '密碼修改失敗，請檢查輸入後重試。';
+
+  @override
+  String get settingsPasswordChangeUnconfirmed => '暫時無法確認密碼是否修改成功，請使用新密碼嘗試登入。';
+
+  @override
+  String get settingsSavePassword => '儲存新密碼';
+
+  @override
+  String get settingsShowPasswords => '顯示密碼';
+
+  @override
+  String get settingsHidePasswords => '隱藏密碼';
+
+  @override
+  String get settingsDisplayNameTitle => '使用者資訊';
+
+  @override
+  String get settingsDisplayName => '使用者名稱';
+
+  @override
+  String get settingsDisplayNameRequired => '請輸入使用者名稱。';
+
+  @override
+  String get settingsDisplayNameTooLong => '使用者名稱最多 50 個字元。';
+
+  @override
+  String get settingsSaveDisplayName => '儲存使用者名稱';
+
+  @override
+  String get settingsDisplayNameSuccess => '使用者名稱已更新。';
+
+  @override
+  String get settingsDisplayNameFailed => '使用者名稱更新失敗，請重試。';
+
+  @override
+  String get settingsProfileLoadFailed => '無法載入使用者資料，請檢查網路後重試。';
+
+  @override
+  String get notificationsTitle => '訊息通知';
+
+  @override
+  String get notificationsRecentHint => '僅顯示最近 7 天的通知。';
+
+  @override
+  String get notificationsEmpty => '最近 7 天沒有通知。';
+
+  @override
+  String get notificationsLoadFailed => '通知載入失敗，請檢查連線後重試。';
+
+  @override
+  String get notificationsRetry => '重試';
+
+  @override
+  String get notificationsRefresh => '重新整理通知';
+
+  @override
+  String get notificationsClose => '關閉通知';
+
+  @override
+  String get notificationsRead => '已讀';
+
+  @override
+  String get notificationsUnread => '未讀';
+
+  @override
+  String get notificationsMarkRead => '標記已讀';
+
+  @override
+  String get notificationsMarkAllRead => '全部標記已讀';
+
+  @override
+  String get notificationsActionFailed => '更新通知狀態失敗，請重新整理後確認。';
+
+  @override
   String get portfolioTitle => '持倉';
 
   @override
@@ -603,6 +909,33 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get portfolioEmpty => '暫無持倉';
+
+  @override
+  String get performanceTitle => '業績查詢';
+
+  @override
+  String get performanceMonth => '月份';
+
+  @override
+  String get performanceDate => '日期';
+
+  @override
+  String get performanceTotalPnl => '總盈虧';
+
+  @override
+  String get performanceRealizedPnl => '已實現盈虧';
+
+  @override
+  String get performanceMarketValue => '帳戶市值';
+
+  @override
+  String get performanceEmpty => '所選月份暫無業績資料。';
+
+  @override
+  String get performanceLoadFailed => '業績資料載入失敗，請稍後重試。';
+
+  @override
+  String get performanceRefresh => '刷新業績';
 
   @override
   String get tradeTitle => '下單';
@@ -779,7 +1112,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get closeAllPositionsWarning =>
-      '以下計畫依據券商目前持倉，確認後將以市價 DAY 逐筆提交。券商受理不代表已成交；若結果未確認，請先核對訂單，勿重複提交。';
+      '以下計畫依據目前持倉，確認後將以市價 DAY 逐筆提交。提交受理不代表已成交；若結果未確認，請勿重複提交。';
 
   @override
   String closeAllPositionsConfirm(int count) {
@@ -796,7 +1129,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get closeAllPositionsEffectClose => '平倉';
 
   @override
-  String get closeAllPositionsEmpty => '券商目前沒有可平倉持倉';
+  String get closeAllPositionsEmpty => '目前沒有可平倉持倉';
 
   @override
   String get closeAllPositionsLoading => '處理中…';
@@ -805,10 +1138,10 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get closeAllPositionsResultTitle => '平倉訂單提交結果';
 
   @override
-  String get closeAllPositionsStatusAccepted => '券商已受理（未確認成交）';
+  String get closeAllPositionsStatusAccepted => '已受理（未確認成交）';
 
   @override
-  String get closeAllPositionsStatusUnknown => '結果未確認，請核對訂單';
+  String get closeAllPositionsStatusUnknown => '等待訂單確認結果';
 
   @override
   String get closeAllPositionsStatusNotSubmitted => '未提交';
@@ -817,10 +1150,10 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get closeAllPositionsStatusRejected => '未提交/已拒絕';
 
   @override
-  String get closeAllPositionsPreviewFailed => '無法取得完整的券商平倉預覽，未提交訂單。';
+  String get closeAllPositionsPreviewFailed => '無法取得完整的平倉預覽，未提交訂單。';
 
   @override
-  String get closeAllPositionsExecutionUnknown => '提交結果未確認。請先核對券商訂單，不要重複提交。';
+  String get closeAllPositionsExecutionUnknown => '提交結果尚未確認，請勿重複提交。';
 
   @override
   String closeAllPositionsOrderLine(
@@ -862,6 +1195,27 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get desktopCash => '現金';
+
+  @override
+  String get desktopMarketPreMarket => '盤前';
+
+  @override
+  String get desktopMarketOpen => '盤中';
+
+  @override
+  String get desktopMarketAfterHours => '盤後';
+
+  @override
+  String get desktopMarketOvernight => '夜盤';
+
+  @override
+  String get desktopMarketClosed => '休市';
+
+  @override
+  String get desktopAccountNotBound => '未綁定';
+
+  @override
+  String get desktopHeaderDataUnavailable => '無法使用';
 
   @override
   String get desktopWatchList => '自選股';

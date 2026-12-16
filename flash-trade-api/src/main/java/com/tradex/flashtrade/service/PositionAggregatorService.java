@@ -3,6 +3,7 @@ package com.tradex.flashtrade.service;
 import com.tradex.flashtrade.dto.portfolio.PositionView;
 import com.tradex.flashtrade.dto.portfolio.OrderResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.entity.Order;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
@@ -10,6 +11,7 @@ import com.tradex.flashtrade.entity.PositionEffect;
 import com.tradex.flashtrade.entity.Trade;
 import com.tradex.flashtrade.repository.OrderRepository;
 import com.tradex.flashtrade.repository.TradeRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -17,9 +19,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -35,7 +42,7 @@ import java.util.stream.Collectors;
  *   <li>avgCost = 当前方向开仓成交金额 / 当前方向开仓成交量</li>
  *   <li>realizedPnl = 按当前净仓方向估算的平仓盈亏</li>
  *   <li>unrealizedPnl = (lastPrice - avgCost) × netQuantity</li>
- *   <li>totalQuantity = Σ 所有成交量（BUY + SELL，用于手续费统计）</li>
+ *   <li>totalQuantity = 当日成交量（BUY + SELL，用于手续费统计）</li>
  *   <li>pendingBuy / pendingSell 来自 OPEN 状态委托</li>
  *   <li>availableQuantity = max(0, |netQuantity| - 未成交平仓量)</li>
  *   <li>隔夜持仓的浮动盈亏按当前市价实时重算，不累加历史</li>
@@ -52,25 +59,39 @@ public class PositionAggregatorService {
     private final TradeRepository    tradeRepository;
     private final OrderRepository    orderRepository;
     private final MarketDataService  marketDataService;
+    private final BrokerAccountService brokerAccountService;
+    private final ZoneId snapshotZone;
 
     public PositionAggregatorService(TradeRepository tradeRepository,
                                      OrderRepository orderRepository,
-                                     MarketDataService marketDataService) {
+                                     MarketDataService marketDataService,
+                                     BrokerAccountService brokerAccountService,
+                                     @Value("${app.snapshot.timezone:America/New_York}")
+                                     String snapshotTimezone) {
         this.tradeRepository    = tradeRepository;
         this.orderRepository    = orderRepository;
         this.marketDataService  = marketDataService;
+        this.brokerAccountService = brokerAccountService;
+        this.snapshotZone = ZoneId.of(snapshotTimezone);
     }
 
     /**
-     * 计算指定用户所有账户的资产视图。
+     * 计算指定用户当前绑定账户的资产视图。
      *
      * @param userId 用户 ID
      * @return symbol 维度的资产视图列表（已按 symbol 排序）
      */
     @Transactional(readOnly = true)
     public List<PositionView> aggregate(Long userId) {
-        List<Trade> trades = tradeRepository.findByUserIdOrderByTradedAtDesc(userId);
-        return buildViews(userId, null, trades);
+        BrokerAccountDto account = currentBoundAccount(userId, null);
+        if (account == null) {
+            return List.of();
+        }
+        List<Trade> trades = tradeRepository
+                .findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtAsc(
+                        userId, account.getAccountNo(), account.getBrokerCode());
+        return buildViews(userId, account.getAccountNo(), account.getId(),
+                account.getBrokerCode(), trades, LocalDate.now(snapshotZone));
     }
 
     /**
@@ -82,8 +103,15 @@ public class PositionAggregatorService {
      */
     @Transactional(readOnly = true)
     public List<PositionView> aggregateByAccount(Long userId, String accountId) {
-        List<Trade> trades = tradeRepository.findByUserIdAndAccountIdOrderByTradedAtAsc(userId, accountId);
-        return buildViews(userId, accountId, trades);
+        BrokerAccountDto account = currentBoundAccount(userId, accountId);
+        if (account == null) {
+            return List.of();
+        }
+        List<Trade> trades = tradeRepository
+                .findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtAsc(
+                        userId, account.getAccountNo(), account.getBrokerCode());
+        return buildViews(userId, account.getAccountNo(), account.getId(),
+                account.getBrokerCode(), trades, LocalDate.now(snapshotZone));
     }
 
     public List<PositionView> aggregateLive(
@@ -91,11 +119,38 @@ public class PositionAggregatorService {
             String accountId,
             List<PositionResponse> livePositions,
             List<OrderResponse> liveOrders) {
-        Map<String, PositionView> historicalBySymbol = aggregateByAccount(userId, accountId).stream()
+        BrokerAccountDto boundAccount = currentBoundAccount(userId, accountId);
+        if (boundAccount == null) {
+            return List.of();
+        }
+        Long marketAccountId = boundAccount.getId();
+        String brokerName = boundAccount.getBrokerCode();
+        LocalDate businessDate = LocalDate.now(snapshotZone);
+        List<Trade> accountTrades =
+                tradeRepository.findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtAsc(
+                        userId, accountId, brokerName);
+        Map<String, PositionView> historicalBySymbol = buildViews(
+                        userId, accountId, marketAccountId, brokerName, accountTrades,
+                        businessDate).stream()
                 .collect(Collectors.toMap(PositionView::getSymbol, view -> view, (first, ignored) -> first));
         Map<String, List<OrderResponse>> activeOrdersBySymbol = liveOrders.stream()
                 .filter(order -> OPEN_STATUSES.contains(order.getStatus()))
                 .collect(Collectors.groupingBy(OrderResponse::getSymbol));
+        Map<String, BigDecimal> filledQuantityBySymbol = new HashMap<>();
+        for (OrderResponse order : liveOrders) {
+            LocalDateTime fillTime = order.getFilledAt() != null
+                    ? order.getFilledAt()
+                    : order.getCreatedAt();
+            if (order.getSymbol() == null || order.getFilledQuantity() == null
+                    || fillTime == null || !businessDate.equals(fillTime.toLocalDate())) {
+                continue;
+            }
+            String symbol = order.getSymbol().trim().toUpperCase(Locale.ROOT);
+            if (!symbol.isEmpty()) {
+                filledQuantityBySymbol.merge(
+                        symbol, order.getFilledQuantity().abs(), BigDecimal::add);
+            }
+        }
 
         List<PositionView> result = new ArrayList<>();
         for (PositionResponse position : livePositions) {
@@ -134,21 +189,18 @@ public class PositionAggregatorService {
                 }
             }
 
-            BigDecimal lastPrice = marketDataService.getLastPrice(position.getSymbol());
+            BigDecimal lastPrice = marketDataService.getLastPrice(
+                    userId, marketAccountId, position.getSymbol());
             if (lastPrice == null || lastPrice.signum() <= 0) {
                 lastPrice = position.getCurrentPrice() != null
                         ? position.getCurrentPrice()
                         : averageCost;
             }
-            BigDecimal unrealizedPnl = position.getUnrealizedPnl() != null
-                    ? position.getUnrealizedPnl()
-                    : lastPrice.subtract(averageCost).multiply(quantity);
+            BigDecimal unrealizedPnl = lastPrice.subtract(averageCost).multiply(quantity);
             BigDecimal realizedPnl = view.getRealizedPnl() == null
                     ? BigDecimal.ZERO
                     : view.getRealizedPnl();
-            BigDecimal marketValue = position.getMarketValue() != null
-                    ? position.getMarketValue()
-                    : lastPrice.multiply(quantity);
+            BigDecimal marketValue = lastPrice.multiply(quantity);
 
             view.setAccountId(accountId);
             view.setBrokerName(position.getBrokerName());
@@ -157,6 +209,12 @@ public class PositionAggregatorService {
             view.setPendingBuy(pendingBuy);
             view.setPendingSell(pendingSell);
             view.setAvailableQuantity(quantity.abs().subtract(pendingClosingQuantity).max(BigDecimal.ZERO));
+            BigDecimal historicalTotalQuantity = view.getTotalQuantity() == null
+                    ? BigDecimal.ZERO
+                    : view.getTotalQuantity();
+            BigDecimal liveFilledQuantity = filledQuantityBySymbol.getOrDefault(
+                    position.getSymbol().trim().toUpperCase(Locale.ROOT), BigDecimal.ZERO);
+            view.setTotalQuantity(historicalTotalQuantity.max(liveFilledQuantity));
             view.setAvgCost(averageCost.setScale(4, RoundingMode.HALF_UP));
             view.setRealizedPnl(realizedPnl.setScale(4, RoundingMode.HALF_UP));
             view.setUnrealizedPnl(unrealizedPnl.setScale(4, RoundingMode.HALF_UP));
@@ -176,7 +234,13 @@ public class PositionAggregatorService {
     // 内部聚合逻辑
     // -------------------------------------------------------------------------
 
-    private List<PositionView> buildViews(Long userId, String filterAccountId, List<Trade> trades) {
+    private List<PositionView> buildViews(
+            Long userId,
+            String filterAccountId,
+            Long marketAccountId,
+            String filterBrokerName,
+            List<Trade> trades,
+            LocalDate businessDate) {
         if (trades.isEmpty()) return List.of();
 
         // 按 (accountId, symbol) 分组
@@ -206,7 +270,10 @@ public class PositionAggregatorService {
 
             for (Trade t : symbolTrades) {
                 BigDecimal qty = t.getQuantity().abs();
-                totalQuantity = totalQuantity.add(qty);
+                if (t.getTradedAt() != null
+                        && businessDate.equals(t.getTradedAt().toLocalDate())) {
+                    totalQuantity = totalQuantity.add(qty);
+                }
 
                 if (t.getSide() == OrderSide.BUY) {
                     totalBuyQty    = totalBuyQty.add(qty);
@@ -234,9 +301,12 @@ public class PositionAggregatorService {
             BigDecimal pendingSell = BigDecimal.ZERO;
             BigDecimal pendingClosingQuantity = BigDecimal.ZERO;
             try {
-                List<Order> openOrders = orderRepository
-                        .findByUserIdAndAccountIdAndStatusInOrderByCreatedAtDesc(
-                                userId, accountId, OPEN_STATUSES);
+                List<Order> openOrders = filterBrokerName == null
+                        ? orderRepository.findByUserIdAndAccountIdAndStatusInOrderByCreatedAtDesc(
+                                userId, accountId, OPEN_STATUSES)
+                        : orderRepository
+                                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                                        userId, accountId, filterBrokerName, OPEN_STATUSES);
                 for (Order o : openOrders) {
                     if (!symbol.equals(o.getSymbol())) continue;
                     BigDecimal qty = o.getQuantity();
@@ -262,7 +332,7 @@ public class PositionAggregatorService {
                     .max(BigDecimal.ZERO);
 
             // 获取最新市场价；行情缺失时以成本价作为估算基准。
-            BigDecimal lastPrice = marketDataService.getLastPrice(symbol);
+            BigDecimal lastPrice = marketDataService.getLastPrice(userId, marketAccountId, symbol);
             if (lastPrice == null || lastPrice.compareTo(BigDecimal.ZERO) == 0) {
                 lastPrice = avgCost;
             }
@@ -304,5 +374,16 @@ public class PositionAggregatorService {
 
         result.sort((a, b) -> a.getSymbol().compareTo(b.getSymbol()));
         return result;
+    }
+
+    private BrokerAccountDto currentBoundAccount(Long userId, String accountNo) {
+        return brokerAccountService.findCurrentAccountForUser(userId)
+                .filter(account -> userId.equals(account.getCurrentBindingUserId()))
+                .filter(account -> "ACTIVE".equalsIgnoreCase(account.getStatus()))
+                .filter(account -> accountNo == null || accountNo.equals(account.getAccountNo()))
+                .filter(account -> account.getAccountNo() != null
+                        && account.getBrokerCode() != null
+                        && !account.getBrokerCode().isBlank())
+                .orElse(null);
     }
 }

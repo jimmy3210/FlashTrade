@@ -6,6 +6,7 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/storage/secure_storage.dart';
 import '../data/auth_repository.dart';
 import '../domain/auth_state.dart';
+import 'user_session_provider.dart';
 
 enum LogoutResult { completed, serverRevocationUnconfirmed }
 
@@ -13,21 +14,29 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
   return AuthRepository(DioClient.instance.dio);
 });
 
+final currentProfileProvider = FutureProvider<TraderProfile>((ref) async {
+  ref.watch(userSessionGenerationProvider);
+  return ref.read(authRepositoryProvider).getTraderProfile();
+});
+
 class AuthNotifier extends AsyncNotifier<AuthState> {
   @override
   Future<AuthState> build() async {
     final token = await SecureStorageService.getAccessToken();
-    if (token != null) {
-      final activeUsername = await SecureStorageService.getActiveUsername();
-      final subject = _subjectFromAccessToken(token);
-      if (subject != null &&
-          subject.trim().toLowerCase() !=
-              activeUsername?.trim().toLowerCase()) {
-        await SecureStorageService.saveActiveUsername(subject);
-      }
-      return AuthAuthenticated(token);
+    if (token == null) {
+      ref.read(activeUsernameProvider.notifier).state = null;
+      return const AuthUnauthenticated();
     }
-    return const AuthUnauthenticated();
+
+    var activeUsername = await SecureStorageService.getActiveUsername();
+    final subject = _subjectFromAccessToken(token);
+    if (subject != null &&
+        subject.trim().toLowerCase() != activeUsername?.trim().toLowerCase()) {
+      await SecureStorageService.saveActiveUsername(subject);
+      activeUsername = subject;
+    }
+    ref.read(activeUsernameProvider.notifier).state = activeUsername;
+    return AuthAuthenticated(token);
   }
 
   Future<void> login(String username, String password) async {
@@ -41,8 +50,35 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         refreshToken: response.refreshToken,
       );
       await SecureStorageService.saveActiveUsername(username);
+      ref.read(activeUsernameProvider.notifier).state = username
+          .trim()
+          .toLowerCase();
+      ref.read(userSessionGenerationProvider.notifier).state++;
       return AuthAuthenticated(response.accessToken);
     });
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final response = await ref
+        .read(authRepositoryProvider)
+        .changePassword(
+          currentPassword: currentPassword,
+          newPassword: newPassword,
+        );
+    await SecureStorageService.saveTokens(
+      accessToken: response.accessToken,
+      refreshToken: response.refreshToken,
+    );
+    ref.read(userSessionGenerationProvider.notifier).state++;
+    state = AsyncData(AuthAuthenticated(response.accessToken));
+  }
+
+  Future<void> changeDisplayName(String username) async {
+    await ref.read(authRepositoryProvider).updateDisplayName(username);
+    ref.invalidate(currentProfileProvider);
   }
 
   Future<LogoutResult> logout() async {
@@ -59,6 +95,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         try {
           await SecureStorageService.clearActiveUsername();
         } finally {
+          ref.read(activeUsernameProvider.notifier).state = null;
           state = const AsyncData(AuthUnauthenticated());
         }
       }

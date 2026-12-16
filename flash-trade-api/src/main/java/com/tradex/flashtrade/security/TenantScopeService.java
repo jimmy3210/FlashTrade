@@ -64,7 +64,7 @@ public class TenantScopeService {
         Long authenticatedUserId;
         try {
             authenticatedUserId = jdbc.queryForObject(
-                    "SELECT id FROM users WHERE username = ? AND enabled = 1",
+                    "SELECT id FROM users WHERE user_id = ? AND enabled = 1",
                     Long.class,
                     authentication.getName());
         } catch (EmptyResultDataAccessException exception) {

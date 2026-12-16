@@ -3,6 +3,7 @@ package com.tradex.flashtrade.service.admin;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +76,13 @@ public class OrderAdminService {
                 
                 if (filter.getUserId() != null) {
                     predicates.add(cb.equal(root.get("user").get("id"), filter.getUserId()));
+                }
+
+                if (filter.getUsername() != null && !filter.getUsername().isBlank()) {
+                    String username = filter.getUsername().trim().toLowerCase(Locale.ROOT);
+                    predicates.add(cb.like(
+                            cb.lower(root.get("user").get("username")),
+                            "%" + username + "%"));
                 }
                 
                 if (filter.getStatus() != null && !filter.getStatus().isEmpty()) {

@@ -3,6 +3,7 @@ package com.tradex.flashtrade.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tradex.flashtrade.config.SecurityConfig;
+import com.tradex.flashtrade.config.ApiJsonConfig;
 import com.tradex.flashtrade.entity.Role;
 import com.tradex.flashtrade.entity.User;
 import com.tradex.flashtrade.entity.AdminUser;
@@ -22,6 +23,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -59,6 +61,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -66,6 +69,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(AuthController.class)
 @Import({
         GlobalExceptionHandler.class,
+        ApiJsonConfig.class,
         SecurityConfig.class,
         JwtAuthenticationFilter.class,
         UserDetailsServiceImpl.class,
@@ -86,6 +90,8 @@ class AuthSessionIntegrationTest {
     private static final String LOGIN_PATH = "/api/v1/auth/login";
     private static final String REFRESH_PATH = "/api/v1/auth/refresh";
     private static final String LOGOUT_PATH = "/api/v1/auth/logout";
+    private static final String CHANGE_PASSWORD_PATH = "/api/v1/auth/change-password";
+    private static final String PROFILE_PATH = "/api/v1/auth/profile";
     private static final String WEB_CSRF_PATH = "/api/v1/auth/web/csrf";
     private static final String WEB_LOGIN_PATH = "/api/v1/auth/web/login";
     private static final String WEB_REFRESH_PATH = "/api/v1/auth/web/refresh";
@@ -98,6 +104,7 @@ class AuthSessionIntegrationTest {
     private MockMvc mockMvc;
 
     @Autowired
+    @Qualifier("apiObjectMapper")
     private ObjectMapper objectMapper;
 
     @Autowired
@@ -134,18 +141,20 @@ class AuthSessionIntegrationTest {
     private ValueOperations<String, String> valueOperations;
 
     private final Set<String> redisKeys = ConcurrentHashMap.newKeySet();
+    private User testUser;
 
     @BeforeEach
     void setUp() {
         redisKeys.clear();
 
-        User user = new User();
-        user.setId(100L);
-        user.setUsername(USERNAME);
-        user.setPasswordHash("test-password-hash");
-        user.setRole(Role.ROLE_TRADER);
-        user.setEnabled(true);
-        when(userRepository.findByUsername(USERNAME)).thenReturn(Optional.of(user));
+        testUser = new User();
+        testUser.setId(100L);
+        testUser.setUserId(USERNAME);
+        testUser.setUsername(USERNAME);
+        testUser.setPasswordHash("test-password-hash");
+        testUser.setRole(Role.ROLE_TRADER);
+        testUser.setEnabled(true);
+        when(userRepository.findByUserId(USERNAME)).thenReturn(Optional.of(testUser));
 
         AdminUser admin = new AdminUser();
         admin.setId(200L);
@@ -190,7 +199,7 @@ class AuthSessionIntegrationTest {
         MvcResult loginResult = mockMvc.perform(post(LOGIN_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"username":"session-test-user","password":"test-password"}
+                                {"user_id":"session-test-user","password":"test-password"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
@@ -260,6 +269,81 @@ class AuthSessionIntegrationTest {
     }
 
     @Test
+    void passwordChangeRequiresAuthenticationAndInvalidatesPreviousSessions() throws Exception {
+        mockMvc.perform(post(CHANGE_PASSWORD_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"current_password":"test-password","new_password":"new-password"}
+                                """))
+                .andExpect(status().isUnauthorized());
+
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("new-password", "test-password-hash")).thenReturn(false);
+        when(passwordEncoder.encode("new-password")).thenReturn("updated-password-hash");
+
+        String oldAccessToken = jwtTokenProvider.generateAccessToken(
+                USERNAME, JwtTokenProvider.TRADER_AUDIENCE, 0);
+        String oldRefreshToken = jwtTokenProvider.generateRefreshToken(
+                USERNAME, JwtTokenProvider.TRADER_AUDIENCE, 0);
+        MvcResult changeResult = mockMvc.perform(post(CHANGE_PASSWORD_PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + oldAccessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"current_password":"test-password","new_password":"new-password"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
+                .andReturn();
+
+        String newAccessToken = tokenFrom(changeResult, "accessToken");
+        String newRefreshToken = tokenFrom(changeResult, "refreshToken");
+        assertThat(testUser.getPasswordHash()).isEqualTo("updated-password-hash");
+        assertThat(testUser.getAuthVersion()).isEqualTo(1);
+        assertThat(jwtTokenProvider.getAuthVersion(newAccessToken)).isEqualTo(1);
+        assertThat(jwtTokenProvider.getAuthVersion(newRefreshToken)).isEqualTo(1);
+
+        mockMvc.perform(post(LOGOUT_PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + oldAccessToken))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(REFRESH_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                java.util.Map.of("refreshToken", oldRefreshToken))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+        mockMvc.perform(post(LOGOUT_PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + newAccessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                java.util.Map.of("refreshToken", newRefreshToken))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void traderCanUpdateDisplayNameWithoutChangingLoginId() throws Exception {
+        when(userRepository.findById(100L)).thenReturn(Optional.of(testUser));
+        String accessToken = jwtTokenProvider.generateAccessToken(
+                USERNAME, JwtTokenProvider.TRADER_AUDIENCE, 0);
+
+        mockMvc.perform(get(PROFILE_PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_id").value(USERNAME))
+                .andExpect(jsonPath("$.data.user_name").value(USERNAME));
+
+        mockMvc.perform(patch(PROFILE_PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"user_name\":\"Trader Display\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_id").value(USERNAME))
+                .andExpect(jsonPath("$.data.user_name").value("Trader Display"));
+
+        assertThat(testUser.getUserId()).isEqualTo(USERNAME);
+        assertThat(testUser.getUsername()).isEqualTo("Trader Display");
+    }
+
+    @Test
     void webSessionUsesHttpOnlyRefreshCookieAndRequiresCsrf() throws Exception {
         MvcResult csrfResult = mockMvc.perform(get(WEB_CSRF_PATH))
                 .andExpect(status().isOk())
@@ -274,7 +358,7 @@ class AuthSessionIntegrationTest {
         mockMvc.perform(post(WEB_LOGIN_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"username":"session-test-user","password":"test-password"}
+                                {"user_name":"session-test-user","password":"test-password"}
                                 """))
                 .andExpect(status().isForbidden());
 
@@ -283,7 +367,7 @@ class AuthSessionIntegrationTest {
                         .header("X-XSRF-TOKEN", csrfToken + "-invalid")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"username":"session-test-user","password":"test-password"}
+                                {"user_name":"session-test-user","password":"test-password"}
                                 """))
                 .andExpect(status().isForbidden());
 
@@ -298,11 +382,11 @@ class AuthSessionIntegrationTest {
                         .header("X-XSRF-TOKEN", csrfToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"username":"session-test-user","password":"test-password"}
+                                {"user_name":"session-test-user","password":"test-password"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
-                .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+                .andExpect(jsonPath("$.data.refresh_token").doesNotExist())
                 .andReturn();
 
         String accessToken = tokenFrom(loginResult, "accessToken");
@@ -330,7 +414,7 @@ class AuthSessionIntegrationTest {
                         .header("X-XSRF-TOKEN", csrfToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
-                .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+                .andExpect(jsonPath("$.data.refresh_token").doesNotExist())
                 .andReturn();
 
         String rotatedAccessToken = tokenFrom(refreshResult, "accessToken");
@@ -359,7 +443,7 @@ class AuthSessionIntegrationTest {
 
     private String tokenFrom(MvcResult result, String tokenName) throws Exception {
         JsonNode response = objectMapper.readTree(result.getResponse().getContentAsString());
-        return response.path("data").path(tokenName).asText();
+        return response.path("data").path(ApiJsonConfig.toApiFieldName(tokenName)).asText();
     }
 
     private String cookieValue(MvcResult result, String cookieName) {

@@ -63,7 +63,11 @@ public class JwtTokenProvider {
     }
 
     public String generateAccessToken(String username, String audience) {
-        return buildToken(username, audience, "access", jwtExpirationMs);
+        return generateAccessToken(username, audience, 0);
+    }
+
+    public String generateAccessToken(String username, String audience, int authVersion) {
+        return buildToken(username, audience, "access", jwtExpirationMs, authVersion);
     }
 
     public String generateRefreshToken(String username) {
@@ -71,16 +75,22 @@ public class JwtTokenProvider {
     }
 
     public String generateRefreshToken(String username, String audience) {
-        return buildToken(username, audience, "refresh", refreshExpirationMs);
+        return generateRefreshToken(username, audience, 0);
     }
 
-    private String buildToken(String subject, String audience, String tokenType, long expirationMs) {
+    public String generateRefreshToken(String username, String audience, int authVersion) {
+        return buildToken(username, audience, "refresh", refreshExpirationMs, authVersion);
+    }
+
+    private String buildToken(
+            String subject, String audience, String tokenType, long expirationMs, int authVersion) {
         Date now = new Date();
         return Jwts.builder()
                 .subject(subject)
                 .audience().add(audience).and()
                 .claim("typ", tokenType)
                 .claim("identity_type", ADMIN_AUDIENCE.equals(audience) ? "ADMIN" : "TRADER")
+                .claim("ver", authVersion)
                 .id(UUID.randomUUID().toString())
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + expirationMs))
@@ -102,6 +112,11 @@ public class JwtTokenProvider {
 
     public String getTokenType(String token) {
         return parseClaims(token).get("typ", String.class);
+    }
+
+    public int getAuthVersion(String token) {
+        Integer version = parseClaims(token).get("ver", Integer.class);
+        return version == null ? 0 : version;
     }
 
     public boolean validateToken(String token) {

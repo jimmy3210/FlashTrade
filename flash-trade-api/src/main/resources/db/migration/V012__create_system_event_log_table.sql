@@ -1,0 +1,23 @@
+CREATE TABLE `system_event_log` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '日志ID',
+  `event_type` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '事件类型：ERROR/WARN/INFO/ALERT',
+  `severity` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '严重级别：LOW/MEDIUM/HIGH/CRITICAL',
+  `component` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '组件名称：OrderService, BrokerClient等',
+  `message` varchar(500) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '事件消息',
+  `stack_trace` longtext COLLATE utf8mb4_unicode_ci COMMENT '堆栈跟踪（仅错误时）',
+  `related_user_id` bigint DEFAULT NULL COMMENT '相关用户ID',
+  `related_order_id` bigint DEFAULT NULL COMMENT '相关订单ID',
+  `related_resource` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '相关资源描述',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '事件时间',
+  `resolved` tinyint(1) DEFAULT '0' COMMENT '是否已解决',
+  `resolved_at` datetime DEFAULT NULL COMMENT '解决时间',
+  `resolved_by` bigint DEFAULT NULL COMMENT '解决人ID',
+  `resolution_note` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '解决备注',
+  PRIMARY KEY (`id`),
+  KEY `idx_event_type` (`event_type`),
+  KEY `idx_severity` (`severity`),
+  KEY `idx_component` (`component`),
+  KEY `idx_created_at` (`created_at`),
+  KEY `idx_resolved` (`resolved`),
+  KEY `idx_severity_created` (`severity`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统事件日志表';

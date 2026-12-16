@@ -1,10 +1,49 @@
 import 'package:dio/dio.dart';
 import '../../../core/constants/api_constants.dart';
+import '../../../core/network/api_interceptor.dart';
 import '../domain/close_all_positions.dart';
+import '../domain/current_account_summary.dart';
+import '../domain/order_validity_window.dart';
 
 class TradeRepository {
   const TradeRepository(this._dio);
   final Dio _dio;
+
+  Future<bool> hasCurrentBoundAccount() async {
+    try {
+      await _dio.get(ApiConstants.currentAccount);
+      return true;
+    } on DioException catch (exception) {
+      final responseError = exception.error;
+      final apiError = responseError is ApiError
+          ? responseError
+          : ApiError.tryParse(exception.response?.data);
+      if (exception.response?.statusCode == 404 &&
+          apiError?.code == 'RESOURCE_NOT_FOUND') {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  Future<OrderValidityWindow> getCurrentOrderValidityWindow() async {
+    final response = await _dio.get(ApiConstants.currentOrderValidity);
+    final responseData = response.data;
+    final data = responseData is Map ? responseData['data'] : responseData;
+    return OrderValidityWindow.fromApiValue(data);
+  }
+
+  Future<CurrentAccountSummary> getCurrentAccountSummary() async {
+    final response = await _dio.get(ApiConstants.currentAccountSummary);
+    final responseData = response.data;
+    final data = responseData is Map && responseData.containsKey('data')
+        ? responseData['data']
+        : responseData;
+    if (data is! Map) {
+      throw const FormatException('Account summary response is invalid');
+    }
+    return CurrentAccountSummary.fromJson(Map<String, dynamic>.from(data));
+  }
 
   Future<void> placeOrder({
     required String symbol,
@@ -19,6 +58,7 @@ class TradeRepository {
       'side': side,
       'orderType': orderType,
       'quantity': quantity,
+      'timeInForce': 'AUTO',
       'clientOrderId': clientOrderId,
       if (price != null) 'limitPrice': price,
     };

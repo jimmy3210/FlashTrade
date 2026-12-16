@@ -61,7 +61,7 @@ public class AdminCloseAllPositionsService {
             String userAgent) {
         TargetAccount target = resolveTarget(targetUserId);
         CloseAllPositionsPreviewResponse preview = tradeExecutionService.previewCloseAllPositions(
-                target.user().getUsername(), target.account().getId(), clientOperationId);
+                target.user().getUserId(), target.account().getId(), clientOperationId);
         audit(
                 "ADMIN_CLOSE_ALL_PREVIEW",
                 target,
@@ -77,7 +77,7 @@ public class AdminCloseAllPositionsService {
                 userAgent);
         return new AdminCloseAllPositionsPreviewResponse(
                 target.user().getId(),
-                target.user().getUsername(),
+                target.user().getUserId(),
                 target.account().getId(),
                 target.account().getBrokerName(),
                 BrokerAccountDto.maskAccountNo(target.account().getAccountNo()),

@@ -9,9 +9,6 @@ class TradeFormState {
     this.quantity = '',
     this.price = '',
     this.isLoading = false,
-    this.isRestoringPendingOrder = false,
-    this.hasUnconfirmedOrder = false,
-    this.pendingOrderStorageUnavailable = false,
     this.errorMessage,
   });
 
@@ -22,9 +19,6 @@ class TradeFormState {
   final String quantity;
   final String price;
   final bool isLoading;
-  final bool isRestoringPendingOrder;
-  final bool hasUnconfirmedOrder;
-  final bool pendingOrderStorageUnavailable;
   final String? errorMessage;
 
   TradeFormState copyWith({
@@ -35,9 +29,6 @@ class TradeFormState {
     String? quantity,
     String? price,
     bool? isLoading,
-    bool? isRestoringPendingOrder,
-    bool? hasUnconfirmedOrder,
-    bool? pendingOrderStorageUnavailable,
     Object? errorMessage = _sentinel,
   }) {
     return TradeFormState(
@@ -48,11 +39,6 @@ class TradeFormState {
       quantity: quantity ?? this.quantity,
       price: price ?? this.price,
       isLoading: isLoading ?? this.isLoading,
-      isRestoringPendingOrder:
-          isRestoringPendingOrder ?? this.isRestoringPendingOrder,
-      hasUnconfirmedOrder: hasUnconfirmedOrder ?? this.hasUnconfirmedOrder,
-      pendingOrderStorageUnavailable:
-          pendingOrderStorageUnavailable ?? this.pendingOrderStorageUnavailable,
       errorMessage: errorMessage == _sentinel
           ? this.errorMessage
           : errorMessage as String?,

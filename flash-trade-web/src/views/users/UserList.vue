@@ -40,7 +40,7 @@
           <el-input
             v-model="filters.keyword"
             clearable
-            placeholder="用户名或券商账户"
+            placeholder="登录 ID、表示名或券商账户"
             class="search-input"
           />
         </el-form-item>
@@ -76,7 +76,8 @@
         empty-text="没有符合条件的用户"
       >
         <el-table-column prop="userId" label="用户 ID" width="100" />
-        <el-table-column prop="username" label="用户名" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="loginId" label="登录 ID" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="username" label="表示名" min-width="160" show-overflow-tooltip />
         <el-table-column prop="companyName" label="所属公司" min-width="160" show-overflow-tooltip>
           <template #default="{ row }: { row: UserAdmin }">
             {{ row.companyName || '未分配' }}
@@ -189,6 +190,7 @@ import { loadIsPlatformAdmin } from '@/utils/adminPermissions'
 
 interface UserAdmin {
   userId: number
+  loginId: string
   username: string
   accountUserId: string | null
   brokerName: string | null
@@ -223,7 +225,8 @@ const filteredUsers = computed(() => {
   const keyword = filters.keyword.trim().toLocaleLowerCase()
   return users.value.filter(user => {
     const matchesKeyword = !keyword
-      || user.username.toLocaleLowerCase().includes(keyword)
+    || user.loginId.toLocaleLowerCase().includes(keyword)
+    || user.username.toLocaleLowerCase().includes(keyword)
       || (user.accountUserId ?? '').toLocaleLowerCase().includes(keyword)
     const matchesRole = !filters.role || user.role === filters.role
     const matchesStatus = filters.status === 'all'
@@ -312,6 +315,7 @@ const loadUsers = async () => {
     }
     const normalizedUsers = result.map(user => {
       if (!user || !Number.isSafeInteger(user.userId) || user.userId <= 0
+          || typeof user.loginId !== 'string'
           || typeof user.username !== 'string'
           || typeof user.role !== 'string'
           || (user.deleteFlag !== 0 && user.deleteFlag !== 1)

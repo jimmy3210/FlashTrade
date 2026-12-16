@@ -4,6 +4,7 @@ import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
@@ -13,6 +14,7 @@ import com.tradex.flashtrade.broker.dto.ComplexOrderRequest;
 import com.tradex.flashtrade.broker.dto.BrokerTradingStatus;
 import com.tradex.flashtrade.broker.dto.BalanceSnapshotTimeOfDay;
 import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.PositionEffect;
 
@@ -60,6 +62,18 @@ public interface BrokerClient {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getWatchlist");
     }
 
+    default boolean supportsWatchlistSync(String accountId) {
+        return false;
+    }
+
+    default List<BrokerWatchlist> getWatchlists(String accountId) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getWatchlists");
+    }
+
+    default BrokerWatchlist upsertWatchlist(String accountId, String name, List<String> symbols) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 upsertWatchlist");
+    }
+
     // -------------------------------------------------------------------------
     // 行情接口
     // -------------------------------------------------------------------------
@@ -84,6 +98,10 @@ public interface BrokerClient {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getTradingStatus");
     }
 
+    default OrderValidityWindow getOrderValidityWindow(String accountId) {
+        return OrderValidityWindow.DAY;
+    }
+
     default List<BrokerBalanceSnapshot> getBalanceSnapshots(
             String accountId, LocalDate snapshotDate, BalanceSnapshotTimeOfDay timeOfDay) {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getBalanceSnapshots");
@@ -103,6 +121,10 @@ public interface BrokerClient {
      */
     default PlaceOrderResult placeOrder(String accountId, OrderRequest request) {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 placeOrder");
+    }
+
+    default String resolveAutomaticTimeInForce(String accountId, OrderRequest request) {
+        return "DAY";
     }
 
     default boolean supportsOrderAction(OrderSide side, PositionEffect positionEffect) {

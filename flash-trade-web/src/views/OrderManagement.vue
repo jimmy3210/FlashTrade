@@ -17,8 +17,8 @@
       <el-form :model="filters" label-width="80px" class="filter-form">
         <el-row :gutter="20">
           <el-col :xs="24" :sm="12" :md="6">
-            <el-form-item label="用户ID">
-              <el-input v-model.number="filters.userId" placeholder="输入用户ID" clearable />
+            <el-form-item label="用户名">
+              <el-input v-model="filters.username" placeholder="输入用户名" clearable />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :md="6">
@@ -111,6 +111,7 @@
         <el-button type="primary" plain @click="loadOrders">重试</el-button>
       </el-alert>
       <el-table
+        class="orders-table"
         v-else
         :data="orders"
         stripe
@@ -119,9 +120,13 @@
         @row-click="viewOrderDetail"
         @sort-change="handleSortChange"
       >
-        <el-table-column prop="id" label="订单ID" width="80" sortable="custom" />
-        <el-table-column prop="username" label="用户" width="100" />
-        <el-table-column prop="symbol" label="股票代码" width="80" sortable="custom" />
+        <el-table-column prop="id" label="订单ID" width="90" sortable="custom" />
+        <el-table-column prop="username" label="用户名" width="220">
+          <template #default="{ row }">
+            <span class="username-cell">{{ row.username }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="symbol" label="股票代码" width="100" sortable="custom" />
         <el-table-column prop="side" label="方向" width="60">
           <template #default="{ row }">
             <el-tag :type="row.side === 'BUY' ? 'success' : 'danger'">
@@ -236,7 +241,7 @@
       </el-alert>
       <el-descriptions v-else-if="orderDetail" :column="2" border>
         <el-descriptions-item label="订单 ID">{{ orderDetail.id }}</el-descriptions-item>
-        <el-descriptions-item label="用户">{{ orderDetail.username }} ({{ orderDetail.userId }})</el-descriptions-item>
+        <el-descriptions-item label="用户">{{ orderDetail.username }}</el-descriptions-item>
         <el-descriptions-item label="券商">{{ orderDetail.brokerName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="账户">{{ maskAccountNo(orderDetail.accountNo) }}</el-descriptions-item>
         <el-descriptions-item label="股票代码">{{ orderDetail.symbol }}</el-descriptions-item>
@@ -280,7 +285,6 @@ interface Order {
 }
 
 interface OrderDetail extends Order {
-  userId: number
   brokerName?: string
   accountNo?: string
   orderType: string
@@ -298,7 +302,7 @@ interface PageResponse<T> {
 }
 
 interface Filters {
-  userId?: number
+  username?: string
   symbol?: string
   status?: string
   riskFlag?: string
@@ -342,7 +346,7 @@ const loadOrders = async () => {
     const params = {
       page: currentPage.value,
       pageSize: pageSize.value,
-      userId: filters.value.userId || undefined,
+      username: filters.value.username?.trim() || undefined,
       symbol: filters.value.symbol?.trim() || undefined,
       status: filters.value.status || undefined,
       riskFlag: filters.value.riskFlag || undefined,
@@ -374,11 +378,6 @@ const loadOrders = async () => {
 
 // 搜索订单
 const searchOrders = () => {
-  const userId = filters.value.userId
-  if (userId !== undefined && userId !== null && (!Number.isSafeInteger(userId) || userId <= 0)) {
-    ElMessage.warning('用户 ID 必须是正整数')
-    return
-  }
   if (filters.value.startDate && filters.value.endDate
       && filters.value.startDate > filters.value.endDate) {
     ElMessage.warning('开始日期不能晚于结束日期')
@@ -611,6 +610,27 @@ onMounted(() => {
 
 .order-safety-notice {
   margin-bottom: 16px;
+}
+
+:deep(.orders-table th.is-sortable .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+
+:deep(.orders-table th.is-sortable .caret-wrapper) {
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
+.username-cell {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
 .dialog-footer {

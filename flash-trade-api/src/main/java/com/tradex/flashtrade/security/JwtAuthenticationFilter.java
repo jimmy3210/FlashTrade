@@ -70,12 +70,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     ? adminUserDetailsService.loadUserByUsername(username)
                     : userDetailsService.loadUserByUsername(username);
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            userDetails, null, userDetails.getAuthorities());
-            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
-            SecurityContextHolder.getContext().setAuthentication(authentication);
+            if (!(userDetails instanceof JwtUserDetails jwtUserDetails)
+                    || jwtTokenProvider.getAuthVersion(token) == jwtUserDetails.getAuthVersion()) {
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(
+                                userDetails, null, userDetails.getAuthorities());
+                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+            }
         }
 
         filterChain.doFilter(request, response);

@@ -69,7 +69,7 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
         }
 
         String normalizedUsername = username.trim();
-        User existing = userRepository.findByUsernameForUpdate(normalizedUsername).orElse(null);
+        User existing = userRepository.findByUserIdForUpdate(normalizedUsername).orElse(null);
         String password = null;
         if (existing == null) {
             password = readPassword();
@@ -92,6 +92,7 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
         User user;
         if (existing == null) {
             user = new User();
+            user.setUserId(normalizedUsername);
             user.setUsername(normalizedUsername);
             user.setPasswordHash(passwordEncoder.encode(password));
             user.setRole(Role.ROLE_TRADER);

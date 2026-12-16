@@ -46,12 +46,6 @@ const routes = [
                 meta: { title: "在仓一览", requiresAuth: true }
             },
             {
-                path: "brokers",
-                name: "BrokerConfig",
-                component: () => import("@/views/BrokerConfig.vue"),
-                meta: { title: "券商配置", requiresAuth: true }
-            },
-            {
                 path: "risk",
                 name: "RiskManagement",
                 component: () => import("@/views/RiskManagement.vue"),
@@ -104,6 +98,18 @@ const routes = [
                 name: 'UserView',
                 component: () => import("@/views/users/UserView.vue"),
                 meta: { title: '预览用户', requiresAuth: true }
+            },
+            {
+                path: 'notifications',
+                name: 'NotificationManage',
+                component: () => import("@/views/notifications/NotificationManage.vue"),
+                meta: { title: '通知管理', requiresAuth: true }
+            },
+            {
+                path: 'log-retention',
+                name: 'LogRetentionPolicy',
+                component: () => import("@/views/LogRetentionPolicy.vue"),
+                meta: { title: '日志保留策略', requiresAuth: true, requiresPlatformAdmin: true }
             },
             {
                 path: 'broker-accounts',

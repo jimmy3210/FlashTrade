@@ -1,6 +1,8 @@
 package com.tradex.flashtrade.controller;
 
 import com.tradex.flashtrade.config.SecurityConfig;
+import com.tradex.flashtrade.config.ApiJsonConfig;
+import com.tradex.flashtrade.service.AnalyticsService;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.service.AdminUserService;
 import com.tradex.flashtrade.service.BrokerAccountService;
@@ -12,6 +14,7 @@ import com.tradex.flashtrade.security.JwtAuthenticationFilter;
 import com.tradex.flashtrade.security.JwtTokenProvider;
 import com.tradex.flashtrade.security.UserDetailsServiceImpl;
 import com.tradex.flashtrade.security.ClientIpResolver;
+import com.tradex.flashtrade.security.ActiveWebSocketSessionRegistry;
 import com.tradex.flashtrade.service.AdminCloseAllPositionsService;
 import com.tradex.flashtrade.service.CompanyService;
 import com.tradex.flashtrade.service.TokenBlacklistService;
@@ -45,6 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({
+        AnalyticsController.class,
         CompanyController.class,
         UserAdminController.class,
         BrokerAccountAdminController.class,
@@ -52,7 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         AdminPositionController.class,
         RiskController.class
 })
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
+@Import({ApiJsonConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class})
 class AdminScopeSecurityTest {
 
     @Autowired
@@ -60,6 +64,9 @@ class AdminScopeSecurityTest {
 
     @MockitoBean
     private CompanyService companyService;
+
+    @MockitoBean
+    private AnalyticsService analyticsService;
 
     @MockitoBean
     private AdminUserService adminUserService;
@@ -99,6 +106,9 @@ class AdminScopeSecurityTest {
 
     @MockitoBean
     private ClientIpResolver clientIpResolver;
+
+    @MockitoBean
+    private ActiveWebSocketSessionRegistry activeWebSocketSessionRegistry;
 
     @Test
     void superAdminJwtCanAccessPositionsRoute() throws Exception {
@@ -211,8 +221,8 @@ class AdminScopeSecurityTest {
         when(clientIpResolver.resolve(org.mockito.ArgumentMatchers.any())).thenReturn("127.0.0.1");
         mockMvc.perform(post("/positions/close_all")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"userId\":23,\"clientOperationId\":\"a1b2c3d4e5f6478899aabbccddeeff00\","
-                                + "\"snapshotFingerprint\":\"0123456789abcdef0123456789abcdef"
+                        .content("{\"user_id\":23,\"client_operation_id\":\"a1b2c3d4e5f6478899aabbccddeeff00\","
+                                + "\"snapshot_fingerprint\":\"0123456789abcdef0123456789abcdef"
                                 + "0123456789abcdef0123456789abcdef\"}")
                         .with(user("company-admin").roles("COMPANY_ADMIN")))
                 .andExpect(status().isOk());
@@ -235,6 +245,17 @@ class AdminScopeSecurityTest {
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(adminCloseAllPositionsService, jdbcTemplate);
+    }
+
+    @Test
+    void adminCannotReadTraderAnalytics() throws Exception {
+        mockMvc.perform(get("/api/v1/analytics/pnl/range")
+                        .param("from", "2026-10-01")
+                        .param("to", "2026-12-01")
+                        .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(analyticsService, userLookupService, jdbcTemplate);
     }
 
     @ParameterizedTest
@@ -277,13 +298,13 @@ class AdminScopeSecurityTest {
         mockMvc.perform(get("/admin/broker-accounts")
                         .with(user("company-admin").roles("ADMIN")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].accountNo")
+                .andExpect(jsonPath("$.data[0].account_no")
                         .value(BrokerAccountDto.maskAccountNo("broker-account-1234")));
 
         mockMvc.perform(get("/admin/broker-accounts/2")
                         .with(user("company-admin").roles("ADMIN")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.accountNo")
+                .andExpect(jsonPath("$.data.account_no")
                         .value(BrokerAccountDto.maskAccountNo("broker-account-1234")));
     }
 
@@ -314,8 +335,8 @@ class AdminScopeSecurityTest {
                         .param("accountId", "2")
                         .with(user("platform-admin").roles("SUPER_ADMIN")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.accountId").value("2"))
-                .andExpect(jsonPath("$.data.riskStatus").value("NORMAL"));
+                .andExpect(jsonPath("$.data.account_id").value("2"))
+                .andExpect(jsonPath("$.data.risk_status").value("NORMAL"));
 
         verify(brokerAccountService).getAccount(2L);
         verify(riskService).getRiskStatus("broker-account-1234");
@@ -359,6 +380,7 @@ class AdminScopeSecurityTest {
                         .with(user("company-admin").roles("COMPANY_ADMIN")))
                 .andExpect(status().isForbidden());
 
+        when(brokerAccountService.getAccount(91L)).thenReturn(new BrokerAccountDto());
         mockMvc.perform(delete("/admin/broker-accounts/user/12/bind/91")
                         .with(user("platform-admin").roles("SUPER_ADMIN")))
                 .andExpect(status().isOk());

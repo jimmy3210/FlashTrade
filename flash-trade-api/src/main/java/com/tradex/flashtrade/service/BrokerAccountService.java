@@ -14,7 +14,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.security.core.context.SecurityContextHolder;
 
+import com.tradex.flashtrade.broker.tastytrade.TastytradeRestClient;
+import com.tradex.flashtrade.broker.tastytrade.TastytradeTokenService;
+import com.tradex.flashtrade.audit.AuditLogger;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.admin.BrokerAccountRequest;
@@ -35,21 +39,37 @@ public class BrokerAccountService {
     private final JdbcTemplate jdbc;
     private final TenantScopeService tenantScopeService;
     private final BrokerConfigService brokerConfigService;
+    private final TastytradeTokenService tastytradeTokenService;
+    private final TastytradeRestClient tastytradeRestClient;
+    private final TastytradeAccountOAuthCredentialStore tastytradeCredentialStore;
+    private final AuditLogger auditLogger;
 
     @Autowired
     public BrokerAccountService(
             JdbcTemplate jdbc,
             TenantScopeService tenantScopeService,
-            BrokerConfigService brokerConfigService) {
+            BrokerConfigService brokerConfigService,
+            TastytradeTokenService tastytradeTokenService,
+            TastytradeRestClient tastytradeRestClient,
+            TastytradeAccountOAuthCredentialStore tastytradeCredentialStore,
+            AuditLogger auditLogger) {
         this.jdbc = jdbc;
         this.tenantScopeService = tenantScopeService;
         this.brokerConfigService = brokerConfigService;
+        this.tastytradeTokenService = tastytradeTokenService;
+        this.tastytradeRestClient = tastytradeRestClient;
+        this.tastytradeCredentialStore = tastytradeCredentialStore;
+        this.auditLogger = auditLogger;
     }
 
     public BrokerAccountService(JdbcTemplate jdbc, TenantScopeService tenantScopeService) {
         this.jdbc = jdbc;
         this.tenantScopeService = tenantScopeService;
         this.brokerConfigService = null;
+        this.tastytradeTokenService = null;
+        this.tastytradeRestClient = null;
+        this.tastytradeCredentialStore = null;
+        this.auditLogger = null;
     }
 
     public List<BrokerAccountDto> listAccounts() {
@@ -94,6 +114,8 @@ public class BrokerAccountService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "券商账户号已存在");
         }
+        PendingTastytradeCredentials pendingCredentials =
+                validateTastytradeCredentials(request, request.getAccountNo(), null);
 
         try {
             jdbc.update("INSERT INTO t_broker_account " +
@@ -104,7 +126,9 @@ public class BrokerAccountService {
         } catch (DuplicateKeyException exception) {
             throw duplicateAccountException();
         }
-        return getLatestAccountByBrokerAndNumber(brokerId, request.getAccountNo());
+        BrokerAccountDto created = getLatestAccountByBrokerAndNumber(brokerId, request.getAccountNo());
+        saveTastytradeCredentials(created.getId(), pendingCredentials, "CREATE", "POST");
+        return created;
     }
 
     @Transactional
@@ -123,6 +147,8 @@ public class BrokerAccountService {
         }
         Long brokerId = resolveBrokerId(request.getBrokerName());
         validateDevAccountId(request.getDevAccountId(), brokerId, existing.getDevAccountId());
+        PendingTastytradeCredentials pendingCredentials =
+                validateTastytradeCredentials(request, existingAccountNo, existing);
 
         if (!brokerId.equals(existing.getBrokerId())
                 && existsAccountForBrokerAndNumber(brokerId, existingAccountNo)) {
@@ -138,6 +164,12 @@ public class BrokerAccountService {
         } catch (DuplicateKeyException exception) {
             throw duplicateAccountException();
         }
+        if ("CLOSED".equals(request.getStatus())
+                || !"TASTYTRADE".equalsIgnoreCase(request.getBrokerName())) {
+            deleteTastytradeCredentials(accountId, existingAccountNo, "UPDATE");
+        } else {
+            saveTastytradeCredentials(accountId, pendingCredentials, "UPDATE", "PUT");
+        }
         return getAccount(accountId);
     }
 
@@ -145,6 +177,7 @@ public class BrokerAccountService {
     public void deleteAccount(Long accountId) {
         tenantScopeService.requirePlatformAdmin();
         BrokerAccountDto existing = getAccount(accountId);
+        deleteTastytradeCredentials(accountId, existing.getAccountNo(), "DELETE");
         if (existing.getStatus() != null && existing.getStatus().equals("CLOSED")) {
             return;
         }
@@ -155,11 +188,17 @@ public class BrokerAccountService {
      * 获取用户当前绑定的券商账户
      */
     public BrokerAccountDto getCurrentAccountForUser(@NotNull Long userId) {
+        return findCurrentAccountForUser(userId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RESOURCE_NOT_FOUND, "用户未绑定券商账户: " + userId));
+    }
+
+    public Optional<BrokerAccountDto> findCurrentAccountForUser(@NotNull Long userId) {
         OptionalLong companyScope = tenantScopeService.currentCompanyScopeForUser(userId);
         String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, " +
                      "b.broker_code, b.broker_name, " +
                      "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment, " +
-                     "u_bind.username AS current_binding_user, " +
+                     "u_bind.user_name AS current_binding_user, " +
                      "u_bind.id AS current_binding_user_id " +
                      "FROM t_broker_account a " +
                      "JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
@@ -173,16 +212,13 @@ public class BrokerAccountService {
         List<BrokerAccountDto> list = companyScope.isPresent()
                 ? jdbc.query(sql, this::mapRow, userId, companyScope.getAsLong())
                 : jdbc.query(sql, this::mapRow, userId);
-        if (list.isEmpty()) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户未绑定券商账户: " + userId);
-        }
-        return list.get(0);
+        return list.stream().findFirst();
     }
 
     public List<BrokerAccountDto> getActiveBoundTastytradeAccountsForSync() {
         String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, " +
                      "b.broker_code, b.broker_name, a.account_no, a.account_type, a.status, " +
-                     "a.dev_account_id, a.api_environment, u_bind.username AS current_binding_user, " +
+                     "a.dev_account_id, a.api_environment, u_bind.user_name AS current_binding_user, " +
                      "u_bind.id AS current_binding_user_id " +
                      "FROM t_broker_account a " +
                      "JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
@@ -201,7 +237,7 @@ public class BrokerAccountService {
             Long userId, String accountNo) {
             String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, " +
                      "b.broker_code, b.broker_name, a.account_no, a.account_type, a.status, " +
-                     "a.dev_account_id, a.api_environment, u_bind.username AS current_binding_user, " +
+                     "a.dev_account_id, a.api_environment, u_bind.user_name AS current_binding_user, " +
                      "u_bind.id AS current_binding_user_id " +
                      "FROM t_broker_account a " +
                      "JOIN t_user_broker_account_binding binding ON a.id = binding.broker_account_id " +
@@ -337,20 +373,26 @@ public class BrokerAccountService {
         }
         String brokerName = request.getBrokerName() == null
                 ? "" : request.getBrokerName().trim().toUpperCase(Locale.ROOT);
-        if ("TASTYTRADE".equals(brokerName)
+        boolean tastytrade = "TASTYTRADE".equals(brokerName);
+        if (tastytrade
                 && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "Tastytrade 账户必须明确指定 API 环境");
         }
-        String env = normalizeEnvironment(request.getApiEnvironment());
+        String requestedEnvironment = request.getApiEnvironment();
+        if (!tastytrade && (requestedEnvironment == null || requestedEnvironment.isBlank())) {
+            requestedEnvironment = "MOCK";
+        }
+        String env = normalizeEnvironment(requestedEnvironment);
         if (!VALID_ENVIRONMENTS.contains(env)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "无效的 API 环境：" + request.getApiEnvironment());
         }
-        if ("TASTYTRADE".equals(brokerName)) {
+        if (tastytrade) {
             requireTastytradeMode(brokerName, env);
-        } else if ("MOCK".equals(env)) {
+        } else if (!"MOCK".equals(env)) {
+            // TODO: Add each broker's account-scoped authorization and routing before enabling external modes.
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "MOCK 账户环境当前仅适用于 Tastytrade");
+                    "当前仅 Tastytrade 支持 SANDBOX/LIVE 账户环境；其他券商尚未接入");
         }
         request.setApiEnvironment(env);
 
@@ -393,6 +435,146 @@ public class BrokerAccountService {
             default -> throw new BusinessException(ErrorCode.INVALID_STATE,
                     "Tastytrade 账户 API 环境无效");
         };
+    }
+
+    private PendingTastytradeCredentials validateTastytradeCredentials(
+            BrokerAccountRequest request,
+            String accountNumber,
+            BrokerAccountDto existing) {
+        String clientSecret = trimToNull(request.getTastytradeClientSecret());
+        String refreshToken = trimToNull(request.getTastytradeRefreshToken());
+        boolean hasClientSecret = clientSecret != null;
+        boolean hasRefreshToken = refreshToken != null;
+        boolean isTastytrade = "TASTYTRADE".equalsIgnoreCase(request.getBrokerName());
+        BrokerMode mode = toTastytradeMode(request.getApiEnvironment());
+
+        if (!isTastytrade || mode == BrokerMode.MOCK) {
+            if (hasClientSecret || hasRefreshToken) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                        "仅 Tastytrade 的 SANDBOX 或 LIVE 账户可提交 OAuth 凭证");
+            }
+            return null;
+        }
+        if ("CLOSED".equals(request.getStatus())) {
+            if (hasClientSecret || hasRefreshToken) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                        "关闭状态的券商账户不能设置 Tastytrade OAuth 凭证");
+            }
+            return null;
+        }
+        if (!hasClientSecret && !hasRefreshToken) {
+            boolean sameExistingEnvironment = existing != null
+                    && "TASTYTRADE".equalsIgnoreCase(existing.getBrokerCode())
+                    && mode == toTastytradeMode(existing.getApiEnvironment());
+            if (sameExistingEnvironment
+                    && tastytradeCredentialStore != null
+                    && tastytradeCredentialStore.hasCredentials(accountNumber, mode)) {
+                return null;
+            }
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Tastytrade " + request.getApiEnvironment()
+                            + " 账户必须填写 Client Secret 和 personal Grant Refresh Token");
+        }
+        if (!hasClientSecret || !hasRefreshToken) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Client Secret 和 personal Grant Refresh Token 必须同时填写");
+        }
+        if (tastytradeTokenService == null
+                || tastytradeRestClient == null
+                || tastytradeCredentialStore == null) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "Tastytrade 账户凭证配置服务不可用");
+        }
+
+        tastytradeCredentialStore.assertEncryptionAvailable();
+        TastytradeTokenService.CredentialValidation validation =
+                tastytradeTokenService.validateCredentials(mode, clientSecret, refreshToken);
+        boolean accountAuthorized = tastytradeRestClient.getCustomerAccounts(mode, validation.accessToken())
+                .stream()
+                .map(item -> item == null || item.getAccount() == null
+                        ? null : item.getAccount().getAccountNumber())
+                .anyMatch(accountNumber::equals);
+        if (!accountAuthorized) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "此 Tastytrade 授权未包含所填写的券商账户");
+        }
+        return new PendingTastytradeCredentials(mode, clientSecret, validation.refreshToken());
+    }
+
+    private void saveTastytradeCredentials(
+            Long accountId,
+            PendingTastytradeCredentials pendingCredentials,
+            String action,
+            String method) {
+        if (pendingCredentials == null) {
+            return;
+        }
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED,
+                    "无法确认更新 Tastytrade 凭证的管理员身份");
+        }
+        tastytradeCredentialStore.saveValidatedCredentials(
+                accountId,
+                pendingCredentials.mode(),
+                pendingCredentials.clientSecret(),
+                pendingCredentials.refreshToken(),
+                authentication.getName());
+        if (auditLogger != null) {
+            auditLogger.logOperation(
+                    null,
+                    authentication.getName(),
+                    action + "_TASTYTRADE_OAUTH_CREDENTIALS",
+                    "BROKER_ACCOUNT",
+                    accountId,
+                    "Tastytrade " + pendingCredentials.mode().name(),
+                    null,
+                    null,
+                    "更新券商账户 OAuth 凭证（不记录凭证内容）",
+                    null,
+                    "/admin/broker-accounts/" + accountId,
+                    method,
+                    200,
+                    null);
+        }
+    }
+
+    private void deleteTastytradeCredentials(Long accountId, String accountNumber, String action) {
+        if (tastytradeCredentialStore == null) {
+            return;
+        }
+        int deleted = tastytradeCredentialStore.deleteCredentials(accountId);
+        if (deleted > 0 && auditLogger != null) {
+            var authentication = SecurityContextHolder.getContext().getAuthentication();
+            auditLogger.logOperation(
+                    null,
+                    authentication == null ? null : authentication.getName(),
+                    action + "_TASTYTRADE_OAUTH_CREDENTIALS",
+                    "BROKER_ACCOUNT",
+                    accountId,
+                    "Tastytrade " + BrokerAccountDto.maskAccountNo(accountNumber),
+                    null,
+                    null,
+                    "删除券商账户 OAuth 凭证",
+                    null,
+                    "/admin/broker-accounts/" + accountId,
+                    action.equals("DELETE") ? "DELETE" : "PUT",
+                    200,
+                    null);
+        }
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private record PendingTastytradeCredentials(
+            BrokerMode mode,
+            String clientSecret,
+            String refreshToken) {
     }
 
     private String normalizeAccountType(String accountType) {
@@ -492,7 +674,7 @@ public class BrokerAccountService {
     private BrokerAccountDto getLatestAccountByBrokerAndNumber(Long brokerId, String accountNo) {
         String sql = "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, b.broker_code, b.broker_name, " +
                      "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment, " +
-                     "u_bind.username AS current_binding_user, u_bind.id AS current_binding_user_id " +
+                     "u_bind.user_name AS current_binding_user, u_bind.id AS current_binding_user_id " +
                      "FROM t_broker_account a " +
                      "LEFT JOIN t_company c ON a.company_id = c.id " +
                      "LEFT JOIN t_broker b ON a.broker_id = b.id " +
@@ -509,7 +691,7 @@ public class BrokerAccountService {
     private String accountSelect(boolean restrictBindingToAccountCompany) {
         return "SELECT a.id, a.company_id, c.name AS company_name, a.broker_id, b.broker_code, b.broker_name, " +
                "a.account_no, a.account_type, a.status, a.dev_account_id, a.api_environment, " +
-               "u_bind.username AS current_binding_user, u_bind.id AS current_binding_user_id " +
+               "u_bind.user_name AS current_binding_user, u_bind.id AS current_binding_user_id " +
                "FROM t_broker_account a " +
                "LEFT JOIN t_company c ON a.company_id = c.id " +
                "LEFT JOIN t_broker b ON a.broker_id = b.id " +

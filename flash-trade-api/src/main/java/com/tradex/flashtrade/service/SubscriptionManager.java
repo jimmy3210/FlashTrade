@@ -1,150 +1,155 @@
 package com.tradex.flashtrade.service;
 
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import org.springframework.web.socket.messaging.SessionSubscribeEvent;
 import org.springframework.web.socket.messaging.SessionUnsubscribeEvent;
 
+import com.tradex.flashtrade.broker.tastytrade.TastytradeMarketStreamService;
+import java.security.Principal;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * WebSocket 订阅管理器
- * <p>
- * 核心职责：
- * <ul>
- *   <li>跟踪哪些 session 订阅了哪些 symbol 的行情</li>
- *   <li>同一 symbol 无论多少 session 订阅，行情只请求一次（共享调度槽）</li>
- *   <li>最后一个 session 取消订阅或断开后，自动释放该 symbol 的调度槽</li>
- * </ul>
- *
- * <p>订阅目标格式：
- * <ul>
- *   <li>行情订阅：STOMP destination = {@code /topic/market/{symbol}}（如 /topic/market/AAPL）</li>
- *   <li>资产推送：STOMP destination = {@code /user/queue/positions} 或 {@code /user/queue/portfolio}</li>
- * </ul>
+ * 按已认证用户和其当前绑定账户管理行情订阅。
  */
 @Service
 public class SubscriptionManager {
 
     private static final Logger log = LoggerFactory.getLogger(SubscriptionManager.class);
+    static final String MARKET_DESTINATION_PREFIX = "/user/queue/market/";
 
-    /** 行情 topic 前缀 */
-    static final String MARKET_TOPIC_PREFIX = "/topic/market/";
-
-    /** symbol → 订阅该 symbol 的 session 集合 */
-    private final ConcurrentHashMap<String, Set<String>> symbolToSessions = new ConcurrentHashMap<>();
-
-    /** sessionId → 该 session 订阅的 symbol 集合 */
-    private final ConcurrentHashMap<String, Set<String>> sessionToSymbols = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<SubscriptionKey, Set<String>> subscriptionToSessions =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Set<SubscriptionKey>> sessionToSubscriptions =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, SessionContext> sessionContexts =
+            new ConcurrentHashMap<>();
 
     private final MarketSchedulerService marketScheduler;
     private final StockService stockService;
+    private final UserLookupService userLookupService;
+    private final BrokerAccountService brokerAccountService;
+    private final ObjectProvider<TastytradeMarketStreamService> tastytradeMarketStream;
 
-    public SubscriptionManager(MarketSchedulerService marketScheduler, StockService stockService) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public SubscriptionManager(
+            MarketSchedulerService marketScheduler,
+            StockService stockService,
+            UserLookupService userLookupService,
+            BrokerAccountService brokerAccountService,
+            ObjectProvider<TastytradeMarketStreamService> tastytradeMarketStream) {
         this.marketScheduler = marketScheduler;
-        this.stockService    = stockService;
+        this.stockService = stockService;
+        this.userLookupService = userLookupService;
+        this.brokerAccountService = brokerAccountService;
+        this.tastytradeMarketStream = tastytradeMarketStream;
     }
 
-    // -------------------------------------------------------------------------
-    // 手动订阅 / 取消订阅（供 REST API 或测试调用）
-    // -------------------------------------------------------------------------
-
-    /**
-     * 订阅指定 symbol 的行情。
-     *
-     * @param sessionId WebSocket session ID
-     * @param symbol    股票代码（自动大写）
-     */
-    public void subscribe(String sessionId, String symbol) {
-        String s = symbol.toUpperCase();
-
-        // 新 symbol の場合: 容量チェック
-        if (!symbolToSessions.containsKey(s) && marketScheduler.isAtCapacity()) {
-            log.warn("行情账户池已满，拒绝订阅 symbol [{}] session=[{}]", s, sessionId);
-            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "系统行情容量已满，请稍后重试");
-        }
-
-        // ホワイトリスト検証（自動登録含む）
-        stockService.validateAndRegister(s);
-
-        symbolToSessions.computeIfAbsent(s, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
-        sessionToSymbols.computeIfAbsent(sessionId, k -> ConcurrentHashMap.newKeySet()).add(s);
-
-        // 若为首个订阅者，为 symbol 分配行情调度槽并设为高优先级
-        if (symbolToSessions.get(s).size() == 1) {
-            marketScheduler.assignSymbol(s);
-            marketScheduler.setHighPriority(s);
-            log.info("symbol [{}] 首次订阅，已分配行情调度槽并设为高优先级（session={}）", s, sessionId);
-        }
+    public SubscriptionManager(
+            MarketSchedulerService marketScheduler,
+            StockService stockService,
+            UserLookupService userLookupService,
+            BrokerAccountService brokerAccountService) {
+        this(marketScheduler, stockService, userLookupService, brokerAccountService, null);
     }
 
-    /**
-     * 取消订阅指定 symbol。
-     *
-     * @param sessionId WebSocket session ID
-     * @param symbol    股票代码
-     */
-    public void unsubscribe(String sessionId, String symbol) {
-        String s = symbol.toUpperCase();
-        Set<String> sessions = symbolToSessions.get(s);
-        if (sessions != null) {
-            sessions.remove(sessionId);
-            if (sessions.isEmpty()) {
-                symbolToSessions.remove(s);
-                marketScheduler.releaseSymbol(s);
-                marketScheduler.clearHighPriority(s);
-                log.info("symbol [{}] 无订阅者，已释放行情调度槽并清除高优先级", s);
-            }
+    public synchronized void subscribe(String sessionId, String username, String symbol) {
+        String normalizedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
+        stockService.validateAndRegister(normalizedSymbol);
+        SessionContext context = getOrCreateSessionContext(sessionId, username);
+        SubscriptionKey key = new SubscriptionKey(
+                context.userId, context.account.getId(), normalizedSymbol);
+
+        Set<String> sessions = subscriptionToSessions.get(key);
+        if (sessions == null) {
+            marketScheduler.assignSymbol(
+                    context.userId, context.username, context.account, normalizedSymbol);
+            marketScheduler.setHighPriority(
+                    context.userId, context.account.getId(), normalizedSymbol);
+            sessions = ConcurrentHashMap.newKeySet();
+            subscriptionToSessions.put(key, sessions);
         }
-        Set<String> symbols = sessionToSymbols.get(sessionId);
-        if (symbols != null) symbols.remove(s);
+        sessions.add(sessionId);
+        sessionToSubscriptions.computeIfAbsent(sessionId, ignored -> ConcurrentHashMap.newKeySet())
+                .add(key);
+        if ("TASTYTRADE".equalsIgnoreCase(context.account.getBrokerCode())) {
+            refreshTastytradeMarketStreamSubscriptions();
+        }
+        log.info("用户行情订阅已建立 symbol={} broker={}",
+                normalizedSymbol, context.account.getBrokerCode());
     }
 
-    /**
-     * 清理指定 session 的所有订阅（断开连接时调用）。
-     */
-    public void cleanupSession(String sessionId) {
-        Set<String> symbols = sessionToSymbols.remove(sessionId);
-        if (symbols == null || symbols.isEmpty()) return;
-        for (String sym : symbols) {
-            Set<String> sessions = symbolToSessions.get(sym);
+    public synchronized void unsubscribe(String sessionId, String symbol) {
+        String normalizedSymbol = symbol.trim().toUpperCase(Locale.ROOT);
+        Set<SubscriptionKey> keys = sessionToSubscriptions.get(sessionId);
+        if (keys == null) return;
+
+        for (SubscriptionKey key : Set.copyOf(keys)) {
+            if (!key.symbol.equals(normalizedSymbol)) continue;
+            removeSessionSubscription(sessionId, key);
+        }
+        refreshTastytradeMarketStreamSubscriptions();
+    }
+
+    public synchronized void cleanupSession(String sessionId) {
+        Set<SubscriptionKey> keys = sessionToSubscriptions.remove(sessionId);
+        sessionContexts.remove(sessionId);
+        if (keys == null || keys.isEmpty()) return;
+
+        for (SubscriptionKey key : keys) {
+            Set<String> sessions = subscriptionToSessions.get(key);
             if (sessions != null) {
                 sessions.remove(sessionId);
-                if (sessions.isEmpty()) {
-                    symbolToSessions.remove(sym);
-                    marketScheduler.releaseSymbol(sym);
-                    marketScheduler.clearHighPriority(sym);
-                    log.info("symbol [{}] 无订阅者（session {} 断开），已释放行情调度槽并清除高优先级", sym, sessionId);
+                if (sessions.isEmpty() && subscriptionToSessions.remove(key, sessions)) {
+                    marketScheduler.releaseSymbol(key.userId, key.accountId, key.symbol);
+                    marketScheduler.clearHighPriority(key.userId, key.accountId, key.symbol);
                 }
             }
+            refreshTastytradeMarketStreamSubscriptions();
         }
-        log.debug("session [{}] 断开，已清理 {} 个行情订阅", sessionId, symbols.size());
     }
-
-    // -------------------------------------------------------------------------
-    // Spring WebSocket 事件监听（自动管理订阅生命周期）
-    // -------------------------------------------------------------------------
 
     @EventListener
     public void handleSubscribe(SessionSubscribeEvent event) {
         StompHeaderAccessor accessor = StompHeaderAccessor.wrap(event.getMessage());
         String destination = accessor.getDestination();
-        String sessionId   = accessor.getSessionId();
-        if (destination == null || sessionId == null) return;
+        String sessionId = accessor.getSessionId();
+        Principal principal = accessor.getUser();
+        if (destination == null || sessionId == null
+                || !destination.startsWith(MARKET_DESTINATION_PREFIX)) {
+            return;
+        }
+        String symbol = destination.substring(MARKET_DESTINATION_PREFIX.length());
+        if (symbol.isBlank()) return;
+        if (!(principal instanceof Authentication authentication)
+                || !authentication.isAuthenticated()
+                || authentication.getAuthorities().stream()
+                        .noneMatch(authority -> "ROLE_TRADER".equals(authority.getAuthority()))) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
 
-        if (destination.startsWith(MARKET_TOPIC_PREFIX)) {
-            String symbol = destination.substring(MARKET_TOPIC_PREFIX.length());
-            if (!symbol.isBlank()) {
-                subscribe(sessionId, symbol);
-            }
+        SecurityContext previousContext = SecurityContextHolder.getContext();
+        SecurityContext authenticatedContext = SecurityContextHolder.createEmptyContext();
+        authenticatedContext.setAuthentication(authentication);
+        SecurityContextHolder.setContext(authenticatedContext);
+        try {
+            subscribe(sessionId, authentication.getName(), symbol);
+        } finally {
+            SecurityContextHolder.setContext(previousContext);
         }
     }
 
@@ -152,14 +157,14 @@ public class SubscriptionManager {
     public void handleUnsubscribe(SessionUnsubscribeEvent event) {
         StompHeaderAccessor accessor = StompHeaderAccessor.wrap(event.getMessage());
         String destination = accessor.getDestination();
-        String sessionId   = accessor.getSessionId();
-        if (destination == null || sessionId == null) return;
-
-        if (destination.startsWith(MARKET_TOPIC_PREFIX)) {
-            String symbol = destination.substring(MARKET_TOPIC_PREFIX.length());
-            if (!symbol.isBlank()) {
-                unsubscribe(sessionId, symbol);
-            }
+        String sessionId = accessor.getSessionId();
+        if (destination == null || sessionId == null
+                || !destination.startsWith(MARKET_DESTINATION_PREFIX)) {
+            return;
+        }
+        String symbol = destination.substring(MARKET_DESTINATION_PREFIX.length());
+        if (!symbol.isBlank()) {
+            unsubscribe(sessionId, symbol);
         }
     }
 
@@ -172,18 +177,70 @@ public class SubscriptionManager {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // 查询方法
-    // -------------------------------------------------------------------------
-
-    /** 返回订阅了指定 symbol 的 session 数量 */
     public int getSubscriberCount(String symbol) {
-        Set<String> sessions = symbolToSessions.get(symbol.toUpperCase());
-        return sessions == null ? 0 : sessions.size();
+        String normalizedSymbol = symbol.toUpperCase(Locale.ROOT);
+        return subscriptionToSessions.entrySet().stream()
+                .filter(entry -> entry.getKey().symbol.equals(normalizedSymbol))
+                .mapToInt(entry -> entry.getValue().size())
+                .sum();
     }
 
-    /** 返回当前已订阅的所有 symbol（只读快照） */
     public Set<String> getSubscribedSymbols() {
-        return Collections.unmodifiableSet(symbolToSessions.keySet());
+        return Collections.unmodifiableSet(subscriptionToSessions.keySet().stream()
+                .map(SubscriptionKey::symbol)
+                .collect(java.util.stream.Collectors.toSet()));
     }
+
+    private SessionContext getOrCreateSessionContext(String sessionId, String username) {
+        SessionContext current = sessionContexts.get(sessionId);
+        if (current != null) {
+            if (!current.username.equals(username)) {
+                throw new BusinessException(ErrorCode.ACCESS_DENIED);
+            }
+            return current;
+        }
+
+        Long userId = userLookupService.getUserIdByUsername(username);
+        BrokerAccountDto account = brokerAccountService.getCurrentAccountForUser(userId);
+        if (!userId.equals(account.getCurrentBindingUserId())) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        if (!"ACTIVE".equalsIgnoreCase(account.getStatus())) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "当前绑定的券商账户不可用");
+        }
+
+        SessionContext resolved = new SessionContext(username, userId, account);
+        SessionContext existing = sessionContexts.putIfAbsent(sessionId, resolved);
+        return existing == null ? resolved : existing;
+    }
+
+    private void removeSessionSubscription(String sessionId, SubscriptionKey key) {
+        Set<String> sessions = subscriptionToSessions.get(key);
+        if (sessions == null) return;
+
+        sessions.remove(sessionId);
+        Set<SubscriptionKey> sessionKeys = sessionToSubscriptions.get(sessionId);
+        if (sessionKeys != null) {
+            sessionKeys.remove(key);
+            if (sessionKeys.isEmpty()) sessionToSubscriptions.remove(sessionId, sessionKeys);
+        }
+
+        if (sessions.isEmpty() && subscriptionToSessions.remove(key, sessions)) {
+            marketScheduler.releaseSymbol(key.userId, key.accountId, key.symbol);
+            marketScheduler.clearHighPriority(key.userId, key.accountId, key.symbol);
+        }
+    }
+
+    private void refreshTastytradeMarketStreamSubscriptions() {
+        if (tastytradeMarketStream == null) return;
+        TastytradeMarketStreamService stream = tastytradeMarketStream.getIfAvailable();
+        if (stream != null) {
+            stream.updateSubscriptions(marketScheduler.getSubscribedSymbolsForBroker("TASTYTRADE"));
+        }
+    }
+
+    private record SubscriptionKey(Long userId, Long accountId, String symbol) {}
+
+    private record SessionContext(String username, Long userId, BrokerAccountDto account) {}
 }

@@ -1,14 +1,64 @@
 <template>
-  <div class="positions-container">
-    <div class="toolbar">
-      <h2>在仓一览</h2>
-      <button type="button" :disabled="loading" @click="fetchPositions">
-        {{ loading ? '加载中...' : '刷新' }}
-      </button>
-    </div>
+  <el-card class="positions-container">
+    <template #header>
+      <div class="card-header">
+        <h2>在仓一览</h2>
+        <el-button :loading="loading" @click="fetchPositions">刷新</el-button>
+      </div>
+    </template>
     <div class="snapshot-notice" role="note">
-      下方持仓为系统同步快照，并非实时券商状态。平仓预览会重新读取券商持仓；仅允许 SANDBOX / MOCK 账户，
-      并须逐次核对预览后确认。券商受理不代表已成交，结果未确认时不要重复提交。
+      下方持仓为系统同步快照，并非实时券商状态。筛选仅影响本页显示；一键平仓会重新读取该用户账户的券商持仓，
+      请核对预览后再确认。仅允许 SANDBOX / MOCK 账户；券商受理不代表已成交，结果未确认时不要重复提交。
+    </div>
+    <el-form
+      :model="filters"
+      class="position-filter-form"
+      @submit.prevent="searchPositions"
+    >
+      <el-row :gutter="20">
+        <el-col :xs="24" :sm="12" :md="6">
+          <el-form-item label="公司">
+            <el-input v-model="filters.companyName" placeholder="输入公司名称" clearable />
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="12" :md="6">
+          <el-form-item label="用户 ID">
+            <el-input
+              v-model="filters.userId"
+              inputmode="numeric"
+              placeholder="输入用户 ID"
+              clearable
+            />
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="12" :md="6">
+          <el-form-item label="股票代码">
+            <el-input v-model="filters.symbol" placeholder="如 AAPL" clearable />
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="12" :md="6">
+          <el-form-item label="券商/账户">
+            <el-input v-model="filters.brokerAccount" placeholder="输入券商或账户" clearable />
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="12" :md="6">
+          <el-form-item label="方向">
+            <el-select v-model="filters.direction" placeholder="全部方向" clearable>
+              <el-option label="多头" value="多头" />
+              <el-option label="空头" value="空头" />
+            </el-select>
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="12" :md="6">
+          <el-form-item class="filter-actions">
+            <el-button type="primary" @click="searchPositions">查询</el-button>
+            <el-button @click="resetPositionFilters">重置</el-button>
+          </el-form-item>
+        </el-col>
+      </el-row>
+    </el-form>
+    <div v-if="!loading && !loadError && groupedPositions.length > 0" class="result-summary">
+      当前显示 {{ visiblePositionCount }} 条持仓
     </div>
     <div v-if="loading" class="loading">加载中...</div>
     <div v-else-if="loadError" class="error-state" role="alert">
@@ -17,16 +67,43 @@
     </div>
 
     <div
-      v-else-if="Object.keys(groupedPositions).length === 0"
-      class="empty-state"
+      v-else-if="groupedPositions.length === 0 || filteredGroups.length === 0"
+      class="empty-table-state"
       role="status"
     >
-      暂无仓位数据
+      <el-table
+        :data="[]"
+        :height="220"
+        :empty-text="groupedPositions.length === 0 ? '暂无仓位数据' : '没有符合筛选条件的持仓'"
+        stripe
+        style="width: 100%"
+        aria-label="在仓明细"
+      >
+        <el-table-column prop="brokerName" label="券商" min-width="120" />
+        <el-table-column prop="accountId" label="账户" min-width="120" />
+        <el-table-column prop="symbol" label="股票" min-width="100" />
+        <el-table-column prop="direction" label="方向" min-width="90" />
+        <el-table-column prop="quantity" label="数量" min-width="100" align="right" />
+        <el-table-column label="均价" min-width="100" align="right" />
+        <el-table-column label="现价" min-width="100" align="right" />
+        <el-table-column label="市值" min-width="110" align="right" />
+        <el-table-column label="浮动盈亏" min-width="120" align="right" />
+        <el-table-column prop="updatedAt" label="更新时间" min-width="170" />
+      </el-table>
+      <el-button
+        v-if="groupedPositions.length > 0"
+        class="empty-filter-reset"
+        type="primary"
+        plain
+        @click="resetPositionFilters"
+      >
+        重置筛选
+      </el-button>
     </div>
 
     <div v-else>
       <div
-        v-for="company in groupedPositions"
+        v-for="company in filteredGroups"
         :key="company.id"
         class="company-block"
       >
@@ -103,41 +180,44 @@
               </div>
             </div>
 
-            <div class="table-wrapper" v-show="!collapsedUsers[user.key]">
-              <table class="position-table" :aria-label="`${user.username} 在仓明细`">
-                <thead>
-                  <tr>
-                    <th>券商</th>
-                    <th>账户</th>
-                    <th>股票</th>
-                    <th>方向</th>
-                    <th>数量</th>
-                    <th>均价</th>
-                    <th>现价</th>
-                    <th>市值</th>
-                    <th>浮动盈亏</th>
-                    <th>更新时间</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-if="user.positions.length === 0">
-                    <td colspan="10" class="empty-row">当前账户暂无在仓</td>
-                  </tr>
-                  <tr v-for="pos in user.positions" :key="pos.brokerAccountId + '-' + pos.symbol">
-                    <td>{{ pos.brokerName }}</td>
-                    <td>{{ pos.accountId }}</td>
-                    <td>{{ pos.symbol }}</td>
-                    <td>{{ pos.direction }}</td>
-                    <td>{{ pos.quantity }}</td>
-                    <td>{{ pos.averageCost.toFixed(2) }}</td>
-                    <td>{{ pos.currentPrice.toFixed(2) }}</td>
-                    <td>{{ pos.marketValue.toFixed(2) }}</td>
-                    <td :class="profitClass(pos.unrealizedPnl)">{{ pos.unrealizedPnl.toFixed(2) }}</td>
-                    <td>{{ pos.updatedAt }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <el-table
+              v-show="!collapsedUsers[user.key]"
+              :data="user.positions"
+              :row-key="positionRowKey"
+              :max-height="320"
+              empty-text="当前账户暂无在仓"
+              stripe
+              :aria-label="`${user.username} 在仓明细`"
+            >
+              <el-table-column prop="brokerName" label="券商" min-width="120" />
+              <el-table-column prop="accountId" label="账户" min-width="120" />
+              <el-table-column prop="symbol" label="股票" min-width="100" />
+              <el-table-column prop="direction" label="方向" min-width="90" />
+              <el-table-column prop="quantity" label="数量" min-width="100" align="right" />
+              <el-table-column label="均价" min-width="100" align="right">
+                <template #default="{ row }: { row: Position }">
+                  {{ row.averageCost.toFixed(2) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="现价" min-width="100" align="right">
+                <template #default="{ row }: { row: Position }">
+                  {{ row.currentPrice.toFixed(2) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="市值" min-width="110" align="right">
+                <template #default="{ row }: { row: Position }">
+                  {{ row.marketValue.toFixed(2) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="浮动盈亏" min-width="120" align="right">
+                <template #default="{ row }: { row: Position }">
+                  <span :class="profitClass(row.unrealizedPnl)">
+                    {{ row.unrealizedPnl.toFixed(2) }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="updatedAt" label="更新时间" min-width="170" />
+            </el-table>
           </section>
         </div>
       </div>
@@ -222,12 +302,13 @@
         </button>
       </template>
     </el-dialog>
-  </div>
+  </el-card>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { getErrorMessage } from '@/utils/errorMessage'
 import request from '@/utils/request'
 
 interface Position {
@@ -250,23 +331,23 @@ interface Position {
 }
 
 interface PositionApiRecord {
-  company_id?: number | string | null
-  company_name?: string | null
-  broker_account_id?: number | string | null
-  current_binding_user_id?: number | string | null
-  current_binding_username?: string | null
-  current_binding_user_enabled?: boolean | number | null
-  account_id?: string | null
-  broker_name?: string | null
-  api_environment?: string | null
-  has_position?: boolean
+  companyId?: number | string | null
+  companyName?: string | null
+  brokerAccountId?: number | string | null
+  currentBindingUserId?: number | string | null
+  currentBindingUsername?: string | null
+  currentBindingUserEnabled?: boolean | number | null
+  accountId?: string | null
+  brokerName?: string | null
+  apiEnvironment?: string | null
+  hasPosition?: boolean
   symbol?: string | null
   quantity?: number | string | null
-  average_cost?: number | string | null
-  current_price?: number | string | null
-  market_value?: number | string | null
-  unrealized_pnl?: number | string | null
-  updated_at?: string | null
+  averageCost?: number | string | null
+  currentPrice?: number | string | null
+  marketValue?: number | string | null
+  unrealizedPnl?: number | string | null
+  updatedAt?: string | null
 }
 
 interface UserPositionGroup {
@@ -284,6 +365,14 @@ interface CompanyPositionGroup {
   id: number
   name: string
   users: UserPositionGroup[]
+}
+
+interface PositionFilters {
+  companyName: string
+  userId: string
+  symbol: string
+  brokerAccount: string
+  direction: '' | '多头' | '空头'
 }
 
 interface PositionMetadata {
@@ -340,6 +429,15 @@ interface AdminCloseExecution {
 const groupedPositions = ref<CompanyPositionGroup[]>([])
 const collapsedCompanies = reactive<Record<number, boolean>>({})
 const collapsedUsers = reactive<Record<string, boolean>>({})
+const emptyFilters = (): PositionFilters => ({
+  companyName: '',
+  userId: '',
+  symbol: '',
+  brokerAccount: '',
+  direction: ''
+})
+const filters = ref<PositionFilters>(emptyFilters())
+const appliedFilters = ref<PositionFilters>(emptyFilters())
 const loading = ref(true)
 const loadError = ref('')
 const closeDialogVisible = ref(false)
@@ -352,6 +450,50 @@ const closeExecution = ref<AdminCloseExecution | null>(null)
 
 let activeRequestId = 0
 
+const filteredGroups = computed<CompanyPositionGroup[]>(() => {
+  const companyQuery = appliedFilters.value.companyName.trim().toLocaleLowerCase()
+  const userIdQuery = appliedFilters.value.userId.trim()
+  const symbolQuery = appliedFilters.value.symbol.trim().toLocaleUpperCase()
+  const brokerAccountQuery = appliedFilters.value.brokerAccount.trim().toLocaleLowerCase()
+  const directionQuery = appliedFilters.value.direction
+  const hasPositionFilter = Boolean(symbolQuery || brokerAccountQuery || directionQuery)
+
+  return groupedPositions.value.flatMap(company => {
+    if (companyQuery && !company.name.toLocaleLowerCase().includes(companyQuery)) return []
+
+    const users = company.users.flatMap(user => {
+      if (userIdQuery && String(user.userId ?? '') !== userIdQuery) return []
+      const positions = user.positions.filter(position =>
+        (!symbolQuery || position.symbol.toLocaleUpperCase().includes(symbolQuery))
+        && (!brokerAccountQuery
+          || `${position.brokerName} ${position.accountId}`.toLocaleLowerCase().includes(brokerAccountQuery))
+        && (!directionQuery || position.direction === directionQuery)
+      )
+      if (hasPositionFilter && positions.length === 0) return []
+
+      const summary = positions.reduce(
+        (total, position) => ({
+          unrealized: total.unrealized + position.unrealizedPnl,
+          marketValue: total.marketValue + position.marketValue
+        }),
+        { unrealized: 0, marketValue: 0 }
+      )
+      return [{ ...user, positions, summary }]
+    })
+    return users.length > 0 ? [{ ...company, users }] : []
+  })
+})
+
+const visiblePositionCount = computed(() =>
+  filteredGroups.value.reduce(
+    (total, company) => total + company.users.reduce((userTotal, user) => userTotal + user.positions.length, 0),
+    0
+  )
+)
+
+const positionRowKey = (position: Position) =>
+  `${position.brokerAccountId}-${position.symbol}`
+
 const profitClass = (value: number) => (value > 0 ? 'profit' : value < 0 ? 'loss' : '')
 const formatNumber = (value: number) => Number.isFinite(value) ? value.toFixed(2) : '—'
 const numericValue = (value: number | string | null | undefined) => {
@@ -359,24 +501,38 @@ const numericValue = (value: number | string | null | undefined) => {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-const errorMessage = (error: unknown) => {
-  if (typeof error === 'object' && error !== null && 'error' in error) {
-    const body = error.error
-    if (typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string') {
-      return body.message
-    }
+const errorMessage = (error: unknown) =>
+  getErrorMessage(error, '请检查管理 API 服务后重试')
+
+const searchPositions = () => {
+  const userId = filters.value.userId.trim()
+  if (userId && (!/^\d+$/.test(userId)
+      || !Number.isSafeInteger(Number(userId))
+      || Number(userId) <= 0)) {
+    ElMessage.warning('用户 ID 必须是正整数')
+    return
   }
-  if (error instanceof Error && error.message) return error.message
-  return String(error)
+  appliedFilters.value = {
+    ...filters.value,
+    companyName: filters.value.companyName.trim(),
+    userId: userId ? String(Number(userId)) : '',
+    symbol: filters.value.symbol.trim(),
+    brokerAccount: filters.value.brokerAccount.trim()
+  }
+}
+
+const resetPositionFilters = () => {
+  filters.value = emptyFilters()
+  appliedFilters.value = emptyFilters()
 }
 
 const normalizeMetadata = (row: PositionApiRecord): PositionMetadata => {
-  const companyId = Number(row.company_id)
-  const brokerAccountId = Number(row.broker_account_id)
-  const currentBindingUserId = row.current_binding_user_id == null
+  const companyId = Number(row.companyId)
+  const brokerAccountId = Number(row.brokerAccountId)
+  const currentBindingUserId = row.currentBindingUserId == null
     ? null
-    : Number(row.current_binding_user_id)
-  const enabledValue = row.current_binding_user_enabled
+    : Number(row.currentBindingUserId)
+  const enabledValue = row.currentBindingUserEnabled
   const currentBindingUserEnabled = typeof enabledValue === 'boolean'
     ? enabledValue
     : enabledValue === 1
@@ -390,22 +546,22 @@ const normalizeMetadata = (row: PositionApiRecord): PositionMetadata => {
         && (!Number.isSafeInteger(currentBindingUserId) || currentBindingUserId <= 0))
       || (enabledValue != null && currentBindingUserEnabled == null)
       || (currentBindingUserId != null && currentBindingUserEnabled == null)
-      || typeof row.company_name !== 'string'
-      || typeof row.account_id !== 'string'
-      || (row.api_environment != null && typeof row.api_environment !== 'string')
-      || (row.current_binding_username != null
-        && typeof row.current_binding_username !== 'string')) {
+      || typeof row.companyName !== 'string'
+      || typeof row.accountId !== 'string'
+      || (row.apiEnvironment != null && typeof row.apiEnvironment !== 'string')
+      || (row.currentBindingUsername != null
+        && typeof row.currentBindingUsername !== 'string')) {
     throw new Error('服务器返回的持仓所属公司、账户或用户信息无效')
   }
   return {
     companyId,
-    companyName: row.company_name,
+    companyName: row.companyName,
     brokerAccountId,
     currentBindingUserId,
-    currentBindingUsername: row.current_binding_username ?? null,
+    currentBindingUsername: row.currentBindingUsername ?? null,
     currentBindingUserEnabled,
-    accountId: row.account_id,
-    apiEnvironment: row.api_environment ?? null
+    accountId: row.accountId,
+    apiEnvironment: row.apiEnvironment ?? null
   }
 }
 
@@ -417,15 +573,15 @@ const normalizePosition = (row: PositionApiRecord, metadata: PositionMetadata): 
   }
   return {
     ...metadata,
-    brokerName: String(row.broker_name ?? ''),
+    brokerName: String(row.brokerName ?? ''),
     symbol: row.symbol,
     quantity,
     direction: quantity >= 0 ? '多头' : '空头',
-    averageCost: numericValue(row.average_cost),
-    currentPrice: numericValue(row.current_price),
-    marketValue: numericValue(row.market_value),
-    unrealizedPnl: numericValue(row.unrealized_pnl),
-    updatedAt: row.updated_at ? String(row.updated_at) : ''
+    averageCost: numericValue(row.averageCost),
+    currentPrice: numericValue(row.currentPrice),
+    marketValue: numericValue(row.marketValue),
+    unrealizedPnl: numericValue(row.unrealizedPnl),
+    updatedAt: row.updatedAt ? String(row.updatedAt) : ''
   }
 }
 
@@ -435,7 +591,7 @@ const normalizeGroups = (records: Record<string, PositionApiRecord[]>) => {
     if (!Array.isArray(rows)) throw new Error(`持仓分组 ${key} 的格式无效`)
     rows.forEach(row => {
       if (!row || typeof row !== 'object'
-          || typeof row.has_position !== 'boolean') {
+          || typeof row.hasPosition !== 'boolean') {
         throw new Error(`持仓分组 ${key} 的账户记录格式无效`)
       }
       const metadata = normalizeMetadata(row)
@@ -471,7 +627,7 @@ const normalizeGroups = (records: Record<string, PositionApiRecord[]>) => {
       } else if (user.apiEnvironment !== metadata.apiEnvironment) {
         throw new Error(`用户 ${user.username} 的账户环境数据不一致`)
       }
-      if (!row.has_position) return
+      if (!row.hasPosition) return
 
       const position = normalizePosition(row, metadata)
       user.positions.push(position)
@@ -594,18 +750,18 @@ onMounted(fetchPositions)
 
 <style scoped>
 .positions-container {
-  padding: 16px;
+  min-width: 0;
 }
 
-.toolbar {
+.card-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
 }
 
-.toolbar h2 {
+.card-header h2 {
   margin: 0;
+  font-size: 18px;
 }
 
 .snapshot-notice {
@@ -617,7 +773,27 @@ onMounted(fetchPositions)
   border-radius: 4px;
 }
 
-.toolbar button,
+.position-filter-form {
+  margin-bottom: 12px;
+  padding: 16px 16px 0;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+}
+
+.position-filter-form .el-select {
+  width: 100%;
+}
+
+.filter-actions {
+  white-space: nowrap;
+}
+
+.result-summary {
+  margin: 0 0 12px;
+  color: #64748b;
+  font-size: 13px;
+}
+
 .error-state button,
 .close-button {
   padding: 8px 14px;
@@ -684,11 +860,6 @@ onMounted(fetchPositions)
   opacity: 0.6;
 }
 
-.toolbar button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
 .error-state {
   display: flex;
   justify-content: space-between;
@@ -700,16 +871,12 @@ onMounted(fetchPositions)
   border: 1px solid #fecaca;
 }
 
-.empty-state {
-  display: grid;
-  min-height: 220px;
-  place-items: center;
-  padding: 24px;
-  color: #64748b;
-  text-align: center;
-  background: #fff;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
+.empty-table-state {
+  min-width: 0;
+}
+
+.empty-filter-reset {
+  margin-top: 12px;
 }
 
 .company-block {
@@ -809,11 +976,6 @@ onMounted(fetchPositions)
 .table-wrapper {
   max-height: 320px;
   overflow: auto;
-}
-
-.empty-row {
-  height: 60px;
-  color: #bbb;
 }
 
 .profit {

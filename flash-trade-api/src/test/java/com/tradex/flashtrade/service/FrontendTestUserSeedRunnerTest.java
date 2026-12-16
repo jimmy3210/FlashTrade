@@ -50,7 +50,7 @@ class FrontendTestUserSeedRunnerTest {
     void createsCompanyTraderAndBoundMockAccount() throws IOException {
         String password = randomPassword();
         Path passwordFile = writePassword(password);
-        when(userRepository.findByUsernameForUpdate(USERNAME)).thenReturn(Optional.empty());
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.empty());
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User saved = invocation.getArgument(0);
             saved.setId(USER_ID);
@@ -85,7 +85,7 @@ class FrontendTestUserSeedRunnerTest {
     @Test
     void assignsExistingUnmappedTraderToTestCompanyWithoutChangingPassword() {
         User existing = user(Role.ROLE_TRADER, true);
-        when(userRepository.findByUsernameForUpdate(USERNAME)).thenReturn(Optional.of(existing));
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.of(existing));
         when(userRepository.save(existing)).thenReturn(existing);
         stubExistingCompany();
         stubBroker();
@@ -111,7 +111,7 @@ class FrontendTestUserSeedRunnerTest {
     void refusesToMoveExistingTraderFromAnotherCompany() {
         User existing = user(Role.ROLE_TRADER, true);
         existing.setCompanyId(99L);
-        when(userRepository.findByUsernameForUpdate(USERNAME)).thenReturn(Optional.of(existing));
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.of(existing));
         stubExistingCompany();
 
         assertThatThrownBy(() -> runner("").run(null))
@@ -126,7 +126,7 @@ class FrontendTestUserSeedRunnerTest {
     void refusesToUseMockAccountAssignedToAnotherCompany() {
         User existing = user(Role.ROLE_TRADER, true);
         existing.setCompanyId(COMPANY_ID);
-        when(userRepository.findByUsernameForUpdate(USERNAME)).thenReturn(Optional.of(existing));
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.of(existing));
         stubExistingCompany();
         stubBroker();
         when(jdbc.queryForList(contains("SELECT id, company_id, status, api_environment FROM t_broker_account"),
@@ -149,7 +149,7 @@ class FrontendTestUserSeedRunnerTest {
     void refusesToReplaceExistingCurrentAccountBinding() {
         User existing = user(Role.ROLE_TRADER, true);
         existing.setCompanyId(COMPANY_ID);
-        when(userRepository.findByUsernameForUpdate(USERNAME)).thenReturn(Optional.of(existing));
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.of(existing));
         stubExistingCompany();
         stubBroker();
         stubExistingAccount();
@@ -169,7 +169,7 @@ class FrontendTestUserSeedRunnerTest {
 
     @Test
     void refusesToChangeAnExistingNonTrader() {
-        when(userRepository.findByUsernameForUpdate(USERNAME))
+        when(userRepository.findByUserIdForUpdate(USERNAME))
                 .thenReturn(Optional.of(user(Role.ROLE_ADMIN, true)));
 
         assertThatThrownBy(() -> runner("").run(null))
@@ -182,7 +182,7 @@ class FrontendTestUserSeedRunnerTest {
 
     @Test
     void refusesToReactivateAnExistingDisabledTrader() {
-        when(userRepository.findByUsernameForUpdate(USERNAME))
+        when(userRepository.findByUserIdForUpdate(USERNAME))
                 .thenReturn(Optional.of(user(Role.ROLE_TRADER, false)));
 
         assertThatThrownBy(() -> runner("").run(null))
@@ -196,7 +196,7 @@ class FrontendTestUserSeedRunnerTest {
     @Test
     void rejectsShortPasswordBeforeCreatingCompany() throws IOException {
         Path passwordFile = writePassword(randomPassword().substring(0, 8));
-        when(userRepository.findByUsernameForUpdate(USERNAME)).thenReturn(Optional.empty());
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> runner(passwordFile.toString()).run(null))
                 .isInstanceOf(IllegalStateException.class)

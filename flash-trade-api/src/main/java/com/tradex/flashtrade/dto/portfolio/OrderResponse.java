@@ -46,6 +46,10 @@ public class OrderResponse {
     private LocalDateTime createdAt;
     @Schema(description = "成交时间")
     private LocalDateTime filledAt;
+    @Schema(description = "订单失败原因")
+    private String failureReason;
+    @Schema(description = "订单失败原因说明")
+    private String failureReasonDetail;
 
     public OrderResponse() {}
 
@@ -67,6 +71,8 @@ public class OrderResponse {
         this.externalOrderId = b.externalOrderId;
         this.createdAt       = b.createdAt;
         this.filledAt        = b.filledAt;
+        this.failureReason   = b.failureReason;
+        this.failureReasonDetail = b.failureReasonDetail;
     }
 
     public static Builder builder() { return new Builder(); }
@@ -88,6 +94,8 @@ public class OrderResponse {
     public String getExternalOrderId()    { return externalOrderId; }
     public LocalDateTime getCreatedAt()   { return createdAt; }
     public LocalDateTime getFilledAt()    { return filledAt; }
+    public String getFailureReason()      { return failureReason; }
+    public String getFailureReasonDetail() { return failureReasonDetail; }
 
     public static class Builder {
         private Long id;
@@ -107,6 +115,8 @@ public class OrderResponse {
         private String externalOrderId;
         private LocalDateTime createdAt;
         private LocalDateTime filledAt;
+        private String failureReason;
+        private String failureReasonDetail;
 
         public Builder id(Long v)                   { this.id              = v; return this; }
         public Builder accountId(String v)          { this.accountId       = v; return this; }
@@ -125,6 +135,8 @@ public class OrderResponse {
         public Builder externalOrderId(String v)    { this.externalOrderId = v; return this; }
         public Builder createdAt(LocalDateTime v)   { this.createdAt       = v; return this; }
         public Builder filledAt(LocalDateTime v)    { this.filledAt        = v; return this; }
+        public Builder failureReason(String v)       { this.failureReason   = v; return this; }
+        public Builder failureReasonDetail(String v) { this.failureReasonDetail = v; return this; }
         public OrderResponse build()                { return new OrderResponse(this); }
     }
 }

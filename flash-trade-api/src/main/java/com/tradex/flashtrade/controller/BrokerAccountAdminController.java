@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.admin.BrokerAccountRequest;
 import com.tradex.flashtrade.dto.common.ApiResponse;
+import com.tradex.flashtrade.security.ActiveWebSocketSessionRegistry;
 import com.tradex.flashtrade.service.BrokerAccountService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,9 +33,13 @@ import jakarta.validation.Valid;
 public class BrokerAccountAdminController {
 
     private final BrokerAccountService brokerAccountService;
+    private final ActiveWebSocketSessionRegistry webSocketSessionRegistry;
 
-    public BrokerAccountAdminController(BrokerAccountService brokerAccountService) {
+    public BrokerAccountAdminController(
+            BrokerAccountService brokerAccountService,
+            ActiveWebSocketSessionRegistry webSocketSessionRegistry) {
         this.brokerAccountService = brokerAccountService;
+        this.webSocketSessionRegistry = webSocketSessionRegistry;
     }
 
     @GetMapping
@@ -74,14 +79,18 @@ public class BrokerAccountAdminController {
     public ResponseEntity<ApiResponse<BrokerAccountDto>> updateBrokerAccount(
             @PathVariable Long id,
             @Valid @RequestBody BrokerAccountRequest request) {
-        return ResponseEntity.ok(ApiResponse.success(maskAccountNo(brokerAccountService.updateAccount(id, request))));
+        BrokerAccountDto account = brokerAccountService.updateAccount(id, request);
+        disconnectBoundUser(account);
+        return ResponseEntity.ok(ApiResponse.success(maskAccountNo(account)));
     }
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "停用券商账户", description = "将指定券商账户状态标记为 CLOSED")
     public ResponseEntity<ApiResponse<Void>> deleteBrokerAccount(@PathVariable Long id) {
+        BrokerAccountDto account = brokerAccountService.getAccount(id);
         brokerAccountService.deleteAccount(id);
+        disconnectBoundUser(account);
         return ResponseEntity.ok(ApiResponse.success(null));
     }
 
@@ -99,8 +108,9 @@ public class BrokerAccountAdminController {
     public ResponseEntity<ApiResponse<BrokerAccountDto>> setCurrentAccountForUser(
             @PathVariable Long userId,
             @PathVariable Long accountId) {
-        return ResponseEntity.ok(ApiResponse.success(
-                maskAccountNo(brokerAccountService.setCurrentAccountForUser(userId, accountId))));
+        BrokerAccountDto account = brokerAccountService.setCurrentAccountForUser(userId, accountId);
+        disconnectBoundUser(account);
+        return ResponseEntity.ok(ApiResponse.success(maskAccountNo(account)));
     }
 
     @DeleteMapping("/user/{userId}/bind/{accountId}")
@@ -110,8 +120,19 @@ public class BrokerAccountAdminController {
     public ResponseEntity<ApiResponse<Void>> unbindCurrentAccountForUser(
             @PathVariable Long userId,
             @PathVariable Long accountId) {
+        BrokerAccountDto account = brokerAccountService.getAccount(accountId);
         brokerAccountService.unbindCurrentAccountForUser(userId, accountId);
+        if (userId.equals(account.getCurrentBindingUserId())) {
+            disconnectBoundUser(account);
+        }
         return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
+    private void disconnectBoundUser(BrokerAccountDto account) {
+        if (account.getCurrentBindingUsername() != null) {
+            webSocketSessionRegistry.disconnectUserSessions(
+                    account.getCurrentBindingUsername());
+        }
     }
 
     private BrokerAccountDto maskAccountNo(BrokerAccountDto account) {

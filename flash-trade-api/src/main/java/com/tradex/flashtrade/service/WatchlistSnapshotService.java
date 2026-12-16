@@ -23,11 +23,11 @@ public class WatchlistSnapshotService {
     public void replaceBrokerSnapshot(
             Long userId, String brokerName, List<String> symbols, LocalDateTime syncedAt) {
         if (symbols.isEmpty()) {
-            watchlistRepository.deleteByUserIdAndBrokerName(userId, brokerName);
+            watchlistRepository.deleteByUserId(userId);
             return;
         }
 
-        watchlistRepository.deleteByUserIdAndBrokerNameAndSymbolNotIn(userId, brokerName, symbols);
+        watchlistRepository.deleteByUserIdAndSymbolNotIn(userId, symbols);
         for (int index = 0; index < symbols.size(); index++) {
             String symbol = symbols.get(index);
             Watchlist item = watchlistRepository.findByUserIdAndSymbol(userId, symbol)

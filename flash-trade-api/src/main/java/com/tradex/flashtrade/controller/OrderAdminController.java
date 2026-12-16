@@ -61,6 +61,9 @@ public class OrderAdminController {
             
             @Parameter(description = "用户ID（可选）")
             @RequestParam(required = false) Long userId,
+
+            @Parameter(description = "用户名（可选，支持部分匹配）")
+            @RequestParam(required = false) String username,
             
             @Parameter(description = "订单状态（可选）")
             @RequestParam(required = false) String status,
@@ -91,6 +94,7 @@ public class OrderAdminController {
         
         OrderQueryFilter filter = OrderQueryFilter.builder()
             .userId(userId)
+            .username(username)
             .status(status)
             .symbol(symbol)
             .side(side)

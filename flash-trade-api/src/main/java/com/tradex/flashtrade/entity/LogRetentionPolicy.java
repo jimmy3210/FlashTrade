@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
+import lombok.Builder.Default;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -37,9 +38,10 @@ public class LogRetentionPolicy {
     
     @Column(name = "retention_days")
     private Integer retentionDays;
-    
-    @Column(name = "archive_flag")
-    private Boolean archiveFlag = true;
+
+    @Column(name = "enabled", nullable = false)
+    @Default
+    private Boolean enabled = true;
     
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;

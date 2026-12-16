@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.tradex.flashtrade.dto.common.ApiResponse;
+import com.tradex.flashtrade.config.ApiJsonConfig;
 import com.tradex.flashtrade.logging.TraceIdSupport;
 
 @RestControllerAdvice
@@ -72,7 +73,7 @@ public class GlobalExceptionHandler {
                 })
                 .map(error -> new ApiResponse.FieldError(
                         error instanceof org.springframework.validation.FieldError fieldError
-                                ? fieldError.getField()
+                                ? ApiJsonConfig.toApiFieldName(fieldError.getField())
                                 : "_global",
                         validationCode(error.getCode()),
                         error.getDefaultMessage() == null

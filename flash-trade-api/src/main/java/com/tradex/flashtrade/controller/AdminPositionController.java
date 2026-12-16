@@ -66,7 +66,7 @@ public class AdminPositionController {
                        COALESCE(b.broker_name, b.broker_code) AS broker_name,
                        a.api_environment,
                        u.id AS current_binding_user_id,
-                       u.username AS current_binding_username,
+                       u.user_name AS current_binding_username,
                        u.enabled AS current_binding_user_enabled,
                        p.id AS position_id,
                        p.symbol,
@@ -84,12 +84,10 @@ public class AdminPositionController {
                 LEFT JOIN users u
                   ON u.id = binding.user_id
                  AND u.company_id = a.company_id
-                LEFT JOIN positions p
-                  ON p.account_id = a.account_no
-                 AND (UPPER(p.broker_name) = UPPER(b.broker_code)
-                   OR UPPER(p.broker_name) = UPPER(b.broker_name))
+                LEFT JOIN position_snapshot p
+                  ON p.broker_account_id = a.id
                 """ + (companyScope.isPresent() ? " WHERE a.company_id = ?" : "")
-                + " ORDER BY a.company_id, u.username, a.id, p.symbol, p.updated_at DESC, p.id DESC";
+                + " ORDER BY a.company_id, u.user_name, a.id, p.symbol, p.updated_at DESC, p.id DESC";
         List<Map<String, Object>> rows = companyScope.isPresent()
                 ? jdbc.queryForList(sql, companyScope.getAsLong())
                 : jdbc.queryForList(sql);

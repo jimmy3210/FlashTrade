@@ -11,6 +11,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,6 +21,10 @@ import org.springframework.web.bind.annotation.CookieValue;
 import com.tradex.flashtrade.dto.auth.LoginRequest;
 import com.tradex.flashtrade.dto.auth.LoginResponse;
 import com.tradex.flashtrade.dto.auth.AuthSessionResponse;
+import com.tradex.flashtrade.dto.auth.ChangePasswordRequest;
+import com.tradex.flashtrade.dto.auth.TraderLoginRequest;
+import com.tradex.flashtrade.dto.auth.TraderProfileResponse;
+import com.tradex.flashtrade.dto.auth.UpdateTraderProfileRequest;
 import com.tradex.flashtrade.dto.auth.LogoutRequest;
 import com.tradex.flashtrade.dto.auth.TokenRefreshRequest;
 import com.tradex.flashtrade.dto.auth.WebAuthResponse;
@@ -28,6 +33,7 @@ import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.service.AuthService;
 import com.tradex.flashtrade.security.ClientIpResolver;
+import com.tradex.flashtrade.security.JwtUserDetails;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -64,12 +70,34 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    @Operation(summary = "用户登录", description = "用户名+密码登录，成功返回 JWT Access Token 和 Refresh Token")
+    @Operation(summary = "交易用户登录", description = "登录 ID+密码登录，成功返回 JWT Access Token 和 Refresh Token")
     public ResponseEntity<ApiResponse<LoginResponse>> login(
-            @Valid @RequestBody LoginRequest request,
+            @Valid @RequestBody TraderLoginRequest request,
             HttpServletRequest httpRequest) {
         LoginResponse response = authService.login(request, clientIpResolver.resolve(httpRequest));
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @GetMapping("/profile")
+    @Operation(summary = "获取当前交易用户资料")
+    public ResponseEntity<ApiResponse<TraderProfileResponse>> traderProfile(
+            @AuthenticationPrincipal JwtUserDetails userDetails) {
+        if (userDetails == null || !"TRADER".equals(userDetails.getIdentityType())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        return ResponseEntity.ok(ApiResponse.success(authService.getTraderProfile(userDetails.getId())));
+    }
+
+    @PatchMapping("/profile")
+    @Operation(summary = "更新当前交易用户表示名")
+    public ResponseEntity<ApiResponse<TraderProfileResponse>> updateTraderProfile(
+            @AuthenticationPrincipal JwtUserDetails userDetails,
+            @Valid @RequestBody UpdateTraderProfileRequest request) {
+        if (userDetails == null || !"TRADER".equals(userDetails.getIdentityType())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        return ResponseEntity.ok(ApiResponse.success(
+                authService.updateTraderDisplayName(userDetails.getId(), request.username())));
     }
 
     @PostMapping("/refresh")
@@ -77,6 +105,24 @@ public class AuthController {
     public ResponseEntity<ApiResponse<LoginResponse>> refresh(
             @Valid @RequestBody TokenRefreshRequest request) {
         return ResponseEntity.ok(ApiResponse.success(authService.refreshToken(request.refreshToken())));
+    }
+
+    @PostMapping("/change-password")
+    @Operation(summary = "修改当前交易用户密码", description = "验证当前密码后更新密码并使此前签发的访问及刷新令牌失效")
+    public ResponseEntity<ApiResponse<LoginResponse>> changePassword(
+            @AuthenticationPrincipal JwtUserDetails userDetails,
+            @Valid @RequestBody ChangePasswordRequest request,
+            HttpServletRequest httpRequest) {
+        if (userDetails == null || !"TRADER".equals(userDetails.getIdentityType())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        LoginResponse response = authService.changePassword(
+                userDetails.getUsername(),
+                userDetails.getAuthVersion(),
+                request.currentPassword(),
+                request.newPassword(),
+                clientIpResolver.resolve(httpRequest));
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @GetMapping("/web/csrf")

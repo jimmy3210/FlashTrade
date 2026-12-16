@@ -113,7 +113,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 style: IconButton.styleFrom(
                   backgroundColor: AppColors.cardBg.withValues(alpha: 0.7),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(5),
                     side: const BorderSide(color: AppColors.border),
                   ),
                 ),

@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,12 +31,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.config.BrokerMode;
-import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
+import com.tradex.flashtrade.service.BrokerAccountService;
 import com.tradex.flashtrade.service.BrokerConfigService;
 import com.tradex.flashtrade.service.MarketDataService;
 import com.tradex.flashtrade.service.MarketPushService;
+import com.tradex.flashtrade.service.MarketSchedulerService;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -59,8 +62,11 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
 
     private final TastytradeRestClient restClient;
     private final BrokerConfigService brokerConfigService;
+    private final BrokerAccountService accountService;
+    private final TastytradeTokenService tokenService;
     private final MarketDataService marketDataService;
     private final MarketPushService marketPushService;
+    private final MarketSchedulerService marketScheduler;
     private final ObjectMapper objectMapper;
     private final TastytradeDxLinkSessionRegistry sessionRegistry;
     private final boolean enabled;
@@ -73,6 +79,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
     private final Set<String> desiredSymbols = ConcurrentHashMap.newKeySet();
     private final Set<String> sentSymbols = new HashSet<>();
     private final Map<String, MarketData> latestData = new ConcurrentHashMap<>();
+    private final AtomicBoolean firstMarketEventLogged = new AtomicBoolean();
     private final Deque<SubscriptionChange> subscriptionChangeHistory = new ArrayDeque<>();
     private int subscriptionChangesInWindow;
 
@@ -81,6 +88,32 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
     private volatile boolean feedReady;
     private volatile Sinks.Many<String> outbound;
     private volatile String currentToken;
+    private volatile String streamAccountNumber;
+    private volatile BrokerMode streamMode;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public TastytradeMarketStreamService(
+            TastytradeRestClient restClient,
+            BrokerConfigService brokerConfigService,
+            BrokerAccountService accountService,
+            TastytradeTokenService tokenService,
+            MarketDataService marketDataService,
+            MarketPushService marketPushService,
+            MarketSchedulerService marketScheduler,
+            ObjectMapper objectMapper,
+            TastytradeDxLinkSessionRegistry sessionRegistry,
+            @Value("${app.tastytrade.market-stream.enabled:false}") boolean enabled) {
+        this.restClient = restClient;
+        this.brokerConfigService = brokerConfigService;
+        this.accountService = accountService;
+        this.tokenService = tokenService;
+        this.marketDataService = marketDataService;
+        this.marketPushService = marketPushService;
+        this.marketScheduler = marketScheduler;
+        this.objectMapper = objectMapper;
+        this.sessionRegistry = sessionRegistry;
+        this.enabled = enabled;
+    }
 
     public TastytradeMarketStreamService(
             TastytradeRestClient restClient,
@@ -89,18 +122,78 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
             MarketPushService marketPushService,
             ObjectMapper objectMapper,
             TastytradeDxLinkSessionRegistry sessionRegistry,
-            @Value("${app.tastytrade.market-stream.enabled:false}") boolean enabled) {
-        this.restClient = restClient;
-        this.brokerConfigService = brokerConfigService;
-        this.marketDataService = marketDataService;
-        this.marketPushService = marketPushService;
-        this.objectMapper = objectMapper;
-        this.sessionRegistry = sessionRegistry;
-        this.enabled = enabled;
+            boolean enabled) {
+        this(restClient, brokerConfigService, null, null, marketDataService, marketPushService,
+                objectMapper, sessionRegistry, enabled);
+    }
+
+    public TastytradeMarketStreamService(
+            TastytradeRestClient restClient,
+            BrokerConfigService brokerConfigService,
+            BrokerAccountService accountService,
+            TastytradeTokenService tokenService,
+            MarketDataService marketDataService,
+            MarketPushService marketPushService,
+            ObjectMapper objectMapper,
+            TastytradeDxLinkSessionRegistry sessionRegistry,
+            boolean enabled) {
+        this(restClient, brokerConfigService, accountService, tokenService,
+                marketDataService, marketPushService, null, objectMapper, sessionRegistry, enabled);
     }
 
     public boolean isEnabled() {
-        return enabled && brokerConfigService.getEffectiveMode("TASTYTRADE") != BrokerMode.MOCK;
+        if (!enabled) {
+            log.debug("Tastytrade market stream is disabled by configuration");
+            return false;
+        }
+        if (accountService == null || tokenService == null) {
+            log.debug("Tastytrade market stream is unavailable because account or token services are missing");
+            return false;
+        }
+        try {
+            var accounts = accountService.getActiveBoundTastytradeAccountsForSync();
+            if (accounts.isEmpty()) {
+                log.debug("Tastytrade market stream has no eligible active bound accounts");
+                return false;
+            }
+            List<String> accountNumbers = new ArrayList<>();
+            BrokerMode selectedMode = null;
+            int mockAccountCount = 0;
+            for (var account : accounts) {
+                String accountNumber = account.getAccountNo();
+                BrokerMode accountMode = accountService.getTastytradeModeForAccount(accountNumber);
+                if (accountMode == BrokerMode.MOCK) {
+                    mockAccountCount++;
+                    continue;
+                }
+                if (selectedMode != null && selectedMode != accountMode) {
+                    log.warn("Tastytrade market stream disabled because active external accounts use different environments");
+                    return false;
+                }
+                selectedMode = accountMode;
+                accountNumbers.add(accountNumber);
+            }
+            if (selectedMode == null) {
+                log.debug("Tastytrade market stream has no active external accounts active_account_count={} mock_account_count={}",
+                        accounts.size(), mockAccountCount);
+                return false;
+            }
+            if (!tokenService.credentialsMatch(accountNumbers, selectedMode)) {
+                log.warn("Tastytrade market stream disabled because active external accounts do not share one validated OAuth grant account_count={}",
+                        accountNumbers.size());
+                return false;
+            }
+            brokerConfigService.requireAccountMode("TASTYTRADE", selectedMode);
+            streamAccountNumber = accountNumbers.getFirst();
+            streamMode = selectedMode;
+            log.debug("Tastytrade market stream is eligible environment={} active_external_account_count={} excluded_mock_account_count={}",
+                    selectedMode, accountNumbers.size(), mockAccountCount);
+            return true;
+        } catch (BusinessException | BrokerApiException | org.springframework.dao.DataAccessException exception) {
+            log.warn("Tastytrade market stream disabled because account authorization is unavailable ({})",
+                    exception.getClass().getSimpleName());
+            return false;
+        }
     }
 
     public boolean isStreaming() {
@@ -115,6 +208,10 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
             if (symbol != null && symbol.matches("[A-Za-z][A-Za-z0-9.\\-]{0,9}")) {
                 normalized.add(symbol.toUpperCase());
             }
+        }
+        if (marketScheduler != null) {
+            normalized.retainAll(marketScheduler.getSubscribedSymbolsForBroker(
+                    "TASTYTRADE", apiEnvironmentForMode(streamMode)));
         }
         if (normalized.size() > MAX_DXLINK_SUBSCRIPTIONS_PER_SESSION / SUBSCRIPTIONS_PER_SYMBOL) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
@@ -140,6 +237,14 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         }
     }
 
+    private String apiEnvironmentForMode(BrokerMode mode) {
+        return switch (mode) {
+            case SANDBOX -> "SANDBOX";
+            case PRODUCTION -> "LIVE";
+            case MOCK -> "MOCK";
+        };
+    }
+
     private void connectLoop() {
         while (running && !desiredSymbols.isEmpty()) {
             boolean leaseAcquired = false;
@@ -148,7 +253,10 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
                 leaseAcquired = sessionRegistry.tryAcquire();
                 if (leaseAcquired) {
                     sessionSlotUnavailable = false;
-                    var quoteToken = restClient.getQuoteToken();
+                    log.debug("Connecting to Tastytrade DXLink environment={} subscribed_symbol_count={}",
+                            streamMode, desiredSymbols.size());
+                    publishRestSnapshotIfSupported();
+                    var quoteToken = restClient.getQuoteToken(streamAccountNumber, streamMode);
                     URI uri = validatedDxLinkUri(quoteToken.getDxlinkUrl());
                     webSocketClient.execute(uri, session -> handleSession(session, quoteToken.getToken())).block();
                 } else {
@@ -183,11 +291,26 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         connectionStarted = false;
     }
 
+    private void publishRestSnapshotIfSupported() {
+        if (streamMode != BrokerMode.PRODUCTION || marketScheduler == null || desiredSymbols.isEmpty()) {
+            return;
+        }
+        try {
+            var snapshots = restClient.getBatchMarketData(
+                    streamAccountNumber, List.copyOf(desiredSymbols), streamMode);
+            snapshots.values().forEach(marketScheduler::publishTastytradeStreamQuote);
+        } catch (RuntimeException exception) {
+            log.warn("Tastytrade REST market snapshot unavailable before DXLink connection error_type={}",
+                    exception.getClass().getSimpleName());
+        }
+    }
+
     private Mono<Void> handleSession(WebSocketSession session, String token) {
         Sinks.Many<String> sink = Sinks.many().replay().limit(64);
         outbound = sink;
         currentToken = token;
         this.feedReady = false;
+        firstMarketEventLogged.set(false);
         synchronized (this) {
             sentSymbols.clear();
             subscriptionChangeHistory.clear();
@@ -236,11 +359,13 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         switch (type) {
             case "AUTH_STATE" -> {
                 if ("UNAUTHORIZED".equals(frame.path("state").asText())) {
+                    log.debug("Tastytrade DXLink requested authorization");
                     String token = currentToken;
                     if (token != null) {
                         emit(Map.of("type", "AUTH", "channel", 0, "token", token));
                     }
                 } else if ("AUTHORIZED".equals(frame.path("state").asText())) {
+                    log.debug("Tastytrade DXLink authorization succeeded");
                     emit(Map.of("type", "CHANNEL_REQUEST", "channel", FEED_CHANNEL,
                             "service", "FEED", "parameters", Map.of("contract", "AUTO")));
                 }
@@ -248,6 +373,8 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
             case "CHANNEL_OPENED" -> emit(feedSetup());
             case "FEED_CONFIG" -> {
                 feedReady = true;
+                log.debug("Tastytrade DXLink feed configured environment={} subscribed_symbol_count={}",
+                        streamMode, desiredSymbols.size());
                 sendSubscriptionDelta();
             }
             case "FEED_DATA" -> handleFeedData(frame.path("data"));
@@ -342,16 +469,24 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
             String eventType = event.get(0).asText();
             String symbol = event.get(1).asText();
             if (!desiredSymbols.contains(symbol.toUpperCase())) continue;
+            if (firstMarketEventLogged.compareAndSet(false, true)) {
+                log.debug("First Tastytrade DXLink market event received environment={} event_type={}",
+                        streamMode, eventType);
+            }
 
             MarketData previous = latestData.get(symbol.toUpperCase());
             BigDecimal last = previous == null ? null : previous.getLastPrice();
             BigDecimal bid = previous == null ? null : previous.getBidPrice();
             BigDecimal ask = previous == null ? null : previous.getAskPrice();
+            long quoteTimestamp = previous == null ? 0 : previous.getTimestamp();
             if ("Quote".equals(eventType) && event.size() >= 4) {
                 BigDecimal updatedBid = decimal(event.get(2));
                 BigDecimal updatedAsk = decimal(event.get(3));
                 if (updatedBid != null) bid = updatedBid;
                 if (updatedAsk != null) ask = updatedAsk;
+                if (updatedBid != null && updatedAsk != null) {
+                    quoteTimestamp = System.currentTimeMillis();
+                }
             } else if ("Trade".equals(eventType)) {
                 BigDecimal updatedLast = decimal(event.get(2));
                 if (updatedLast == null) continue;
@@ -364,11 +499,17 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
                     .lastPrice(last)
                     .bidPrice(bid)
                     .askPrice(ask)
-                    .timestamp(System.currentTimeMillis())
+                    .timestamp(quoteTimestamp)
+                    .source("TASTYTRADE_DXLINK")
+                    .environment(streamMode == null ? null : streamMode.name())
                     .build();
             latestData.put(symbol.toUpperCase(), marketData);
-            marketDataService.put(marketData);
-            marketPushService.pushMarketData(marketData);
+            if (marketScheduler != null) {
+                marketScheduler.publishTastytradeStreamQuote(marketData);
+            } else {
+                marketDataService.put(marketData);
+                marketPushService.pushMarketData(marketData);
+            }
         }
     }
 

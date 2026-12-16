@@ -29,7 +29,7 @@ import jakarta.validation.constraints.NotNull;
 @Validated
 public class AdminUserService {
 
-    private static final String USER_SELECT = "SELECT u.id AS user_id, u.username, u.role, u.enabled, " +
+    private static final String USER_SELECT = "SELECT u.id AS user_id, u.user_id AS login_id, u.user_name AS username, u.role, u.enabled, " +
             "u.company_id AS company_id, c.name AS company_name, " +
             "a.account_no AS account_user_id, b.broker_code AS broker_name " +
             "FROM users u " +
@@ -87,10 +87,15 @@ public class AdminUserService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "请求不能为空");
         }
         rejectBrokerBindingFields(request);
+        if (request.getUserId() == null || request.getUserId().isBlank()
+                || request.getUsername() == null || request.getUsername().isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "登录 ID 和用户表示名不能为空");
+        }
         Long companyId = request.getCompanyId();
         validateCompanyAssignment(companyId);
-        if (existsByUsername(request.getUsername())) {
-            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "用户名已存在: " + request.getUsername());
+        String loginId = request.getUserId().trim();
+        if (existsByUserId(loginId)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "登录 ID 已存在");
         }
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "密码不能为空");
@@ -101,13 +106,14 @@ public class AdminUserService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO users (username, password_hash, role, company_id, enabled, created_at, updated_at) " +
-                    "VALUES (?, ?, ?, ?, 1, NOW(), NOW())",
+                    "INSERT INTO users (user_id, user_name, password_hash, role, company_id, enabled, created_at, updated_at) " +
+                    "VALUES (?, ?, ?, ?, ?, 1, NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1, request.getUsername());
-            ps.setString(2, hashed);
-            ps.setString(3, "ROLE_TRADER");
-            ps.setLong(4, companyId);
+            ps.setString(1, loginId);
+            ps.setString(2, request.getUsername().trim());
+            ps.setString(3, hashed);
+            ps.setString(4, "ROLE_TRADER");
+            ps.setLong(5, companyId);
             return ps;
         }, keyHolder);
 
@@ -142,9 +148,17 @@ public class AdminUserService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "请求不能为空");
         }
         rejectBrokerBindingFields(request);
+        if (request.getUserId() == null || request.getUsername() == null
+                || request.getUsername().isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "登录 ID 和用户表示名不能为空");
+        }
         Long companyId = request.getCompanyId();
         validateCompanyAssignment(companyId);
         UserAdminDto existing = getUser(userId);
+        if (request.getUserId().isBlank()
+                || !Objects.equals(existing.getLoginId(), request.getUserId().trim())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "登录 ID 创建后不可修改");
+        }
         if (!Objects.equals(existing.getCompanyId(), companyId) && hasCurrentBrokerAccountBinding(userId)) {
             throw new BusinessException(
                     ErrorCode.INVALID_ARGUMENT,
@@ -153,9 +167,9 @@ public class AdminUserService {
         boolean enabled = existing.getDeleteFlag() == 0;
 
         StringBuilder sql = new StringBuilder(
-                "UPDATE users SET username = ?, company_id = ?, role = ?, enabled = ?, updated_at = NOW()");
+                "UPDATE users SET user_name = ?, company_id = ?, role = ?, enabled = ?, updated_at = NOW()");
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
-            sql.append(", password_hash = ?");
+            sql.append(", password_hash = ?, auth_version = auth_version + 1");
         }
         sql.append(" WHERE id = ?");
 
@@ -201,7 +215,10 @@ public class AdminUserService {
         if (!existsByUserId(userId)) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在: " + userId);
         }
-        jdbc.update("UPDATE users SET password_hash = ?, updated_at = NOW() WHERE id = ?", passwordEncoder.encode(password), userId);
+        jdbc.update(
+                "UPDATE users SET password_hash = ?, auth_version = auth_version + 1, updated_at = NOW() WHERE id = ?",
+                passwordEncoder.encode(password),
+                userId);
     }
 
     @Transactional
@@ -225,8 +242,8 @@ public class AdminUserService {
         jdbc.update("UPDATE users SET enabled = ?, updated_at = NOW() WHERE id = ?", enabled, userId);
     }
 
-    private boolean existsByUsername(String username) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM users WHERE username = ?", Integer.class, username);
+    private boolean existsByUserId(String userId) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(1) FROM users WHERE user_id = ?", Integer.class, userId);
         return count != null && count > 0;
     }
 
@@ -271,6 +288,7 @@ public class AdminUserService {
     private UserAdminDto mapUserRow(java.sql.ResultSet rs) throws java.sql.SQLException {
         UserAdminDto dto = new UserAdminDto();
         dto.setUserId(rs.getLong("user_id"));
+        dto.setLoginId(rs.getString("login_id"));
         dto.setUsername(rs.getString("username"));
         dto.setRole(rs.getString("role"));
         dto.setDeleteFlag(rs.getBoolean("enabled") ? 0 : 1);

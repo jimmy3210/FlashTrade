@@ -2,11 +2,9 @@ package com.tradex.flashtrade.broker.tastyworks;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +15,6 @@ import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
-import com.tradex.flashtrade.broker.dto.BrokerPosition;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
@@ -28,7 +25,7 @@ import com.tradex.flashtrade.service.BrokerConfigService;
 /**
  * Tastyworks 券商客户端实现
  * <p>
- * Mock 模式返回固定演示数据；Real 模式通过 {@link TastyworksRestClient} 调用
+ * Mock 模式通过共享 Mock 服务提供请求产生的数据；Real 模式通过 {@link TastyworksRestClient} 调用
  * Tastyworks REST API（Session Token 认证）。
  * </p>
  */
@@ -103,88 +100,6 @@ public class TastyworksBrokerClient implements BrokerClient {
         }
         log.info("Tastyworks: getTrades accountId={}", accountId);
         return mapper.toTrades(restClient.getOrders(accountId));
-    }
-
-    // -------------------------------------------------------------------------
-    // Mock 数据生成（开发 / 测试用）
-    // -------------------------------------------------------------------------
-
-    private BrokerPortfolio buildMockPortfolio(String accountId) {
-        List<BrokerPosition> positions = List.of(
-                BrokerPosition.builder()
-                        .symbol("SPY")
-                        .quantity(BigDecimal.valueOf(50))
-                        .averageCost(BigDecimal.valueOf(420.00))
-                        .currentPrice(BigDecimal.valueOf(445.00))
-                        .marketValue(BigDecimal.valueOf(22250.00))
-                        .unrealizedPnl(BigDecimal.valueOf(1250.00))
-                        .build(),
-                BrokerPosition.builder()
-                        .symbol("QQQ")
-                        .quantity(BigDecimal.valueOf(40))
-                        .averageCost(BigDecimal.valueOf(350.00))
-                        .currentPrice(BigDecimal.valueOf(368.00))
-                        .marketValue(BigDecimal.valueOf(14720.00))
-                        .unrealizedPnl(BigDecimal.valueOf(720.00))
-                        .build()
-        );
-        return BrokerPortfolio.builder()
-                .accountId(accountId)
-                .brokerName(BROKER_NAME)
-                .totalMarketValue(BigDecimal.valueOf(36970.00))
-                .totalUnrealizedPnl(BigDecimal.valueOf(1970.00))
-                .positions(positions)
-                .build();
-    }
-
-    private List<BrokerOrder> buildMockOrders() {
-        return List.of(
-                BrokerOrder.builder()
-                        .externalOrderId("TW-ORD-001")
-                        .symbol("SPY")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(50))
-                        .price(BigDecimal.valueOf(420.00))
-                        .status("FILLED")
-                        .createdAt(LocalDateTime.now().minusDays(20))
-                        .filledAt(LocalDateTime.now().minusDays(20))
-                        .build(),
-                BrokerOrder.builder()
-                        .externalOrderId("TW-ORD-002")
-                        .symbol("QQQ")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(40))
-                        .price(BigDecimal.valueOf(350.00))
-                        .status("FILLED")
-                        .createdAt(LocalDateTime.now().minusDays(10))
-                        .filledAt(LocalDateTime.now().minusDays(10))
-                        .build()
-        );
-    }
-
-    private List<BrokerTrade> buildMockTrades() {
-        return List.of(
-                BrokerTrade.builder()
-                        .externalTradeId("TW-TRD-001")
-                        .externalOrderId("TW-ORD-001")
-                        .symbol("SPY")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(50))
-                        .price(BigDecimal.valueOf(420.00))
-                        .commission(BigDecimal.ZERO)
-                        .tradedAt(LocalDateTime.now().minusDays(20))
-                        .build(),
-                BrokerTrade.builder()
-                        .externalTradeId("TW-TRD-002")
-                        .externalOrderId("TW-ORD-002")
-                        .symbol("QQQ")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(40))
-                        .price(BigDecimal.valueOf(350.00))
-                        .commission(BigDecimal.ZERO)
-                        .tradedAt(LocalDateTime.now().minusDays(10))
-                        .build()
-        );
     }
 
     @Override

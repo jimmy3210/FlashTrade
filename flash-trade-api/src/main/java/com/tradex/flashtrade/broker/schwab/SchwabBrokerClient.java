@@ -2,11 +2,9 @@ package com.tradex.flashtrade.broker.schwab;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +15,6 @@ import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
-import com.tradex.flashtrade.broker.dto.BrokerPosition;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
@@ -31,8 +28,8 @@ import com.tradex.flashtrade.service.BrokerConfigService;
  * 通过 {@link SchwabRestClient} 调用 Schwab Trader API v1，
  * 并使用 {@link SchwabMapper} 将响应数据转换为系统内部格式。
  * <br>
- * 当 {@code app.schwab.mock-enabled=true} 时，返回硬编码的 Mock 数据，
- * 无需真实 Schwab 账户即可在本地开发。
+ * Mock 数据通过共享 Mock 服务按客户端提交的请求维护；
+ * Real 模式则调用 Schwab Trader API v1。
  * </p>
  */
 @Service
@@ -106,88 +103,6 @@ public class SchwabBrokerClient implements BrokerClient {
         }
         log.info("Schwab: getTrades accountId={}", accountId);
         return mapper.toTrades(restClient.getTransactions(accountId));
-    }
-
-    // -------------------------------------------------------------------------
-    // Mock 数据生成（开发 / 测试用）
-    // -------------------------------------------------------------------------
-
-    private BrokerPortfolio buildMockPortfolio(String accountId) {
-        List<BrokerPosition> positions = List.of(
-                BrokerPosition.builder()
-                        .symbol("AAPL")
-                        .quantity(BigDecimal.valueOf(100))
-                        .averageCost(BigDecimal.valueOf(150.25))
-                        .currentPrice(BigDecimal.valueOf(175.50))
-                        .marketValue(BigDecimal.valueOf(17550.00))
-                        .unrealizedPnl(BigDecimal.valueOf(2525.00))
-                        .build(),
-                BrokerPosition.builder()
-                        .symbol("MSFT")
-                        .quantity(BigDecimal.valueOf(50))
-                        .averageCost(BigDecimal.valueOf(280.00))
-                        .currentPrice(BigDecimal.valueOf(310.00))
-                        .marketValue(BigDecimal.valueOf(15500.00))
-                        .unrealizedPnl(BigDecimal.valueOf(1500.00))
-                        .build()
-        );
-        return BrokerPortfolio.builder()
-                .accountId(accountId)
-                .brokerName(BROKER_NAME)
-                .totalMarketValue(BigDecimal.valueOf(33050.00))
-                .totalUnrealizedPnl(BigDecimal.valueOf(4025.00))
-                .positions(positions)
-                .build();
-    }
-
-    private List<BrokerOrder> buildMockOrders() {
-        return List.of(
-                BrokerOrder.builder()
-                        .externalOrderId("SCHWAB-ORD-001")
-                        .symbol("AAPL")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(100))
-                        .price(BigDecimal.valueOf(150.25))
-                        .status("FILLED")
-                        .createdAt(LocalDateTime.now().minusDays(10))
-                        .filledAt(LocalDateTime.now().minusDays(10))
-                        .build(),
-                BrokerOrder.builder()
-                        .externalOrderId("SCHWAB-ORD-002")
-                        .symbol("MSFT")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(50))
-                        .price(BigDecimal.valueOf(280.00))
-                        .status("FILLED")
-                        .createdAt(LocalDateTime.now().minusDays(5))
-                        .filledAt(LocalDateTime.now().minusDays(5))
-                        .build()
-        );
-    }
-
-    private List<BrokerTrade> buildMockTrades() {
-        return List.of(
-                BrokerTrade.builder()
-                        .externalTradeId("SCHWAB-TRD-001")
-                        .externalOrderId("SCHWAB-ORD-001")
-                        .symbol("AAPL")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(100))
-                        .price(BigDecimal.valueOf(150.25))
-                        .commission(BigDecimal.ZERO)
-                        .tradedAt(LocalDateTime.now().minusDays(10))
-                        .build(),
-                BrokerTrade.builder()
-                        .externalTradeId("SCHWAB-TRD-002")
-                        .externalOrderId("SCHWAB-ORD-002")
-                        .symbol("MSFT")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(50))
-                        .price(BigDecimal.valueOf(280.00))
-                        .commission(BigDecimal.ZERO)
-                        .tradedAt(LocalDateTime.now().minusDays(5))
-                        .build()
-        );
     }
 
     // -------------------------------------------------------------------------

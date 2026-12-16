@@ -8,6 +8,7 @@ import {
     getAccessToken,
     refreshWebSession
 } from '@/utils/session'
+import { fromApiCase, toApiCase } from '@/utils/apiCase'
 
 declare module 'axios' {
     interface AxiosRequestConfig<D = any> {
@@ -38,6 +39,7 @@ const redirectToLogin = () => {
 }
 
 const normalizeApiError = (body: unknown): unknown => {
+    body = fromApiCase(body)
     if (typeof body !== 'object' || body === null) return body
 
     const code = 'code' in body && typeof body.code === 'string'
@@ -67,6 +69,7 @@ const normalizeApiError = (body: unknown): unknown => {
 
 // request 拦截
 instance.interceptors.request.use(config => {
+    config.data = toApiCase(config.data)
     const token = getAccessToken()
     if (token) {
         config.headers = config.headers || {}
@@ -78,7 +81,8 @@ instance.interceptors.request.use(config => {
 // response 拦截（解包 ApiResponse）
 instance.interceptors.response.use(
     response => {
-        const responseData = response.data
+        const responseData = fromApiCase(response.data)
+        response.data = responseData
         if (responseData && typeof responseData === 'object') {
             if ('code' in responseData) {
                 if (responseData.code === 'SUCCESS') {

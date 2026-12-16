@@ -1,25 +1,34 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.broker.BrokerClient;
+import com.tradex.flashtrade.broker.dto.BrokerAccountSummary;
 import com.tradex.flashtrade.broker.dto.BalanceSnapshotTimeOfDay;
 import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
+import com.tradex.flashtrade.broker.dto.BrokerResponseDetails;
 import com.tradex.flashtrade.broker.dto.BrokerOrderPreview;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerPosition;
+import com.tradex.flashtrade.broker.dto.MarketData;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
+import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.entity.Order;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
+import com.tradex.flashtrade.entity.OrderSubmissionAttempt;
+import com.tradex.flashtrade.entity.OrderSubmissionAttemptOutcome;
 import com.tradex.flashtrade.entity.PositionEffect;
 import com.tradex.flashtrade.entity.Role;
 import com.tradex.flashtrade.entity.User;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerResponseException;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.repository.OrderRepository;
+import com.tradex.flashtrade.repository.OrderSubmissionAttemptRepository;
 import com.tradex.flashtrade.repository.UserRepository;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +44,7 @@ import org.springframework.data.redis.core.ValueOperations;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -58,11 +68,14 @@ class TradeExecutionServiceTest {
     @Mock private BrokerClient broker;
     @Mock private BrokerService brokerService;
     @Mock private OrderRepository orderRepository;
+    @Mock private OrderSubmissionAttemptRepository orderSubmissionAttemptRepository;
     @Mock private UserRepository userRepository;
     @Mock private BrokerAccountService brokerAccountService;
     @Mock private RedisTemplate<String, String> redisTemplate;
     @Mock private ValueOperations<String, String> redisValueOperations;
     @Mock private RiskService riskService;
+    @Mock private MarketDataService marketDataService;
+    @Mock private BrokerAccountBalanceSyncService balanceSyncService;
 
     private TradeExecutionService tradeExecutionService;
     private User owner;
@@ -84,13 +97,14 @@ class TradeExecutionServiceTest {
                 anyString(), anyString(), any(Duration.class))).thenReturn(true);
         lenient().when(redisValueOperations.get(anyString())).thenReturn(null);
         tradeExecutionService = new TradeExecutionService(
-                List.of(broker), brokerAccountService, brokerService, orderRepository, userRepository,
-                redisTemplate, riskService);
+                List.of(broker), brokerAccountService, brokerService, orderRepository,
+                orderSubmissionAttemptRepository, userRepository,
+                redisTemplate, marketDataService, riskService, balanceSyncService);
     }
 
     @Test
     void userWithoutBackendAccountBindingCannotCallBroker() {
-        when(userRepository.findByUsername(OTHER_USERNAME)).thenReturn(Optional.of(otherUser()));
+        when(userRepository.findByUserId(OTHER_USERNAME)).thenReturn(Optional.of(otherUser()));
         when(brokerAccountService.getCurrentAccountForUser(2L))
                 .thenThrow(new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
 
@@ -104,13 +118,65 @@ class TradeExecutionServiceTest {
     }
 
     @Test
+    void orderValidityWindowUsesTheUsersAuthorizedBoundAccount() {
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(broker.getOrderValidityWindow(ACCOUNT_NO)).thenReturn(OrderValidityWindow.REGULAR);
+
+        assertThat(tradeExecutionService.getOrderValidityWindow(
+                OWNER_USERNAME, ACCOUNT_DB_ID))
+                .isEqualTo(OrderValidityWindow.REGULAR);
+
+        verify(broker).getOrderValidityWindow(ACCOUNT_NO);
+    }
+
+    @Test
+    void tastytradeDisplayMarketWindowComesFromThePersistedSnapshotService() {
+        BrokerClient tastytrade = mock(BrokerClient.class);
+        when(tastytrade.getBrokerName()).thenReturn("TASTYTRADE");
+        tradeExecutionService = new TradeExecutionService(
+                List.of(tastytrade), brokerAccountService, brokerService, orderRepository,
+                orderSubmissionAttemptRepository, userRepository,
+                redisTemplate, marketDataService, riskService, balanceSyncService);
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
+                .thenReturn(account(
+                        ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TASTYTRADE", "ACTIVE"));
+        when(balanceSyncService.getCurrentMarketWindow(
+                owner.getId(), ACCOUNT_DB_ID, ACCOUNT_NO, "TASTYTRADE", "MOCK"))
+                .thenReturn(OrderValidityWindow.REGULAR);
+
+        assertThat(tradeExecutionService.getOrderValidityWindow(
+                OWNER_USERNAME, ACCOUNT_DB_ID))
+                .isEqualTo(OrderValidityWindow.REGULAR);
+
+        verify(balanceSyncService).getCurrentMarketWindow(
+                owner.getId(), ACCOUNT_DB_ID, ACCOUNT_NO, "TASTYTRADE", "MOCK");
+        verify(broker, never()).getOrderValidityWindow(anyString());
+    }
+
+    @Test
+    void userWithoutBackendAccountBindingCannotReadOrderValidityWindow() {
+        when(userRepository.findByUserId(OTHER_USERNAME)).thenReturn(Optional.of(otherUser()));
+        when(brokerAccountService.getCurrentAccountForUser(2L))
+                .thenThrow(new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+
+        assertThatThrownBy(() -> tradeExecutionService.getOrderValidityWindow(
+                OTHER_USERNAME, ACCOUNT_DB_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+
+        verify(broker, never()).getOrderValidityWindow(anyString());
+    }
+
+    @Test
     void getOrderStatusRoutesThroughTheUsersLinkedBrokerAccount() {
         BrokerOrder expected = BrokerOrder.builder()
                 .externalOrderId("external-order-1")
                 .status("PENDING")
                 .build();
         Order localOrder = order("external-order-1", OrderStatus.UNKNOWN);
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
                 .thenReturn(Optional.of(localOrder));
@@ -127,7 +193,7 @@ class TradeExecutionServiceTest {
     @Test
     void statusRefreshDoesNotOverwriteAnOrderWhileMutationLockIsHeld() {
         BrokerOrder current = brokerOrder("external-order-1", "PENDING");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
                 .thenReturn(Optional.of(order("external-order-1", OrderStatus.UNKNOWN)));
@@ -142,7 +208,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void livePositionsAreReadFromTheBackOfficeBoundBrokerAccount() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         BrokerPosition longPosition = BrokerPosition.builder()
                 .symbol("AAPL")
                 .quantity(java.math.BigDecimal.TEN)
@@ -169,7 +235,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void livePositionsRejectAnAccountOutsideTheBackOfficeBindingBeforeBrokerCall() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
 
         assertAccessDenied(() -> tradeExecutionService.getLivePositions(
                 OWNER_USERNAME, "unbound-account", null));
@@ -179,7 +245,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void livePositionsPropagateBrokerFailuresWithoutReturningStoredData() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         BrokerApiException failure = new BrokerApiException("TEST", 503, "broker unavailable");
         when(broker.getPortfolio(ACCOUNT_NO)).thenThrow(failure);
 
@@ -292,15 +358,27 @@ class TradeExecutionServiceTest {
     }
 
     @Test
-    void closeAllStopsAfterAnUnknownBrokerOutcomeAndReportsRemainingOrdersUnsubmitted() {
+    void closeAllIgnoresExistingUnknownOrdersAndStopsAfterAnUnknownBrokerOutcome() {
         useTastytradeAccount();
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 BrokerPosition.builder().symbol("AAPL").quantity(java.math.BigDecimal.TEN).build(),
                 BrokerPosition.builder().symbol("TSLA").quantity(new java.math.BigDecimal("-2")).build(),
                 BrokerPosition.builder().symbol("MSFT").quantity(java.math.BigDecimal.ONE).build()));
+        List<Order> existingUnknownOrders = List.of(order("old-unknown-order", OrderStatus.UNKNOWN));
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                eq(owner.getId()),
+                eq(ACCOUNT_NO),
+                eq("TASTYTRADE"),
+                anyList()))
+                .thenAnswer(invocation -> {
+                    List<OrderStatus> requestedStatuses = invocation.getArgument(3);
+                    return existingUnknownOrders.stream()
+                            .filter(existingOrder -> requestedStatuses.contains(existingOrder.getStatus()))
+                            .toList();
+                });
         when(broker.previewOrder(eq(ACCOUNT_NO), any()))
                 .thenReturn(new BrokerOrderPreview(true, "ok", null, null, List.of(), null));
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         when(broker.placeOrder(eq(ACCOUNT_NO), any()))
@@ -321,6 +399,12 @@ class TradeExecutionServiceTest {
                 .containsExactly("ACCEPTED", "UNKNOWN", "NOT_SUBMITTED");
         assertThat(result.results().get(0).externalOrderId()).isEqualTo("external-order-1");
         verify(broker, times(2)).placeOrder(eq(ACCOUNT_NO), any());
+        verify(orderRepository, times(2))
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        owner.getId(),
+                        ACCOUNT_NO,
+                        "TASTYTRADE",
+                        List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED));
     }
 
     @Test
@@ -376,7 +460,54 @@ class TradeExecutionServiceTest {
     }
 
     @Test
-    void closeAllPreviewRefusesToProceedWhileAnotherOrderIsActive() {
+    void closeAllPreviewContinuesWhileAnotherOrderIsUnconfirmed() {
+        useTastytradeAccount();
+        when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
+                BrokerPosition.builder().symbol("AAPL")
+                        .quantity(java.math.BigDecimal.TEN).build()));
+        when(broker.previewOrder(eq(ACCOUNT_NO), any()))
+                .thenReturn(new BrokerOrderPreview(true, "ok", null, null, List.of(), null));
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                owner.getId(),
+                ACCOUNT_NO,
+                "TASTYTRADE",
+                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED)))
+                .thenReturn(List.of());
+
+        var preview = tradeExecutionService.previewCloseAllPositions(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
+
+        assertThat(preview.orders()).extracting("symbol").containsExactly("AAPL");
+        verify(orderRepository).findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                owner.getId(),
+                ACCOUNT_NO,
+                "TASTYTRADE",
+                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED));
+        verify(broker).previewOrder(eq(ACCOUNT_NO), any());
+        verify(broker, never()).placeOrder(anyString(), any());
+    }
+
+    @Test
+    void closeAllPreviewReturnsEmptyPlanWhenThereAreNoPositionsAndOnlyUnconfirmedOrders() {
+        useTastytradeAccount();
+        when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio());
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                owner.getId(),
+                ACCOUNT_NO,
+                "TASTYTRADE",
+                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED)))
+                .thenReturn(List.of());
+
+        var preview = tradeExecutionService.previewCloseAllPositions(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
+
+        assertThat(preview.orders()).isEmpty();
+        verify(broker, never()).previewOrder(anyString(), any());
+        verify(broker, never()).placeOrder(anyString(), any());
+    }
+
+    @Test
+    void closeAllPreviewStillRefusesToProceedWhileAnotherPendingOrderIsActive() {
         useTastytradeAccount();
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 BrokerPosition.builder().symbol("AAPL")
@@ -385,7 +516,7 @@ class TradeExecutionServiceTest {
                 owner.getId(),
                 ACCOUNT_NO,
                 "TASTYTRADE",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
+                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED)))
                 .thenReturn(List.of(order("external-order-1", OrderStatus.PENDING)));
 
         assertThatThrownBy(() -> tradeExecutionService.previewCloseAllPositions(
@@ -436,7 +567,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void liveOrdersMapUnknownBrokerStatusesWithoutFallingBackToStoredOrders() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         BrokerOrder brokerOrder = BrokerOrder.builder()
                 .externalOrderId("external-order-1")
                 .symbol("AAPL")
@@ -458,7 +589,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void liveOrdersPropagateBrokerFailuresInsteadOfReturningLocalData() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         BrokerApiException failure = new BrokerApiException("TEST", 503, "broker unavailable");
         when(broker.getOrders(ACCOUNT_NO)).thenThrow(failure);
 
@@ -473,7 +604,7 @@ class TradeExecutionServiceTest {
     void linkedAccountBrokerCodeSelectsItsOwnBrokerClient() {
         BrokerClient linkedBroker = mock(BrokerClient.class);
         when(linkedBroker.getBrokerName()).thenReturn("LINKED");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
                 .thenReturn(account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "LINKED", "ACTIVE"));
         BrokerOrder expected = BrokerOrder.builder()
@@ -486,8 +617,8 @@ class TradeExecutionServiceTest {
                 .thenReturn(Optional.of(order("external-order-1", OrderStatus.UNKNOWN)));
         tradeExecutionService = new TradeExecutionService(
                 List.of(broker, linkedBroker), brokerAccountService, brokerService,
-                orderRepository, userRepository,
-                redisTemplate, riskService);
+                orderRepository, orderSubmissionAttemptRepository, userRepository,
+                redisTemplate, null, riskService, balanceSyncService);
 
         BrokerOrder actual = tradeExecutionService.getOrderStatus(
                 OWNER_USERNAME, ACCOUNT_DB_ID, "external-order-1");
@@ -503,7 +634,7 @@ class TradeExecutionServiceTest {
                 .externalOrderId("external-order-1")
                 .status("PENDING")
                 .build();
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
                 .thenReturn(Optional.of(order("external-order-1", OrderStatus.UNKNOWN)));
@@ -518,7 +649,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void explicitlyRequestedAccountMustMatchTheBackOfficeBinding() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
 
         assertAccessDenied(() -> tradeExecutionService.getOrderStatus(
                 OWNER_USERNAME, SECOND_ACCOUNT_DB_ID, "external-order-1"));
@@ -530,7 +661,7 @@ class TradeExecutionServiceTest {
     void balanceSnapshotUsesOnlyTheUsersBoundTastytradeAccount() {
         BrokerClient tastytrade = mock(BrokerClient.class);
         when(tastytrade.getBrokerName()).thenReturn("TASTYTRADE");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
                 .thenReturn(account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TASTYTRADE", "ACTIVE"));
         var date = LocalDate.of(2026, 1, 2);
@@ -540,8 +671,9 @@ class TradeExecutionServiceTest {
         when(tastytrade.getBalanceSnapshots(ACCOUNT_NO, date, BalanceSnapshotTimeOfDay.EOD))
                 .thenReturn(expected);
         tradeExecutionService = new TradeExecutionService(
-                List.of(tastytrade), brokerAccountService, brokerService, orderRepository, userRepository,
-                redisTemplate, riskService);
+                List.of(tastytrade), brokerAccountService, brokerService, orderRepository,
+                orderSubmissionAttemptRepository, userRepository,
+                redisTemplate, null, riskService, balanceSyncService);
 
         var actual = tradeExecutionService.getBalanceSnapshots(
                 OWNER_USERNAME, null, date, BalanceSnapshotTimeOfDay.EOD);
@@ -551,8 +683,48 @@ class TradeExecutionServiceTest {
     }
 
     @Test
+    void accountSummaryReadsTheSnapshotForTheAuthorizedTastytradeAccount() {
+        BrokerClient tastytrade = mock(BrokerClient.class);
+        when(tastytrade.getBrokerName()).thenReturn("TASTYTRADE");
+        BrokerAccountDto boundAccount =
+                account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TASTYTRADE", "ACTIVE");
+        boundAccount.setApiEnvironment("SANDBOX");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
+                .thenReturn(boundAccount);
+        BrokerAccountSummary expected = new BrokerAccountSummary(
+                ACCOUNT_NO, "TASTYTRADE", java.math.BigDecimal.TEN,
+                java.math.BigDecimal.ONE, java.math.BigDecimal.TEN);
+        when(balanceSyncService.getCurrentSummary(
+                owner.getId(), ACCOUNT_DB_ID, ACCOUNT_NO, "TASTYTRADE", "SANDBOX"))
+                .thenReturn(expected);
+        tradeExecutionService = new TradeExecutionService(
+                List.of(tastytrade), brokerAccountService, brokerService, orderRepository,
+                orderSubmissionAttemptRepository, userRepository,
+                redisTemplate, null, riskService, balanceSyncService);
+
+        assertThat(tradeExecutionService.getAccountSummary(OWNER_USERNAME, ACCOUNT_DB_ID))
+                .isSameAs(expected);
+
+        verify(balanceSyncService).getCurrentSummary(
+                owner.getId(), ACCOUNT_DB_ID, ACCOUNT_NO, "TASTYTRADE", "SANDBOX");
+        verify(tastytrade, never()).getAccountSummary(ACCOUNT_NO);
+    }
+
+    @Test
+    void accountSummaryRejectsAnAccountOutsideTheUsersBinding() {
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+
+        assertAccessDenied(() -> tradeExecutionService.getAccountSummary(
+                OWNER_USERNAME, SECOND_ACCOUNT_DB_ID));
+
+        verifyNoInteractions(balanceSyncService);
+        verify(broker, never()).getAccountSummary(anyString());
+    }
+
+    @Test
     void balanceSnapshotRejectsAnAccountOutsideTheUsersBinding() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
 
         assertAccessDenied(() -> tradeExecutionService.getBalanceSnapshots(
                 OWNER_USERNAME,
@@ -565,7 +737,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void suspendedAccountCannotBeUsedForTrading() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
                 .thenReturn(account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TEST", "SUSPENDED"));
 
@@ -580,7 +752,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void cancelOrderAllowsAccountOwner() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
                 .thenReturn(Optional.of(order("external-order-1", OrderStatus.PENDING)));
@@ -597,7 +769,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void cancelOrderRejectsAnOrderMissingFromTheUsersLocalSnapshot() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
                 .thenReturn(Optional.empty());
@@ -614,7 +786,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void cancelOrderRejectsAnAlreadyFilledBrokerOrder() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         Order localOrder = order("external-order-1", OrderStatus.PENDING);
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
@@ -634,7 +806,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void cancelOrderFailsClosedWhenMutationLockCannotBeAcquired() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(redisValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
                 .thenReturn(false);
 
@@ -658,11 +830,16 @@ class TradeExecutionServiceTest {
         request.setOrderType(OrderRequest.OrderType.MARKET);
         request.setQuantity(1);
         request.setClientOrderId(null);
+        java.time.LocalDateTime filledAt = java.time.LocalDateTime.now();
         PlaceOrderResult result = PlaceOrderResult.builder()
                 .success(true)
                 .externalOrderId("external-order-1")
+                .orderStatus(OrderStatus.FILLED)
+                .filledQuantity(java.math.BigDecimal.ONE)
+                .averageFillPrice(new java.math.BigDecimal("123.45"))
+                .filledAt(filledAt)
                 .build();
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         when(broker.placeOrder(ACCOUNT_NO, request)).thenReturn(result);
@@ -676,20 +853,195 @@ class TradeExecutionServiceTest {
         assertThat(savedOrder.getValue().getAccountId()).isEqualTo(ACCOUNT_NO);
         assertThat(savedOrder.getValue().getBrokerAccountId()).isEqualTo(ACCOUNT_DB_ID);
         assertThat(savedOrder.getValue().getPositionEffect()).isEqualTo(PositionEffect.OPEN);
+        assertThat(savedOrder.getValue().getStatus()).isEqualTo(OrderStatus.FILLED);
+        assertThat(savedOrder.getValue().getFilledQuantity()).isEqualByComparingTo("1");
+        assertThat(savedOrder.getValue().getAveragePrice()).isEqualByComparingTo("123.45");
+        assertThat(savedOrder.getValue().getFilledAt()).isEqualTo(filledAt);
         verify(brokerService).evictAccountCache("TEST", ACCOUNT_NO);
+    }
+
+    @Test
+    void persistsProviderServerErrorDetailsAsAnUnknownSubmissionAttempt() {
+        OrderRequest request = orderRequest("submission-500");
+        BrokerResponseDetails details = new BrokerResponseDetails(
+                500,
+                "internal_server_error",
+                "provider error summary",
+                List.of("code=server_error, message=temporary failure"),
+                List.of(),
+                "provider-request-500",
+                "provider-support-500");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request)).thenThrow(new BrokerResponseException(
+                ErrorCode.BROKER_UNAVAILABLE,
+                "TEST",
+                500,
+                "broker unavailable",
+                details));
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        assertThat(result.isOutcomeUnknown()).isTrue();
+        ArgumentCaptor<OrderSubmissionAttempt> attempt =
+                ArgumentCaptor.forClass(OrderSubmissionAttempt.class);
+        verify(orderSubmissionAttemptRepository, times(2)).saveAndFlush(attempt.capture());
+        OrderSubmissionAttempt savedAttempt = attempt.getValue();
+        assertThat(savedAttempt.getOutcome()).isEqualTo(OrderSubmissionAttemptOutcome.UNKNOWN);
+        assertThat(savedAttempt.getHttpStatus()).isEqualTo(500);
+        assertThat(savedAttempt.getProviderCode()).isEqualTo("internal_server_error");
+        assertThat(savedAttempt.getProviderRequestId()).isEqualTo("provider-request-500");
+        assertThat(savedAttempt.getProviderSupportIdentifier()).isEqualTo("provider-support-500");
+        assertThat(savedAttempt.getProviderErrors()).contains("temporary failure");
+
+        ArgumentCaptor<Order> savedOrder = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository, times(2)).save(savedOrder.capture());
+        assertThat(savedOrder.getValue().getStatus()).isEqualTo(OrderStatus.UNKNOWN);
+    }
+
+    @Test
+    void persistsStructuredDetailsFromSuccessfulBrokerResponse() {
+        OrderRequest request = orderRequest("submission-success");
+        BrokerResponseDetails details = new BrokerResponseDetails(
+                201, "unavailable", null, List.of(), List.of(),
+                "provider-request-success", "unavailable");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request)).thenReturn(PlaceOrderResult.builder()
+                .success(true)
+                .externalOrderId("broker-order-1")
+                .orderStatus(OrderStatus.PENDING)
+                .responseDetails(details)
+                .build());
+
+        tradeExecutionService.placeOrder(OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        ArgumentCaptor<OrderSubmissionAttempt> attempt =
+                ArgumentCaptor.forClass(OrderSubmissionAttempt.class);
+        verify(orderSubmissionAttemptRepository, times(2)).saveAndFlush(attempt.capture());
+        assertThat(attempt.getValue().getOutcome()).isEqualTo(OrderSubmissionAttemptOutcome.ACCEPTED);
+        assertThat(attempt.getValue().getHttpStatus()).isEqualTo(201);
+        assertThat(attempt.getValue().getProviderRequestId()).isEqualTo("provider-request-success");
+        assertThat(attempt.getValue().getExternalOrderId()).isEqualTo("broker-order-1");
+    }
+
+    @Test
+    void persistsPreflightRejectionDetailsAsNotSubmitted() {
+        OrderRequest request = orderRequest("submission-preflight-rejected");
+        BrokerResponseDetails details = new BrokerResponseDetails(
+                422, "preflight_check_failure", "preflight failed",
+                List.of("code=invalid_price, message=invalid limit price"), List.of(),
+                "provider-request-422", "unavailable");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request)).thenReturn(PlaceOrderResult.builder()
+                .success(false)
+                .orderStatus(OrderStatus.REJECTED)
+                .orderNotSubmitted(true)
+                .message("订单预检失败，订单未提交")
+                .responseDetails(details)
+                .build());
+
+        tradeExecutionService.placeOrder(OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        ArgumentCaptor<OrderSubmissionAttempt> attempt =
+                ArgumentCaptor.forClass(OrderSubmissionAttempt.class);
+        verify(orderSubmissionAttemptRepository, times(2)).saveAndFlush(attempt.capture());
+        assertThat(attempt.getValue().getOutcome()).isEqualTo(OrderSubmissionAttemptOutcome.NOT_SUBMITTED);
+        assertThat(attempt.getValue().getHttpStatus()).isEqualTo(422);
+        assertThat(attempt.getValue().getProviderErrors()).contains("invalid_price");
+    }
+
+    @Test
+    void automaticTimeInForceIsResolvedBeforePersistingAndSending() {
+        OrderRequest request = orderRequest(null);
+        request.setTimeInForce("AUTO");
+        when(broker.resolveAutomaticTimeInForce(ACCOUNT_NO, request)).thenReturn("DAY");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request)).thenReturn(PlaceOrderResult.builder()
+                .success(true)
+                .externalOrderId("external-order-auto-tif")
+                .build());
+
+        tradeExecutionService.placeOrder(OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        assertThat(request.getTimeInForce()).isEqualTo("DAY");
+        ArgumentCaptor<Order> savedOrder = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(savedOrder.capture());
+        assertThat(savedOrder.getValue().getTimeInForce()).isEqualTo("DAY");
+        verify(broker).resolveAutomaticTimeInForce(ACCOUNT_NO, request);
+        verify(broker).placeOrder(ACCOUNT_NO, request);
+    }
+
+    @Test
+    void persistsDefinitiveRejectedOrderWithoutClientOrderId() {
+        OrderRequest request = orderRequest(null);
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request)).thenReturn(PlaceOrderResult.builder()
+                .success(false)
+                .externalOrderId("rejected-order-1")
+                .orderStatus(OrderStatus.REJECTED)
+                .message("mock rejection")
+                .build());
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        assertThat(result.isSuccess()).isFalse();
+        ArgumentCaptor<Order> savedOrder = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(savedOrder.capture());
+        assertThat(savedOrder.getValue().getStatus()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(savedOrder.getValue().getExternalOrderId()).isEqualTo("rejected-order-1");
+    }
+
+    @Test
+    void newOrderCanBeSubmittedWhileAnotherOrderForTheSameSymbolIsActive() {
+        OrderRequest request = automaticOrderRequest(OrderSide.BUY, 10, "new-aib-operation");
+        request.setSymbol("AIB");
+        Order activeLocalOrder = new Order();
+        activeLocalOrder.setSymbol("AIB");
+        activeLocalOrder.setStatus(OrderStatus.PENDING);
+        BrokerOrder activeBrokerOrder = BrokerOrder.builder()
+                .externalOrderId("existing-aib-order")
+                .symbol("AIB")
+                .status("PENDING")
+                .build();
+        lenient().when(orderRepository
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        owner.getId(), ACCOUNT_NO, "TEST",
+                        List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
+                .thenReturn(List.of(activeLocalOrder));
+        lenient().when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of(activeBrokerOrder));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio("TEST"));
+        when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(PlaceOrderResult.builder()
+                .success(true).externalOrderId("new-aib-order").build());
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        assertThat(result.isSuccess()).isTrue();
+        verify(broker).placeOrder(eq(ACCOUNT_NO), argThat(submitted ->
+                "AIB".equals(submitted.getSymbol())
+                        && "new-aib-operation".equals(submitted.getClientOrderId())));
     }
 
     @Test
     void automaticPositionEffectClosesLongPositionWhenQuantityFits() {
         OrderRequest request = automaticOrderRequest(OrderSide.SELL, 50, "auto-close-long");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
-        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
-                owner.getId(), ACCOUNT_NO, "TEST",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
-                .thenReturn(List.of());
-        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of());
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 "TEST", BrokerPosition.builder().symbol("AAPL").quantity(new java.math.BigDecimal("100")).build()));
         when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(PlaceOrderResult.builder()
@@ -708,14 +1060,9 @@ class TradeExecutionServiceTest {
     @Test
     void automaticPositionEffectSplitsAcrossLongPositionInCloseThenOpenOrder() {
         OrderRequest request = automaticOrderRequest(OrderSide.SELL, 150, "auto-split-long");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
-        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
-                owner.getId(), ACCOUNT_NO, "TEST",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
-                .thenReturn(List.of());
-        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of());
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 "TEST", BrokerPosition.builder().symbol("AAPL").quantity(new java.math.BigDecimal("100")).build()));
         when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(
@@ -744,14 +1091,9 @@ class TradeExecutionServiceTest {
     @Test
     void automaticPositionEffectSplitsAcrossShortPositionInCloseThenOpenOrder() {
         OrderRequest request = automaticOrderRequest(OrderSide.BUY, 100, "auto-split-short");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
-        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
-                owner.getId(), ACCOUNT_NO, "TEST",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
-                .thenReturn(List.of());
-        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of());
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 "TEST", BrokerPosition.builder().symbol("AAPL").quantity(new java.math.BigDecimal("-80")).build()));
         when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(
@@ -776,14 +1118,9 @@ class TradeExecutionServiceTest {
     @Test
     void failedAutomaticCloseDoesNotSubmitTheOpeningRemainder() {
         OrderRequest request = automaticOrderRequest(OrderSide.SELL, 150, "auto-split-rejected");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
-        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
-                owner.getId(), ACCOUNT_NO, "TEST",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
-                .thenReturn(List.of());
-        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of());
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 "TEST", BrokerPosition.builder().symbol("AAPL").quantity(new java.math.BigDecimal("100")).build()));
         when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(PlaceOrderResult.builder()
@@ -800,14 +1137,9 @@ class TradeExecutionServiceTest {
     @Test
     void automaticSplitReportsAcceptedCloseWhenOpeningResultIsUnknown() {
         OrderRequest request = automaticOrderRequest(OrderSide.SELL, 150, "auto-split-open-timeout");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
-        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
-                owner.getId(), ACCOUNT_NO, "TEST",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
-                .thenReturn(List.of());
-        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of());
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 "TEST", BrokerPosition.builder().symbol("AAPL").quantity(new java.math.BigDecimal("100")).build()));
         when(broker.placeOrder(eq(ACCOUNT_NO), any()))
@@ -833,7 +1165,7 @@ class TradeExecutionServiceTest {
         closeOrder.setSide(OrderSide.SELL);
         closeOrder.setPositionEffect(PositionEffect.CLOSE);
         closeOrder.setQuantity(new java.math.BigDecimal("100"));
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
@@ -877,21 +1209,25 @@ class TradeExecutionServiceTest {
 
     @Test
     void blockedAccountCannotSubmitNewOrder() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(true);
 
         assertThatThrownBy(() -> tradeExecutionService.placeOrder(
-                OWNER_USERNAME, ACCOUNT_DB_ID, orderRequest(null)))
+                OWNER_USERNAME, ACCOUNT_DB_ID, orderRequest("client-order-risk-blocked")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(exception -> ((BusinessException) exception).getErrorCode())
                 .isEqualTo(ErrorCode.ACCOUNT_RISK_BLOCKED);
 
         verify(broker, never()).placeOrder(any(), any());
+        ArgumentCaptor<Order> savedOrder = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(savedOrder.capture());
+        assertThat(savedOrder.getValue().getStatus()).isEqualTo(OrderStatus.REJECTED);
     }
 
     @Test
     void blockedAccountCannotReplaceAnOrder() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(true);
 
         assertThatThrownBy(() -> tradeExecutionService.replaceOrder(
@@ -905,7 +1241,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void blockedAccountCannotSubmitComplexOrder() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(true);
 
         assertThatThrownBy(() -> tradeExecutionService.placeComplexOrder(
@@ -920,22 +1256,75 @@ class TradeExecutionServiceTest {
 
     @Test
     void riskStoreFailurePreventsOrderSubmission() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO))
                 .thenThrow(new org.springframework.dao.DataAccessResourceFailureException(
                         "risk store unavailable"));
 
         assertThatThrownBy(() -> tradeExecutionService.placeOrder(
                 OWNER_USERNAME, ACCOUNT_DB_ID, orderRequest(null)))
-                .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_NOT_SENT);
 
         verify(broker, never()).placeOrder(any(), any());
         verify(orderRepository, never()).save(any());
     }
 
     @Test
+    void idempotencyStoreFailureRecordsRejectedOrderWithoutCallingBroker() {
+        OrderRequest request = orderRequest("client-order-idempotency-unavailable");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(redisValueOperations.setIfAbsent(
+                anyString(), eq("SUBMITTING"), any(Duration.class)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException(
+                        "idempotency store unavailable"));
+
+        assertThatThrownBy(() -> tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_NOT_SENT);
+
+        verify(broker, never()).placeOrder(any(), any());
+        ArgumentCaptor<Order> savedOrder = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(savedOrder.capture());
+        assertThat(savedOrder.getValue().getClientOrderId())
+                .isEqualTo("client-order-idempotency-unavailable");
+        assertThat(savedOrder.getValue().getStatus()).isEqualTo(OrderStatus.REJECTED);
+    }
+
+    @Test
+    void automaticPositionPreflightFailureRecordsRejectedOrder() {
+        OrderRequest request = orderRequest("client-order-auto-preflight");
+        request.setPositionEffect(null);
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.getPortfolio(ACCOUNT_NO))
+                .thenThrow(new BrokerApiException("TEST", 502, "portfolio unavailable"));
+
+        assertThatThrownBy(() -> tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_NOT_SENT);
+
+        verify(broker, never()).placeOrder(any(), any());
+        ArgumentCaptor<Order> savedOrder = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(savedOrder.capture());
+        assertThat(savedOrder.getValue().getClientOrderId())
+                .isEqualTo("client-order-auto-preflight");
+        assertThat(savedOrder.getValue().getStatus()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(savedOrder.getValue().getFilledQuantity())
+                .isEqualTo(java.math.BigDecimal.ZERO);
+    }
+
+    @Test
     void replacingOrderWithSameBrokerIdUpdatesTheExistingLocalOrder() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         Order existing = order("external-order-1", OrderStatus.PENDING);
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
@@ -946,9 +1335,12 @@ class TradeExecutionServiceTest {
                 .success(true).externalOrderId("external-order-1").build();
         when(broker.replaceOrder(eq(ACCOUNT_NO), eq("external-order-1"), any()))
                 .thenReturn(accepted);
+        OrderRequest request = orderRequest(null);
+        request.setOrderType(OrderRequest.OrderType.LIMIT);
+        request.setLimitPrice(new java.math.BigDecimal("440"));
 
         PlaceOrderResult result = tradeExecutionService.replaceOrder(
-                OWNER_USERNAME, ACCOUNT_DB_ID, "external-order-1", orderRequest(null));
+                OWNER_USERNAME, ACCOUNT_DB_ID, "external-order-1", request);
 
         assertThat(result).isSameAs(accepted);
         assertThat(existing.getStatus()).isEqualTo(OrderStatus.UNKNOWN);
@@ -956,13 +1348,59 @@ class TradeExecutionServiceTest {
         assertThat(existing.getSide()).isEqualTo(OrderSide.BUY);
         assertThat(existing.getPositionEffect()).isEqualTo(PositionEffect.OPEN);
         assertThat(existing.getQuantity()).isEqualByComparingTo("1");
+        assertThat(existing.getPrice()).isEqualByComparingTo("440");
+        assertThat(existing.getLimitPrice()).isEqualByComparingTo("440");
         verify(orderRepository, times(2)).save(existing);
         verify(brokerService).evictAccountCache("TEST", ACCOUNT_NO);
     }
 
     @Test
-    void replaceOrderRejectsChangesToContractSideOrQuantityBeforeSending() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+    void replacingPartiallyFilledOrderPreservesItsFillState() {
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        Order existing = order("external-order-1", OrderStatus.PARTIALLY_FILLED);
+        existing.setQuantity(new java.math.BigDecimal("10"));
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
+                owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
+                .thenReturn(Optional.of(existing));
+        java.time.LocalDateTime filledAt = java.time.LocalDateTime.now();
+        BrokerOrder current = BrokerOrder.builder()
+                .externalOrderId("external-order-1")
+                .symbol("AAPL")
+                .side("BUY")
+                .positionEffect(PositionEffect.OPEN)
+                .quantity(new java.math.BigDecimal("10"))
+                .filledQuantity(new java.math.BigDecimal("4"))
+                .orderType("LIMIT")
+                .status("PARTIALLY_FILLED")
+                .filledAt(filledAt)
+                .build();
+        when(broker.getOrderStatus(ACCOUNT_NO, "external-order-1")).thenReturn(current);
+        PlaceOrderResult accepted = PlaceOrderResult.builder()
+                .success(true)
+                .externalOrderId("external-order-1")
+                .orderStatus(OrderStatus.PARTIALLY_FILLED)
+                .filledQuantity(new java.math.BigDecimal("4"))
+                .filledAt(filledAt)
+                .build();
+        when(broker.replaceOrder(eq(ACCOUNT_NO), eq("external-order-1"), any()))
+                .thenReturn(accepted);
+        OrderRequest request = orderRequest(null);
+        request.setQuantity(8);
+        request.setOrderType(OrderRequest.OrderType.LIMIT);
+        request.setLimitPrice(new java.math.BigDecimal("100"));
+
+        tradeExecutionService.replaceOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "external-order-1", request);
+
+        assertThat(existing.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+        assertThat(existing.getQuantity()).isEqualByComparingTo("8");
+        assertThat(existing.getFilledQuantity()).isEqualByComparingTo("4");
+        assertThat(existing.getFilledAt()).isEqualTo(filledAt);
+    }
+
+    @Test
+    void replaceOrderRejectsChangesToContractBeforeSending() {
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         Order existing = order("external-order-1", OrderStatus.PENDING);
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
@@ -983,8 +1421,43 @@ class TradeExecutionServiceTest {
     }
 
     @Test
+    void replaceOrderRejectsQuantityAtOrBelowAlreadyFilledAmount() {
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        Order existing = order("external-order-1", OrderStatus.PARTIALLY_FILLED);
+        existing.setQuantity(new java.math.BigDecimal("10"));
+        BrokerOrder current = BrokerOrder.builder()
+                .externalOrderId("external-order-1")
+                .symbol("AAPL")
+                .side("BUY")
+                .positionEffect(PositionEffect.OPEN)
+                .quantity(new java.math.BigDecimal("10"))
+                .filledQuantity(new java.math.BigDecimal("4"))
+                .orderType("LIMIT")
+                .status("PARTIALLY_FILLED")
+                .build();
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
+                owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
+                .thenReturn(Optional.of(existing));
+        when(broker.getOrderStatus(ACCOUNT_NO, "external-order-1")).thenReturn(current);
+        OrderRequest request = orderRequest(null);
+        request.setQuantity(4);
+        request.setOrderType(OrderRequest.OrderType.LIMIT);
+        request.setLimitPrice(new java.math.BigDecimal("100"));
+
+        assertThatThrownBy(() -> tradeExecutionService.replaceOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "external-order-1", request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_ARGUMENT);
+
+        verify(broker, never()).replaceOrder(any(), any(), any());
+        assertThat(existing.getStatus()).isEqualTo(OrderStatus.PARTIALLY_FILLED);
+        assertThat(existing.getQuantity()).isEqualByComparingTo("10");
+    }
+
+    @Test
     void replaceOrderRejectsAnOrderMissingFromTheUsersLocalSnapshot() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
                 .thenReturn(Optional.empty());
@@ -1001,7 +1474,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void replacingOrderWithNewBrokerIdKeepsBothOrdersUnknownUntilReconciled() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         Order existing = order("external-order-1", OrderStatus.PENDING);
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
@@ -1029,7 +1502,7 @@ class TradeExecutionServiceTest {
 
     @Test
     void failedReplaceLeavesThePersistedOrderUnknownForReconciliation() {
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         Order existing = order("external-order-1", OrderStatus.PENDING);
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", "external-order-1"))
@@ -1054,12 +1527,13 @@ class TradeExecutionServiceTest {
         BrokerClient tastytrade = mock(BrokerClient.class);
         when(tastytrade.getBrokerName()).thenReturn("TASTYTRADE");
         when(tastytrade.supportsOrderAction(any(), any())).thenReturn(true);
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
                 .thenReturn(account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TASTYTRADE", "ACTIVE"));
         tradeExecutionService = new TradeExecutionService(
-                List.of(tastytrade), brokerAccountService, brokerService, orderRepository, userRepository,
-                redisTemplate, riskService);
+                List.of(tastytrade), brokerAccountService, brokerService, orderRepository,
+                orderSubmissionAttemptRepository, userRepository,
+                redisTemplate, null, riskService, balanceSyncService);
 
         assertThatThrownBy(() -> tradeExecutionService.placeOrder(
                 OWNER_USERNAME, ACCOUNT_DB_ID, orderRequest(null)))
@@ -1071,11 +1545,130 @@ class TradeExecutionServiceTest {
     }
 
     @Test
+    void sandboxTastytradeOrderIsRejectedWhenSnapshotRefreshCannotProvideAQuote() {
+        useBrokerAccount("TASTYTRADE");
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        BrokerAccountDto sandboxAccount =
+                account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TASTYTRADE", "ACTIVE");
+        sandboxAccount.setApiEnvironment("SANDBOX");
+        when(brokerAccountService.getCurrentAccountForUser(owner.getId())).thenReturn(sandboxAccount);
+        when(brokerAccountService.getTastytradeModeForAccount(ACCOUNT_NO))
+                .thenReturn(BrokerMode.SANDBOX);
+        when(marketDataService.get(owner.getId(), ACCOUNT_DB_ID, "AAPL"))
+                .thenReturn(Optional.empty());
+        OrderRequest request = orderRequest("sandbox-order-1");
+        request.setPositionEffect(PositionEffect.OPEN);
+
+        assertThatThrownBy(() -> tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_NOT_SENT);
+
+        verify(broker).getBatchMarketData(ACCOUNT_NO, List.of("AAPL"));
+        verify(broker, never()).placeOrder(anyString(), any());
+    }
+
+    @Test
+    void sandboxTastytradeOrderRefreshesMissingDxLinkQuoteFromSandboxSnapshot() {
+        useBrokerAccount("TASTYTRADE");
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        BrokerAccountDto sandboxAccount =
+                account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TASTYTRADE", "ACTIVE");
+        sandboxAccount.setApiEnvironment("SANDBOX");
+        when(brokerAccountService.getCurrentAccountForUser(owner.getId())).thenReturn(sandboxAccount);
+        when(brokerAccountService.getTastytradeModeForAccount(ACCOUNT_NO))
+                .thenReturn(BrokerMode.SANDBOX);
+        when(marketDataService.get(owner.getId(), ACCOUNT_DB_ID, "AAPL"))
+                .thenReturn(Optional.empty());
+
+        MarketData quote = MarketData.builder()
+                .symbol("AAPL")
+                .bidPrice(new java.math.BigDecimal("100.00"))
+                .askPrice(new java.math.BigDecimal("100.02"))
+                .timestamp(System.currentTimeMillis())
+                .source("TASTYTRADE_REST")
+                .environment(BrokerMode.SANDBOX.name())
+                .build();
+        when(broker.getBatchMarketData(ACCOUNT_NO, List.of("AAPL")))
+                .thenReturn(Map.of("AAPL", quote));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(PlaceOrderResult.builder()
+                .success(true)
+                .externalOrderId("sandbox-order-accepted")
+                .build());
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, orderRequest("sandbox-order-refresh"));
+
+        assertThat(result.isSuccess()).isTrue();
+        verify(broker).getBatchMarketData(ACCOUNT_NO, List.of("AAPL"));
+        verify(marketDataService).put(owner.getId(), ACCOUNT_DB_ID, quote);
+        verify(broker).placeOrder(eq(ACCOUNT_NO), any());
+    }
+
+    @Test
+    void automaticOrderIsAllowedWhileSameSymbolOrderOutcomeIsUnknown() {
+        useBrokerAccount("TASTYTRADE");
+        Order unresolvedOrder = new Order();
+        unresolvedOrder.setSymbol("AAPL");
+        lenient().when(orderRepository
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        owner.getId(), ACCOUNT_NO, "TASTYTRADE", List.of(OrderStatus.UNKNOWN)))
+                .thenReturn(List.of(unresolvedOrder));
+        OrderRequest request = orderRequest("sandbox-order-retry");
+        request.setPositionEffect(null);
+        request.setTimeInForce("DAY");
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio("TASTYTRADE"));
+        when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(PlaceOrderResult.builder()
+                .success(true)
+                .externalOrderId("new-auto-order")
+                .build());
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        assertThat(result.isSuccess()).isTrue();
+        verify(broker).placeOrder(eq(ACCOUNT_NO), any());
+        verify(orderRepository, never())
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        owner.getId(), ACCOUNT_NO, "TASTYTRADE", List.of(OrderStatus.UNKNOWN));
+    }
+
+    @Test
+    void explicitOrderIsAllowedWhileSameSymbolOrderOutcomeIsUnknown() {
+        useBrokerAccount("TASTYTRADE");
+        Order unresolvedOrder = new Order();
+        unresolvedOrder.setSymbol("AAPL");
+        lenient().when(orderRepository
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        owner.getId(), ACCOUNT_NO, "TASTYTRADE", List.of(OrderStatus.UNKNOWN)))
+                .thenReturn(List.of(unresolvedOrder));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(PlaceOrderResult.builder()
+                .success(true)
+                .externalOrderId("new-explicit-order")
+                .build());
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, orderRequest("sandbox-explicit-retry"));
+
+        assertThat(result.isSuccess()).isTrue();
+        verify(broker).placeOrder(eq(ACCOUNT_NO), any());
+        verify(orderRepository, never())
+                .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                        owner.getId(), ACCOUNT_NO, "TASTYTRADE", List.of(OrderStatus.UNKNOWN));
+    }
+
+    @Test
     void unsupportedOrderActionIsRejectedBeforeCallingBroker() {
         OrderRequest request = orderRequest(null);
         request.setSide(OrderSide.SELL);
         request.setPositionEffect(PositionEffect.CLOSE);
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(broker.supportsOrderAction(OrderSide.SELL, PositionEffect.CLOSE)).thenReturn(false);
 
         assertThatThrownBy(() -> tradeExecutionService.placeOrder(
@@ -1105,14 +1698,9 @@ class TradeExecutionServiceTest {
     @Test
     void automaticPositionEffectOpensWhenPositionIsFlat() {
         OrderRequest request = automaticOrderRequest(OrderSide.BUY, 10, "auto-open-flat");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
-        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
-                owner.getId(), ACCOUNT_NO, "TEST",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED, OrderStatus.UNKNOWN)))
-                .thenReturn(List.of());
-        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of());
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio("TEST"));
         when(broker.placeOrder(eq(ACCOUNT_NO), any())).thenReturn(PlaceOrderResult.builder()
                 .success(true).externalOrderId("open-order-flat").build());
@@ -1127,9 +1715,10 @@ class TradeExecutionServiceTest {
     }
 
     @Test
-    void unsuccessfulBrokerResultDoesNotPersistAnOrder() {
+    void unsuccessfulBrokerResultPersistsARejectedOrder() {
         OrderRequest request = orderRequest(null);
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         stubBrokerScenario(request, BrokerCallScenario.UNSUCCESSFUL_RESULT);
 
@@ -1138,18 +1727,20 @@ class TradeExecutionServiceTest {
 
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getMessage()).isEqualTo("mock unsuccessful result");
-        verify(orderRepository, never()).save(any());
+        ArgumentCaptor<Order> savedOrder = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository).save(savedOrder.capture());
+        assertThat(savedOrder.getValue().getStatus()).isEqualTo(OrderStatus.REJECTED);
     }
 
     @Test
     void definitiveBrokerRejectionIsPersistedForTheOrderList() {
         OrderRequest request = orderRequest("client-order-rejected");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         when(broker.placeOrder(ACCOUNT_NO, request)).thenReturn(PlaceOrderResult.builder()
                 .success(false)
-                .message("mock order rejected")
+                .message("券商拒绝订单，订单未提交")
                 .build());
 
         PlaceOrderResult result = tradeExecutionService.placeOrder(
@@ -1162,12 +1753,131 @@ class TradeExecutionServiceTest {
         assertThat(result.isOutcomeUnknown()).isFalse();
         assertThat(failedOrder.getClientOrderId()).isEqualTo("client-order-rejected");
         assertThat(failedOrder.getStatus()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(failedOrder.getFailureReason())
+                .isEqualTo("BROKER_REJECTED");
+    }
+
+    @Test
+    void definitiveBrokerHttpRejectionIsPersistedAndReturnedAsOrderFailure() {
+        OrderRequest request = orderRequest("client-order-http-rejected");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request))
+                .thenThrow(new BrokerApiException("TEST", 422, "request rejected"));
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        ArgumentCaptor<Order> savedOrders = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository, times(2)).save(savedOrders.capture());
+        Order failedOrder = savedOrders.getAllValues().getLast();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isOutcomeUnknown()).isFalse();
+        assertThat(result.getMessage()).contains("订单未提交");
+        assertThat(failedOrder.getStatus()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(failedOrder.getFailureReason())
+                .isEqualTo("BROKER_REJECTED")
+                .doesNotContain("订单未提交");
+    }
+
+    @Test
+    void tastytradeMarketClosedRejectionIsPreservedForTheOrderList() {
+        OrderRequest request = orderRequest("client-order-market-closed");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request))
+                .thenThrow(new BrokerApiException(
+                        "TASTYTRADE", 422, "美股开盘期间才能提交开仓市价单"));
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        ArgumentCaptor<Order> savedOrders = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository, times(2)).save(savedOrders.capture());
+        Order rejectedOrder = savedOrders.getAllValues().getLast();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(rejectedOrder.getStatus()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(rejectedOrder.getFailureReason())
+                .isEqualTo("MARKET_CLOSED_OPENING_MARKET_ORDER");
+    }
+
+    @Test
+    void opposingOrderRejectionIsPreservedForTheOrderList() {
+        OrderRequest request = orderRequest("client-order-opposing-side");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request))
+                .thenThrow(new BrokerApiException(
+                        "TASTYTRADE",
+                        422,
+                        "同一标的存在方向相反的未完成订单，请先处理后再提交"));
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        ArgumentCaptor<Order> savedOrders = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository, times(2)).save(savedOrders.capture());
+        Order rejectedOrder = savedOrders.getAllValues().getLast();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getMessage())
+                .isEqualTo("同一标的存在方向相反的未完成订单，请先处理后再提交");
+        assertThat(rejectedOrder.getStatus()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(rejectedOrder.getFailureReason())
+                .isEqualTo("OPPOSITE_SIDE_ORDER_ACTIVE");
+    }
+
+    @Test
+    void connectionFailureBeforeBrokerReceivesOrderIsPersistedAsRejected() {
+        OrderRequest request = orderRequest("client-order-connect-failed");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request))
+                .thenThrow(new BrokerApiException(
+                        "TEST",
+                        503,
+                        "connection unavailable",
+                        new java.net.ConnectException("Connection refused")));
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        ArgumentCaptor<Order> savedOrders = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository, times(2)).save(savedOrders.capture());
+        Order failedOrder = savedOrders.getAllValues().getLast();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isOutcomeUnknown()).isFalse();
+        assertThat(result.getMessage()).contains("订单未发送");
+        assertThat(failedOrder.getStatus()).isEqualTo(OrderStatus.REJECTED);
+    }
+
+    @Test
+    void brokerInternalServerErrorKeepsTheOrderUnknown() {
+        OrderRequest request = orderRequest("client-order-500");
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
+        when(broker.placeOrder(ACCOUNT_NO, request))
+                .thenThrow(new BrokerApiException("TEST", 500, "internal server error"));
+
+        PlaceOrderResult result = tradeExecutionService.placeOrder(
+                OWNER_USERNAME, ACCOUNT_DB_ID, request);
+
+        ArgumentCaptor<Order> savedOrders = ArgumentCaptor.forClass(Order.class);
+        verify(orderRepository, times(2)).save(savedOrders.capture());
+        Order unknownOrder = savedOrders.getAllValues().getLast();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isOutcomeUnknown()).isTrue();
+        assertThat(unknownOrder.getStatus()).isEqualTo(OrderStatus.UNKNOWN);
     }
 
     @Test
     void downstreamUnavailablePropagatesWithoutPersistingAnOrder() {
         OrderRequest request = orderRequest(null);
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         stubBrokerScenario(request, BrokerCallScenario.DEPENDENCY_UNAVAILABLE);
 
@@ -1196,7 +1906,7 @@ class TradeExecutionServiceTest {
             persistedIntent.set(order);
             return order;
         });
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         stubBrokerScenario(request, BrokerCallScenario.OUTCOME_UNKNOWN);
@@ -1242,7 +1952,7 @@ class TradeExecutionServiceTest {
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", clientOrderId))
                 .thenReturn(Optional.empty(), Optional.of(persistedOrder));
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         when(broker.placeOrder(ACCOUNT_NO, request)).thenReturn(PlaceOrderResult.builder()
@@ -1278,7 +1988,7 @@ class TradeExecutionServiceTest {
         persistedOrder.setQuantity(java.math.BigDecimal.ONE);
         persistedOrder.setOrderType("MARKET");
         persistedOrder.setTimeInForce("DAY");
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", clientOrderId))
                 .thenReturn(Optional.of(persistedOrder));
@@ -1305,7 +2015,7 @@ class TradeExecutionServiceTest {
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", clientOrderId))
                 .thenReturn(Optional.empty(), Optional.empty());
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
 
         PlaceOrderResult result = tradeExecutionService.placeOrder(
@@ -1336,7 +2046,7 @@ class TradeExecutionServiceTest {
                 owner.getId(), ACCOUNT_NO, "TEST", clientOrderId)).thenReturn(Optional.empty());
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
                 owner.getId(), SECOND_ACCOUNT_NO, "TEST", clientOrderId)).thenReturn(Optional.empty());
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
         when(riskService.isAccountBlocked(SECOND_ACCOUNT_NO)).thenReturn(false);
@@ -1367,14 +2077,14 @@ class TradeExecutionServiceTest {
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
                 owner.getId(), ACCOUNT_NO, "TEST", request.getClientOrderId()))
                 .thenReturn(Optional.empty());
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
         when(riskService.isAccountBlocked(ACCOUNT_NO)).thenReturn(false);
 
         assertThatThrownBy(() -> tradeExecutionService.placeOrder(
                 OWNER_USERNAME, ACCOUNT_DB_ID, request))
                 .isInstanceOf(BusinessException.class)
                 .extracting(exception -> ((BusinessException) exception).getErrorCode())
-                .isEqualTo(ErrorCode.BROKER_UNAVAILABLE);
+                .isEqualTo(ErrorCode.ORDER_RESULT_UNCONFIRMED);
 
         verify(broker, never()).placeOrder(any(), any());
     }
@@ -1387,6 +2097,9 @@ class TradeExecutionServiceTest {
         account.setCurrentBindingUserId(userId);
         account.setBrokerCode(brokerCode);
         account.setStatus(status);
+        if ("TASTYTRADE".equals(brokerCode)) {
+            account.setApiEnvironment("MOCK");
+        }
         return account;
     }
 
@@ -1398,10 +2111,35 @@ class TradeExecutionServiceTest {
         when(broker.getBrokerName()).thenReturn(brokerCode);
         when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
                 .thenReturn(account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), brokerCode, "ACTIVE"));
-        when(userRepository.findByUsername(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        if ("TASTYTRADE".equals(brokerCode)) {
+            lenient().when(brokerAccountService.getTastytradeModeForAccount(anyString()))
+                    .thenReturn(BrokerMode.MOCK);
+            lenient().when(marketDataService.get(anyLong(), anyLong(), anyString()))
+                    .thenReturn(Optional.empty());
+            lenient().when(broker.getBatchMarketData(anyString(), anyList()))
+                    .thenAnswer(invocation -> {
+                        List<String> symbols = invocation.getArgument(1);
+                        Map<String, MarketData> quotes = new java.util.HashMap<>();
+                        for (String symbol : symbols) {
+                            java.math.BigDecimal price = new java.math.BigDecimal("100.00");
+                            quotes.put(symbol, MarketData.builder()
+                                    .symbol(symbol)
+                                    .lastPrice(price)
+                                    .bidPrice(price.subtract(new java.math.BigDecimal("0.01")))
+                                    .askPrice(price.add(new java.math.BigDecimal("0.01")))
+                                    .timestamp(System.currentTimeMillis())
+                                    .source("MOCK")
+                                    .environment(BrokerMode.MOCK.name())
+                                    .build());
+                        }
+                        return quotes;
+                    });
+        }
         tradeExecutionService = new TradeExecutionService(
-                List.of(broker), brokerAccountService, brokerService, orderRepository, userRepository,
-                redisTemplate, riskService);
+                List.of(broker), brokerAccountService, brokerService, orderRepository,
+                orderSubmissionAttemptRepository, userRepository,
+                redisTemplate, marketDataService, riskService, balanceSyncService);
     }
 
     private BrokerPortfolio portfolio(BrokerPosition... positions) {

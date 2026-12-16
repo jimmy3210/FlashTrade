@@ -15,11 +15,20 @@
         class="user-form"
         @submit.prevent="save"
       >
-        <el-form-item label="用户名" prop="username">
+        <el-form-item label="登录 ID" prop="userId">
+          <el-input
+            v-model="form.userId"
+            autocomplete="username"
+            placeholder="请输入登录 ID"
+            maxlength="50"
+            :disabled="saving"
+          />
+        </el-form-item>
+        <el-form-item label="用户表示名" prop="username">
           <el-input
             v-model="form.username"
-            autocomplete="username"
-            placeholder="请输入用户名"
+            autocomplete="name"
+            placeholder="请输入用户表示名"
             maxlength="50"
             :disabled="saving"
           />
@@ -107,6 +116,7 @@ import request from '@/utils/request'
 import { loadAdminCompanies, type AdminCompanyOption } from '@/utils/adminCompanies'
 
 interface UserForm {
+  userId: string
   username: string
   companyId: number | null
   password: string
@@ -120,6 +130,7 @@ const companies = ref<AdminCompanyOption[]>([])
 const companiesLoading = ref(false)
 const companiesLoadError = ref('')
 const form = reactive<UserForm>({
+  userId: '',
   username: '',
   companyId: null,
   password: ''
@@ -148,6 +159,7 @@ const companyRule = (_rule: unknown, value: number | null, callback: (error?: Er
 }
 
 const rules: FormRules<UserForm> = {
+  userId: [requiredRule('登录 ID')],
   username: [requiredRule('用户名')],
   companyId: [{ validator: companyRule, trigger: ['blur', 'change'] }],
   password: [{ validator: passwordRule, trigger: ['blur', 'change'] }]
@@ -190,6 +202,7 @@ const save = async () => {
   submitError.value = ''
   try {
     await request.post('/users', {
+      userId: form.userId.trim(),
       username: form.username.trim(),
       companyId: form.companyId,
       password: form.password

@@ -1,5 +1,7 @@
 package com.tradex.flashtrade.mock.service;
 
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,12 +22,19 @@ import com.tradex.flashtrade.mock.dto.MockWatchlistItem;
 @Service
 public class BrokerMockService {
 
+    private static final List<MockOrderScenario> FAIL_SCENARIOS = List.of(
+            MockOrderScenario.BUSINESS_REJECTED,
+            MockOrderScenario.RATE_LIMITED,
+            MockOrderScenario.INVALID_SYMBOL,
+            MockOrderScenario.UNKNOWN_OUTCOME);
+
     /**
-     * 独立券商 API 测试桩：返回接口测试数据，不维护模拟账户账本或撮合状态。
+     * 独立券商 API 测试桩：模拟账户从空状态开始，仅维护请求产生的订单、持仓和成交状态。
      */
     private final List<BrokerMockStrategy> strategies;
     private final MockOrderRequestValidator orderRequestValidator;
     private final boolean scenariosEnabled;
+    private final Map<String, AtomicInteger> failScenarioIndices = new ConcurrentHashMap<>();
 
     public BrokerMockService(List<BrokerMockStrategy> strategies,
                              MockOrderRequestValidator orderRequestValidator,
@@ -51,9 +60,8 @@ public class BrokerMockService {
         return strategyFor(brokerName).getWatchlist();
     }
 
-    public MockOrderResponse placeOrder(String brokerName, String accountId, MockOrderRequest request) {
-        orderRequestValidator.validate(request);
-        return placeOrderValidated(brokerName, accountId, request);
+    public MockScenarioResult placeOrder(String brokerName, String accountId, MockOrderRequest request) {
+        return placeOrder(brokerName, accountId, request, null);
     }
 
     public MockOrderResponse getOrderStatus(String brokerName, String accountId, String orderId) {
@@ -84,12 +92,19 @@ public class BrokerMockService {
     public MockScenarioResult placeOrder(String brokerName, String accountId,
                                          MockOrderRequest request, String scenarioName) {
         orderRequestValidator.validate(request);
-        return switch (parseScenario(scenarioName)) {
+        MockOrderScenario scenario = parseScenario(scenarioName);
+        if (scenario == MockOrderScenario.SUCCESS && isFailureSymbol(request.symbol())) {
+            scenario = nextFailScenario(brokerName, accountId, request.symbol());
+        }
+        return switch (scenario) {
             case SUCCESS -> new MockScenarioResult(HttpStatus.OK,
                     placeOrderValidated(brokerName, accountId, request));
-            case BUSINESS_REJECTED -> new MockScenarioResult(HttpStatus.OK,
-                    new MockOrderResponse(null, request.symbol(), request.side(), request.orderType(),
-                            request.quantity(), request.limitPrice(), "REJECTED"));
+            case BUSINESS_REJECTED -> notAcceptedResult(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "MOCK_ORDER_REJECTED", "The mock broker rejected the order before accepting it.");
+            case INVALID_SYMBOL -> notAcceptedResult(HttpStatus.BAD_REQUEST,
+                    "MOCK_INVALID_SYMBOL", "The mock broker does not recognize this test symbol.");
+            case RATE_LIMITED -> notAcceptedResult(HttpStatus.TOO_MANY_REQUESTS,
+                    "MOCK_RATE_LIMITED", "The mock broker rate limit was reached before accepting the order.");
             case DEPENDENCY_UNAVAILABLE -> errorResult(HttpStatus.SERVICE_UNAVAILABLE,
                     "MOCK_DOWNSTREAM_UNAVAILABLE",
                     "The mock downstream is unavailable before accepting the request.",
@@ -130,13 +145,31 @@ public class BrokerMockService {
         } catch (IllegalArgumentException exception) {
             throw new MockOrderValidationException(Map.of(
                     "X-Mock-Scenario",
-                    "must be SUCCESS, BUSINESS_REJECTED, DEPENDENCY_UNAVAILABLE, or UNKNOWN_OUTCOME"));
+                    "must be SUCCESS, BUSINESS_REJECTED, INVALID_SYMBOL, RATE_LIMITED, "
+                            + "DEPENDENCY_UNAVAILABLE, or UNKNOWN_OUTCOME"));
         }
         if (scenario != MockOrderScenario.SUCCESS && !scenariosEnabled) {
             throw new MockOrderValidationException(Map.of(
                     "X-Mock-Scenario", "scenario overrides are disabled"));
         }
         return scenario;
+    }
+
+    private boolean isFailureSymbol(String symbol) {
+        return symbol.trim().toUpperCase(Locale.ROOT).contains("FAIL");
+    }
+
+    private MockOrderScenario nextFailScenario(String brokerName, String accountId, String symbol) {
+        String key = brokerName.toUpperCase(Locale.ROOT) + ":" + accountId + ":"
+                + symbol.trim().toUpperCase(Locale.ROOT);
+        int index = failScenarioIndices.computeIfAbsent(key, ignored -> new AtomicInteger())
+                .getAndIncrement();
+        return FAIL_SCENARIOS.get(Math.floorMod(index, FAIL_SCENARIOS.size()));
+    }
+
+    private MockScenarioResult notAcceptedResult(HttpStatus status, String code, String message) {
+        return errorResult(status, code, message,
+                Map.of("requestAccepted", false, "outcomeUnknown", false, "retryable", false));
     }
 
     private MockScenarioResult errorResult(HttpStatus status, String code, String message,
@@ -154,6 +187,8 @@ public class BrokerMockService {
     private enum MockOrderScenario {
         SUCCESS,
         BUSINESS_REJECTED,
+        INVALID_SYMBOL,
+        RATE_LIMITED,
         DEPENDENCY_UNAVAILABLE,
         UNKNOWN_OUTCOME
     }

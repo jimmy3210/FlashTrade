@@ -1,7 +1,7 @@
 # FlashTrade 阶段 0：现状核验与差距追踪
 
-**核验日期**：2026-11-20  
-**状态**：进行中；角色/Scope 基线已由用户确认，阶段 1/2 的公司 Scope 首个后端切片已实现并通过定向测试；完整资源矩阵、隔离数据库证据、交易闭环及产品数据保留责任仍待落实。
+**核验日期**：2026-12-16
+**状态**：进行中；角色/Scope 基线已由用户确认，阶段 1/2 的公司 Scope 首个后端切片已实现并通过定向测试；V045/V046 日志及公司业务数据保留已在代码中实现，完整资源矩阵、隔离数据库迁移证据、交易闭环、法规/调查保留和备份轮换仍待落实。
 **依据**：[全栈产品化开发计划](./FlashTrade全栈产品化实施计划.md) 阶段 0；本清单描述当前工作区证据，不代表部署环境或真实账户已验收。
 
 ## 1. 范围边界
@@ -42,9 +42,9 @@
 | ORD-01 订单预览/确认、下单、撤单、结果未知 | 已认证用户 + 公司/用户/账户 Scope、绑定账户、风控和订单状态 | Flutter 下单、订单列表/详情；危险写操作需确认 | `/api/v1/trade/order` POST/DELETE、订单状态查询；`TradeExecutionService`、风险服务、Broker Adapter 测试桩 | `orders`、`trades`、Redis 协调、幂等键 | Broker API Mock 仅替代下游券商响应，业务逻辑仍须运行；其 `PENDING` 不能作为模拟成交。服务层测试验证未知异常后保留 `SUBMITTING` 幂等闸，不重调券商；API 仍将券商异常映射为通用 `503`，显式 `UNKNOWN`、调用前意图及对账恢复未闭环。模拟撮合另行开发。阶段 1–4 | API + Mock + Flutter |
 | ORD-02 订单/成交历史及持仓查询 | 用户只能查看授权账户范围 | Flutter 订单/持仓；Web 订单/持仓监控 | `/api/v1/orders`、`/api/v1/trades`、`/api/v1/portfolio/positions`；`PortfolioController`/`PortfolioService` | `orders`、`trades`、`positions` | 分页、筛选、账户切换、端到端归属及结果未知呈现未完成验收。阶段 1–4 | API + Flutter + Web |
 | ADM-01 管理员认证、用户/公司/账户管理与绑定 | 平台管理员跨公司；历史 `ROLE_ADMIN` 只作为有明确公司 Scope 的公司管理员；默认拒绝 | Web 用户、公司、券商账户及绑定页面；无权/失败状态 | `/users/**`、`/admin/broker-accounts/**`、`/api/v1/admin/companies/**`；相应管理服务 | V28：`users.company_id`；V41：`t_broker_account.company_id`；V40 移除未使用的 `t_user_scope` | 用户与账户分别创建；账户只归属公司，不在创建时绑定用户；绑定页是唯一修改当前绑定的入口。V41 将旧账户所有者公司归属回填并移除账户 `user_id`。迁移与 API/UI 验证完成后更新本行状态。阶段 1–2 | API + Web |
-| ADM-02 订单/持仓/审计监控与安全失败的风控入口 | 公司管理员按公司；风控操作员按显式账户且只读；审计员按显式资源只读 | Web 监控、审计；风控写入口保持拒绝 | `/admin/orders/**`、`/admin/audit/**`、`/admin/risk/**`、管理员 `/positions` | 订单/持仓、V19 审计日志表；V40 移除旧 Scope 表和旧日志表 | 当前相关管理端点暂限平台管理员；公司级数据过滤、账户显式授权、系统日志隔离、服务端分页与审计范围尚未落实。风控写操作继续拒绝；旧字符串授权不生效。阶段 1–2 | API + Web |
+| ADM-02 订单/持仓/审计监控与安全失败的风控入口 | 公司管理员按公司；风控操作员按显式账户且只读；审计员按显式资源只读 | Web 监控、审计；风控写入口保持拒绝 | `/admin/orders/**`、`/admin/audit/**`、`/admin/risk/**`、管理员 `/positions` | 订单/持仓、V19 审计日志表；V40 移除旧 Scope 表和旧日志表；V045 日志保留 | V045 日志保留只落实数据库审计日志归档/删除，不等同于管理 API 的公司级授权或系统事件隔离；公司数据 Scope、账户显式授权及审计访问范围仍需逐端点验收。风控写操作继续拒绝；旧字符串授权不生效。阶段 1–2 | API + Web |
 | BROKER-MOCK-01 Mock 内部业务链路测试 | 仅隔离测试用户/账户；禁止真实券商调用 | Flutter/Web 请求经 FlashTrade 业务服务 | BrokerClient 测试分支或独立 `flash-trade-mock` 测试服务 | 业务订单按系统规则记录；测试桩不是账户账本 | 验证标准请求校验、券商路由、成功/失败响应和错误处理；认证、账户 Scope、风控由 API 后端负责，不能据此宣称有虚拟资金、撮合、成交或持仓模拟。阶段 2–4 | API + Mock + 客户端 |
-| DATA-01 新库初始化与既有版本升级 | 仅隔离测试数据库 | 无直接 UI | Flyway V1–V27、实体及 Repository | MySQL/Flyway；目标环境迁移历史未知 | 不连接真实/生产 DB；需指定隔离测试 DB 并验证新建、升级和数据保留/清理策略。负责人：后端开发 + 运维；保留期限由产品/法务/运维确认。阶段 1–3 | API + 运维 + 产品 |
+| DATA-01 新库初始化与既有版本升级 | 仅隔离测试数据库 | 无直接 UI | Flyway V1–V46、实体及 Repository | MySQL/Flyway；目标环境迁移历史未知 | V045 日志归档清理、V046 公司业务数据期限已在工作区实现；未连接目标 DB。须在隔离 MySQL 验证新建/升级、到期删除边界和关联完整性，并由法务/运维确认法律保留、备份和副本周期。负责人：后端开发 + 运维 + 产品。阶段 1–3 | API + 运维 + 产品 |
 
 ### 2.1.1 Mock 测试与模拟交易边界
 
@@ -110,7 +110,7 @@ V38 曾规定每个交易用户跨所有券商最多归属一条 `t_broker_accou
 | 管理员与公司 Scope | 首发公司/租户 Scope；平台管理员跨公司、公司管理员限分配公司、风控操作员限分配账户、审计员只读限授权范围 | Scope 基线已确认；逐端点矩阵阶段 1 冻结 |
 | 外部 API 客户端 | 不纳入首发，阶段 8 单独评估 | 已确认（2026-11-20） |
 | Flutter 主题范围 | 首发沿用现有深色主题；主题系统和节日皮肤延期 | 已确认（2026-11-20） |
-| 数据保留周期及现有 DB 迁移状态 | 由产品/法务/运维确认保留周期；只在明确隔离的测试 DB 验证迁移 | 待落实；未连接数据库 |
+| 数据保留周期及现有 DB 迁移状态 | 产品已确认数据库日志分类期限及公司业务数据 90/120/180 天策略；法规/调查保留、备份期限和目标 DB 迁移只在隔离环境验证 | 策略代码已实现；目标数据库未连接/未迁移，法规及备份边界待确认 |
 
 ## 5. 已执行验证
 
@@ -163,7 +163,8 @@ V38 曾规定每个交易用户跨所有券商最多归属一条 `t_broker_accou
 - [ ] 真实 MySQL + Redis 部署端到端验证登录、刷新、撤销、限流和并发刷新。
 - [ ] 部署级可信代理 CIDR、Cookie Secure、CSRF 和 CORS 配置验收。
 - [ ] 外部 API 总开关在生产配置中不可覆盖为 LIVE，并验证 Mock 不可用时安全失败。
-- [ ] 数据保留周期、归档、清理、备份和数据冻结策略由产品/法务/运维确认。
+- [x] 产品已确认数据库日志分类策略与公司业务数据 90/120/180 天配置；参见 [数据保留实现说明](./Web管理端产品功能页面与数据库设计.md#53-数据保留期限与定期清理)。
+- [ ] 在隔离 MySQL 验证 V045/V046 迁移、删除边界和外键完整性；确认适用法规/调查保留、法律冻结、备份与副本清除周期。当前没有通用法律/调查保留标记，未完成确认前不得对相关数据启用自动清理。
 - [ ] Redis 重启、Redis 超时、数据库超时和部分依赖故障恢复验收。
 
 ### 6.2 Flutter
@@ -255,7 +256,7 @@ V38 曾规定每个交易用户跨所有券商最多归属一条 `t_broker_accou
 - [x] Docker Compose 项目名已固定为 `flashtrade`，Docker Desktop 不再以目录名 `docker` 分组；容器名和宿主机端口保持现状。
 - [x] Resilience4j 容器启动兼容问题已定位并修复：曾尝试 2.4.0 与 Spring Cloud 2025.0.0 混合失败，已回退到统一的 2.2.0，并通过全量测试及容器启动验证。
 - [ ] 隔离数据库执行既有版本升级和回滚兼容验证。
-- [ ] 数据保留周期和清理责任由指定角色确认。
+- [x] 产品已确认日志与公司业务数据的应用内保留策略；目标环境迁移、法律保留、备份及副本轮换仍待指定角色验收。
 - [ ] Redis 使用范围限制为缓存、限流和短期协调，不作为交易账本。
 - [x] 本地 Docker MySQL、Redis、API、Mock、Web 已启动并通过相应健康/HTTP 冒烟；不代表生产服务器验收。
 - [ ] 代理头、Cookie、CSRF、CORS 和生产 secrets 部署验收。
@@ -424,7 +425,7 @@ Tastytrade 的 Sandbox/Production 外部开通、凭证管理、隔离验收、�
 
 #### D.1 首次超级管理员初始化
 
-生产 profile 仅加载 `db/migration`，不加载本地 `db/seed`；生产库不得依赖默认演示账号。首次创建平台管理员使用一次性部署 Secret：
+生产 profile 仅加载 `db/migration`，不加载本地 `db/seed`；生产库不得依赖默认演示账号。**首次超级管理员初始化是生产部署必需门槛**：只完成数据库迁移并不代表系统已可管理；在创建并验证超级管理员登录前，不得将部署标记为完成或开放管理端。首次创建平台管理员使用一次性部署 Secret：
 
 ```bash
 cd /opt/flashtrade/app/FlashTrade/flash-trade-api/docker
@@ -434,6 +435,8 @@ openssl rand -base64 48 > secrets/bootstrap_admin_password.txt
 chmod 444 secrets/bootstrap_admin_password.txt
 export BOOTSTRAP_SUPER_ADMIN_USERNAME='部署时指定的唯一用户名'
 ```
+
+引导 Compose override 会设置 `BOOTSTRAP_SUPER_ADMIN_ENABLED=true`，并将上述用户名和密码文件传给 API；容器内密码文件路径为 `/run/secrets/bootstrap_admin_password`。不要将密码写入环境变量、命令参数或 SQL seed。
 
 先启动依赖并单独执行迁移，再仅以单个 API 实例启动引导配置：
 
@@ -446,18 +449,18 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml \
   -f docker-compose.bootstrap.yml logs --tail=100 flashtrade-api
 ```
 
-确认日志显示初始化完成后，立即停止引导配置并使用常规生产配置重建 API；确认旧容器已替换后，再从服务器删除该次性 Secret：
+确认日志明确显示初始超级管理员已创建后，立即停止引导配置，移除密码 Secret 并取消用户名环境变量，再使用常规生产配置重建 API。常规配置默认关闭 bootstrap：
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml \
   -f docker-compose.bootstrap.yml stop flashtrade-api
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-  up -d --force-recreate flashtrade-api
 rm -- secrets/bootstrap_admin_password.txt
 unset BOOTSTRAP_SUPER_ADMIN_USERNAME
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  up -d --force-recreate flashtrade-api
 ```
 
-引导密码至少 16 个字符，只从 Secret 文件读取、不写日志；新建或提升账号与审计记录在同一事务中提交。已有超级管理员时若仍开启引导，应用会拒绝启动，迫使部署者移除引导配置。上述流程尚未在 Ubuntu 实机执行；不得在多副本 API 同时启动引导配置。
+确认常规 API 健康并使用该账号成功登录后，才可开放管理端。引导密码至少 16 个字符，只从 Secret 文件读取、不写日志；新建或提升账号与审计记录在同一事务中提交。已有超级管理员时若仍开启引导，应用会拒绝启动，迫使部署者移除引导配置。上述流程尚未在 Ubuntu 实机执行；不得在多副本 API 同时启动引导配置。
 
 #### E. 生产 Compose 必须覆盖的项目
 

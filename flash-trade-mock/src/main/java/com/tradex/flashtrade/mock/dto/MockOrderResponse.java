@@ -8,18 +8,21 @@ public record MockOrderResponse(
         String side,
         String orderType,
         int quantity,
+        int filledQuantity,
         Double limitPrice,
+        Double averageFillPrice,
         String status,
         String positionEffect,
         String timeInForce,
         Double stopPrice,
         LocalDateTime createdAt,
-        LocalDateTime filledAt
+        LocalDateTime filledAt,
+        String clientOrderId
 ) {
     public MockOrderResponse(
             String id, String symbol, String side, String orderType,
             int quantity, Double limitPrice, String status) {
-        this(id, symbol, side, orderType, quantity, limitPrice, status,
-                null, null, null, null, null);
+        this(id, symbol, side, orderType, quantity, 0, limitPrice, null, status,
+                null, null, null, null, null, null);
     }
 }

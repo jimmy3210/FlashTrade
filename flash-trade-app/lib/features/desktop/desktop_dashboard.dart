@@ -10,6 +10,7 @@ import '../../features/orders/domain/models.dart';
 import '../../features/orders/providers/orders_provider.dart';
 import '../../features/portfolio/domain/models.dart';
 import '../../features/portfolio/providers/portfolio_provider.dart';
+import '../../features/portfolio/providers/live_portfolio_provider.dart';
 import '../../features/stock/domain/stock_suggestion.dart';
 import '../../features/stock/providers/stock_provider.dart';
 import '../../features/trade/providers/trade_provider.dart';
@@ -84,13 +85,12 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
   Widget _buildViewContent({
     required String view,
     required String selectedSymbol,
-    required AssetViewResponse? selectedAsset,
+    required PositionResponse? selectedPosition,
     required String estimatedAmount,
     required bool isSelectedSymbolInWatchlist,
     required AsyncValue<List<PositionResponse>> positionsAsync,
     required AsyncValue<List<OrderResponse>> ordersAsync,
     required AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync,
-    required AsyncValue<List<AssetViewResponse>> assetViewAsync,
     required AsyncValue<List<WatchlistItem>> watchlistAsync,
     required AsyncValue<Map<String, MarketQuote>> marketQuotesAsync,
     required String searchQuery,
@@ -112,7 +112,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                 onSelectSymbol: onSelectSymbol,
               ),
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 2),
             Flexible(
               flex: 78,
               child: Column(
@@ -122,7 +122,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                     flex: 2,
                     child: _QuoteAndTradeRow(
                       selectedSymbol: selectedSymbol,
-                      selectedAsset: selectedAsset,
+                      selectedPosition: selectedPosition,
                       estimatedAmount: estimatedAmount,
                       isInWatchlist: isSelectedSymbolInWatchlist,
                       onAddToWatchlist: _addSelectedSymbolToWatchlist,
@@ -130,14 +130,13 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                       onSell: () => _openTrade('SELL'),
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 2),
                   Expanded(
                     flex: 1,
                     child: _BottomCardsRow(
                       positionsAsync: positionsAsync,
                       ordersAsync: ordersAsync,
                       syncStatusAsync: syncStatusAsync,
-                      assetViewAsync: assetViewAsync,
                     ),
                   ),
                 ],
@@ -161,7 +160,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
       case 'trade':
         return _TradeView(
           selectedSymbol: selectedSymbol,
-          selectedAsset: selectedAsset,
+          selectedPosition: selectedPosition,
           estimatedAmount: estimatedAmount,
           onBuy: () => _openTrade('BUY'),
           onSell: () => _openTrade('SELL'),
@@ -174,37 +173,41 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(portfolioSyncStatusProvider, (previous, next) {
-      final wasRunning =
-          previous?.maybeWhen(
-            data: (value) => value.isRunning,
-            orElse: () => false,
-          ) ??
-          false;
-      final syncCompleted = next.maybeWhen(
-        data: (value) => wasRunning && !value.isRunning,
-        orElse: () => false,
-      );
-      final initialSnapshotAvailable =
-          previous == null &&
-          next.maybeWhen(
-            data: (value) =>
-                !value.isRunning &&
-                (value.orders.lastSuccessAt != null ||
-                    value.positions.lastSuccessAt != null),
-            orElse: () => false,
-          );
-      if (syncCompleted || initialSnapshotAvailable) {
-        ref.invalidate(positionsProvider);
-        ref.invalidate(ordersProvider);
-        ref.invalidate(assetViewProvider);
-      }
-    });
+    final accountStatus = ref.watch(currentAccountBoundProvider);
+    final accountBound =
+        !accountStatus.isLoading &&
+        !accountStatus.hasError &&
+        accountStatus.valueOrNull == true;
+    if (accountBound) {
+      ref.listen(portfolioSyncStatusProvider, (previous, next) {
+        final previousStatus = previous?.valueOrNull;
+        final currentStatus = next.valueOrNull;
+        if (currentStatus == null) return;
+        final orderSyncCompleted =
+            previousStatus?.orders.isRunning == true &&
+            !currentStatus.orders.isRunning;
+        final initialSnapshotAvailable =
+            previous == null &&
+            !currentStatus.isRunning &&
+            (currentStatus.orders.lastSuccessAt != null ||
+                currentStatus.positions.lastSuccessAt != null);
+        final isTastytrade =
+            currentStatus.brokerName.toUpperCase() == 'TASTYTRADE';
+        if (!isTastytrade && (orderSyncCompleted || initialSnapshotAvailable)) {
+          ref.invalidate(ordersProvider);
+        }
+      });
+    }
 
-    final positionsAsync = ref.watch(positionsProvider);
-    final assetViewAsync = ref.watch(assetViewProvider);
-    final ordersAsync = ref.watch(ordersProvider);
-    final syncStatusAsync = ref.watch(portfolioSyncStatusProvider);
+    final positionsAsync = accountBound
+        ? ref.watch(livePositionsProvider)
+        : const AsyncData<List<PositionResponse>>([]);
+    final ordersAsync = accountBound
+        ? ref.watch(ordersProvider)
+        : const AsyncData<List<OrderResponse>>([]);
+    final syncStatusAsync = accountBound
+        ? ref.watch(portfolioSyncStatusProvider)
+        : const AsyncLoading<PortfolioSyncStatusResponse>();
     final suggestionsAsync = _searchQuery.isNotEmpty
         ? ref.watch(stockSearchProvider(_searchQuery))
         : const AsyncValue.data(<StockSuggestion>[]);
@@ -213,18 +216,16 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
     final marketQuotesAsync = ref.watch(marketQuotesProvider);
     final selectedSymbol = _selectedSymbol.isNotEmpty
         ? _selectedSymbol
-        : assetViewAsync.maybeWhen(
-            data: (assets) => assets.isNotEmpty ? assets.first.symbol : '',
+        : positionsAsync.maybeWhen(
+            data: (positions) =>
+                positions.isNotEmpty ? positions.first.symbol : '',
             orElse: () => '',
           );
-    final selectedAsset = assetViewAsync.maybeWhen(
-      data: (assets) {
-        if (assets.isEmpty) return null;
-        return assets.firstWhere(
-          (item) => item.symbol == selectedSymbol,
-          orElse: () => assets.first,
-        );
-      },
+    final selectedPosition = positionsAsync.maybeWhen(
+      data: (positions) => positions
+          .where((position) => position.symbol == selectedSymbol)
+          .cast<PositionResponse?>()
+          .firstWhere((position) => position != null, orElse: () => null),
       orElse: () => null,
     );
     final isSelectedSymbolInWatchlist = watchlistAsync.maybeWhen(
@@ -248,7 +249,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                 orElse: () => <String>{},
               ),
             ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 2),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -257,13 +258,12 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                   child: _buildViewContent(
                     view: _currentView,
                     selectedSymbol: selectedSymbol,
-                    selectedAsset: selectedAsset,
+                    selectedPosition: selectedPosition,
                     estimatedAmount: estimatedAmount,
                     isSelectedSymbolInWatchlist: isSelectedSymbolInWatchlist,
                     positionsAsync: positionsAsync,
                     ordersAsync: ordersAsync,
                     syncStatusAsync: syncStatusAsync,
-                    assetViewAsync: assetViewAsync,
                     watchlistAsync: watchlistAsync,
                     marketQuotesAsync: marketQuotesAsync,
                     searchQuery: _searchQuery,
@@ -274,7 +274,7 @@ class _DesktopDashboardState extends ConsumerState<DesktopDashboard> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 5),
+                const SizedBox(height: 2),
                 const _BottomStatusBar(),
               ],
             ),
@@ -302,21 +302,7 @@ class _SearchSuggestionPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return searchResults.when(
       data: (items) {
-        if (items.isEmpty) {
-          return Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.cardBg,
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: const Text(
-              '没有搜索结果',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-          );
-        }
+        if (items.isEmpty) return const SizedBox.shrink();
         return Container(
           width: double.infinity,
           constraints: const BoxConstraints(maxHeight: 220),
@@ -376,8 +362,8 @@ class _SearchSuggestionPanel extends StatelessWidget {
                             onTap: watchlistSymbols.contains(item.symbol)
                                 ? null
                                 : () => onAddToWatchlist(item.symbol),
-                            radius: 18,
-                            borderRadius: BorderRadius.circular(18),
+                            radius: 12,
+                            borderRadius: BorderRadius.circular(5),
                             splashColor: AppColors.accent.withValues(
                               alpha: 0.15,
                             ),
@@ -386,7 +372,7 @@ class _SearchSuggestionPanel extends StatelessWidget {
                               height: 32,
                               decoration: BoxDecoration(
                                 color: AppColors.secondaryBg,
-                                borderRadius: BorderRadius.circular(16),
+                                borderRadius: BorderRadius.circular(5),
                                 border: Border.all(color: AppColors.border),
                               ),
                               child: Icon(
@@ -412,32 +398,8 @@ class _SearchSuggestionPanel extends StatelessWidget {
           ),
         );
       },
-      loading: () => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: AppColors.cardBg,
-          borderRadius: BorderRadius.circular(5),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: const Text(
-          '搜索中…',
-          style: TextStyle(color: AppColors.textSecondary),
-        ),
-      ),
-      error: (error, stack) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: AppColors.cardBg,
-          borderRadius: BorderRadius.circular(5),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Text(
-          '搜索失败，请稍后重试',
-          style: const TextStyle(color: AppColors.textSecondary),
-        ),
-      ),
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
     );
   }
 }
@@ -460,6 +422,16 @@ class _WatchListPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final filtered = (watchlistAsync.valueOrNull ?? const <WatchlistItem>[])
+        .where(
+          (item) =>
+              searchQuery.isEmpty ||
+              item.symbol.toUpperCase().contains(searchQuery.toUpperCase()) ||
+              item.companyName.toLowerCase().contains(
+                searchQuery.toLowerCase(),
+              ),
+        )
+        .toList();
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -479,64 +451,28 @@ class _WatchListPanel extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: 10),
-          const _WatchListHeader(),
-          const SizedBox(height: 8),
-          Expanded(
-            child: watchlistAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.accent),
-              ),
-              error: (_, _) => Center(
-                child: Text(
-                  '自选股加载失败',
-                  style: const TextStyle(color: AppColors.textSecondary),
+          if (filtered.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            const _WatchListHeader(),
+            const SizedBox(height: 8),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  children: filtered
+                      .map(
+                        (item) => _WatchListRow(
+                          item: item,
+                          quote: marketQuotesAsync
+                              .value?[item.symbol.toUpperCase()],
+                          isSelected: item.symbol == selectedSymbol,
+                          onTap: () => onSelectSymbol(item.symbol),
+                        ),
+                      )
+                      .toList(),
                 ),
               ),
-              data: (items) {
-                final filtered = searchQuery.isEmpty
-                    ? items
-                    : items
-                          .where(
-                            (item) =>
-                                item.symbol.toUpperCase().contains(
-                                  searchQuery.toUpperCase(),
-                                ) ||
-                                item.companyName.toLowerCase().contains(
-                                  searchQuery.toLowerCase(),
-                                ),
-                          )
-                          .toList();
-
-                if (filtered.isEmpty) {
-                  return Center(
-                    child: Text(
-                      searchQuery.isNotEmpty
-                          ? '没有找到匹配“$searchQuery”的自选股'
-                          : '暂无自选股',
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                  );
-                }
-
-                return SingleChildScrollView(
-                  child: Column(
-                    children: filtered
-                        .map(
-                          (item) => _WatchListRow(
-                            item: item,
-                            quote: marketQuotesAsync
-                                .value?[item.symbol.toUpperCase()],
-                            isSelected: item.symbol == selectedSymbol,
-                            onTap: () => onSelectSymbol(item.symbol),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                );
-              },
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -689,7 +625,7 @@ class _WatchListRow extends StatelessWidget {
 class _QuoteAndTradeRow extends StatelessWidget {
   const _QuoteAndTradeRow({
     required this.selectedSymbol,
-    required this.selectedAsset,
+    required this.selectedPosition,
     required this.estimatedAmount,
     required this.isInWatchlist,
     required this.onAddToWatchlist,
@@ -698,7 +634,7 @@ class _QuoteAndTradeRow extends StatelessWidget {
   });
 
   final String selectedSymbol;
-  final AssetViewResponse? selectedAsset;
+  final PositionResponse? selectedPosition;
   final String estimatedAmount;
   final bool isInWatchlist;
   final VoidCallback onAddToWatchlist;
@@ -714,12 +650,12 @@ class _QuoteAndTradeRow extends StatelessWidget {
           flex: 65,
           child: _QuotePanel(
             selectedSymbol: selectedSymbol,
-            asset: selectedAsset,
+            position: selectedPosition,
             isInWatchlist: isInWatchlist,
             onAddToWatchlist: onAddToWatchlist,
           ),
         ),
-        const SizedBox(width: 5),
+        const SizedBox(width: 2),
         Flexible(
           flex: 35,
           child: _TradePanel(
@@ -737,13 +673,13 @@ class _QuoteAndTradeRow extends StatelessWidget {
 class _QuotePanel extends StatelessWidget {
   const _QuotePanel({
     required this.selectedSymbol,
-    required this.asset,
+    required this.position,
     required this.isInWatchlist,
     required this.onAddToWatchlist,
   });
 
   final String selectedSymbol;
-  final AssetViewResponse? asset;
+  final PositionResponse? position;
   final bool isInWatchlist;
   final VoidCallback onAddToWatchlist;
 
@@ -751,22 +687,8 @@ class _QuotePanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final symbol = selectedSymbol.isNotEmpty ? selectedSymbol : '未选择股票';
-    final price = asset != null
-        ? NumberFormat.currency(
-            symbol: '\$',
-            decimalDigits: 2,
-          ).format(asset!.currentPrice)
-        : '-';
-    final pnlRate = asset?.unrealizedPnlRate ?? 0;
-    final pnlRateText = asset != null
-        ? '${pnlRate >= 0 ? '+' : ''}${(pnlRate * 100).toStringAsFixed(2)}%'
-        : '-';
-    final pnlAmountText = asset != null
-        ? NumberFormat.currency(
-            symbol: '\$',
-            decimalDigits: 2,
-          ).format(asset!.unrealizedPnl)
-        : '-';
+    final currentPosition = position;
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 2);
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -826,79 +748,54 @@ class _QuotePanel extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 5),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        price,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 40,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            '持仓盈亏率',
-                            style: TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 12,
-                            ),
-                          ),
-                          Text(
-                            pnlRateText,
-                            style: TextStyle(
-                              color: pnlRate >= 0
-                                  ? AppColors.gain
-                                  : AppColors.loss,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _StatItem(label: l10n.desktopBid, value: '—'),
-                      _StatItem(label: l10n.desktopAsk, value: '—'),
-                      _StatItem(label: l10n.desktopSpread, value: '—'),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _StatItem(label: '持仓未实现盈亏', value: pnlAmountText),
-                      _StatItem(label: l10n.desktopAvg10D, value: '—'),
-                      _StatItem(label: l10n.desktopPrevClose, value: '—'),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  SizedBox(
-                    height: 220,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.secondaryBg,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Center(
-                        child: Text(
-                          '行情图表数据尚未接入',
+                  if (currentPosition != null) ...[
+                    const SizedBox(height: 5),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          currency.format(currentPosition.currentPrice),
                           style: const TextStyle(
-                            color: AppColors.textSecondary,
+                            color: AppColors.textPrimary,
+                            fontSize: 40,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 5),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '持仓盈亏率',
+                              style: TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 12,
+                              ),
+                            ),
+                            Text(
+                              '${currentPosition.unrealizedPnlRate >= 0 ? '+' : ''}${(currentPosition.unrealizedPnlRate * 100).toStringAsFixed(2)}%',
+                              style: TextStyle(
+                                color: currentPosition.unrealizedPnlRate >= 0
+                                    ? AppColors.gain
+                                    : AppColors.loss,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                  ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        _StatItem(
+                          label: '持仓未实现盈亏',
+                          value: currency.format(currentPosition.unrealizedPnl),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1119,13 +1016,11 @@ class _BottomCardsRow extends StatelessWidget {
     required this.positionsAsync,
     required this.ordersAsync,
     required this.syncStatusAsync,
-    required this.assetViewAsync,
   });
 
   final AsyncValue<List<PositionResponse>> positionsAsync;
   final AsyncValue<List<OrderResponse>> ordersAsync;
   final AsyncValue<PortfolioSyncStatusResponse> syncStatusAsync;
-  final AsyncValue<List<AssetViewResponse>> assetViewAsync;
 
   @override
   Widget build(BuildContext context) {
@@ -1139,7 +1034,7 @@ class _BottomCardsRow extends StatelessWidget {
             syncStatusAsync: syncStatusAsync,
           ),
         ),
-        const SizedBox(width: 5),
+        const SizedBox(width: 2),
         Flexible(
           flex: 38,
           child: _OrdersPanel(
@@ -1147,10 +1042,10 @@ class _BottomCardsRow extends StatelessWidget {
             syncStatusAsync: syncStatusAsync,
           ),
         ),
-        const SizedBox(width: 5),
+        const SizedBox(width: 2),
         Flexible(
           flex: 28,
-          child: _AccountSummaryPanel(assetViewAsync: assetViewAsync),
+          child: _AccountSummaryPanel(positionsAsync: positionsAsync),
         ),
       ],
     );
@@ -1176,6 +1071,12 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
 
   Future<void> _closeAllPositions() async {
     if (_isClosingAll) return;
+    if (!_isAccountBound(ref.read(currentAccountBoundProvider))) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('账户状态未确认，交易已禁用')));
+      return;
+    }
     setState(() => _isClosingAll = true);
     var shouldRefresh = false;
     final l10n = AppLocalizations.of(context);
@@ -1280,6 +1181,7 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
         }
         if (mounted) await _showCloseAllResults(execution);
       } on DioException catch (exception) {
+        _recheckAccountBindingAfterNotFound(exception);
         if (mounted) {
           await _showCloseAllExecutionUnknown(
             _responseMessage(exception) ??
@@ -1294,6 +1196,7 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
         }
       }
     } on DioException catch (exception) {
+      _recheckAccountBindingAfterNotFound(exception);
       if (mounted) {
         final message = _responseMessage(exception);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1315,10 +1218,11 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
     } finally {
       if (mounted) {
         setState(() => _isClosingAll = false);
-        if (shouldRefresh) {
+        if (shouldRefresh &&
+            _isAccountBound(ref.read(currentAccountBoundProvider))) {
+          ref.invalidate(realtimePortfolioSnapshotProvider);
           ref.invalidate(positionsProvider);
           ref.invalidate(ordersProvider);
-          ref.invalidate(assetViewProvider);
         }
       }
     }
@@ -1397,9 +1301,28 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
     return null;
   }
 
+  bool _isAccountBound(AsyncValue<bool> status) =>
+      !status.isLoading && !status.hasError && status.valueOrNull == true;
+
+  void _recheckAccountBindingAfterNotFound(DioException exception) {
+    recheckCurrentAccountAfterNotFound(
+      exception,
+      recheck: () {
+        ref.read(currentAccountBindingRecoveryProvider.notifier).state = true;
+        ref.invalidate(currentAccountBoundProvider);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final positions =
+        widget.positionsAsync.valueOrNull ?? const <PositionResponse>[];
+    final hasPositions = positions.isNotEmpty;
+    final accountBound = _isAccountBound(
+      ref.watch(currentAccountBoundProvider),
+    );
     final supportsCloseAll = widget.syncStatusAsync.maybeWhen(
       data: (status) => status.brokerName.toUpperCase() == 'TASTYTRADE',
       orElse: () => false,
@@ -1426,9 +1349,11 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
                   ),
                 ),
               ),
-              if (supportsCloseAll)
+              if (supportsCloseAll && hasPositions)
                 FilledButton.icon(
-                  onPressed: _isClosingAll ? null : _closeAllPositions,
+                  onPressed: _isClosingAll || !accountBound
+                      ? null
+                      : _closeAllPositions,
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.loss,
                     foregroundColor: Colors.white,
@@ -1452,30 +1377,18 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
                 ),
             ],
           ),
-          _PortfolioSnapshotNotice(syncStatusAsync: widget.syncStatusAsync),
-          const SizedBox(height: 5),
-          const _PositionHeader(),
-          const SizedBox(height: 5),
+          if (hasPositions) ...[
+            _PortfolioSnapshotNotice(syncStatusAsync: widget.syncStatusAsync),
+            const SizedBox(height: 5),
+            const _PositionHeader(),
+            const SizedBox(height: 5),
+          ],
           Expanded(
             child: widget.positionsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.accent),
-              ),
-              error: (_, _) => Center(
-                child: Text(
-                  '持仓加载失败',
-                  style: const TextStyle(color: AppColors.textSecondary),
-                ),
-              ),
+              loading: () => const SizedBox.shrink(),
+              error: (_, _) => const SizedBox.shrink(),
               data: (positions) {
-                if (positions.isEmpty) {
-                  return Center(
-                    child: Text(
-                      '暂无持仓',
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                  );
-                }
+                if (positions.isEmpty) return const SizedBox.shrink();
                 return SingleChildScrollView(
                   child: DataTable(
                     dataRowMinHeight: 40,
@@ -1536,17 +1449,16 @@ class _PositionsPanelState extends ConsumerState<_PositionsPanel> {
               },
             ),
           ),
-          const SizedBox(height: 5),
-          Text(
-            '${l10n.desktopTotalMarketValue}: ${widget.positionsAsync.maybeWhen(
-              data: (positions) => NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(positions.fold(0.0, (sum, item) => sum + item.marketValue)),
-              orElse: () => '-',
-            )}',
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
+          if (hasPositions) ...[
+            const SizedBox(height: 5),
+            Text(
+              '${l10n.desktopTotalMarketValue}: ${NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(positions.fold(0.0, (sum, item) => sum + item.marketValue))}',
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -1606,6 +1518,7 @@ class _OrdersPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final hasOrders = ordersAsync.valueOrNull?.isNotEmpty ?? false;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -1624,41 +1537,32 @@ class _OrdersPanel extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
-          _PortfolioSnapshotNotice(
-            syncStatusAsync: syncStatusAsync,
-            showOrders: true,
-          ),
-          const SizedBox(height: 5),
-          Row(
-            children: [
-              _OrderTab(label: l10n.desktopOrderTabWorking, active: true),
-              const SizedBox(width: 5),
-              _OrderTab(label: l10n.desktopOrderTabFilled),
-              const SizedBox(width: 5),
-              _OrderTab(label: l10n.desktopOrderTabCancelled),
-            ],
-          ),
-          const SizedBox(height: 5),
+          if (hasOrders) ...[
+            _PortfolioSnapshotNotice(
+              syncStatusAsync: syncStatusAsync,
+              showOrders: true,
+            ),
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                _OrderTab(label: l10n.desktopOrderTabWorking, active: true),
+                const SizedBox(width: 5),
+                _OrderTab(label: l10n.desktopOrderTabFilled),
+                const SizedBox(width: 5),
+                _OrderTab(label: l10n.desktopOrderTabCancelled),
+              ],
+            ),
+            const SizedBox(height: 5),
+          ],
           Expanded(
             child: ordersAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.accent),
-              ),
-              error: (_, _) => Center(
-                child: Text(
-                  '订单加载失败',
-                  style: const TextStyle(color: AppColors.textSecondary),
-                ),
-              ),
+              skipLoadingOnRefresh: true,
+              skipLoadingOnReload: true,
+              skipError: true,
+              loading: () => const SizedBox.shrink(),
+              error: (_, _) => const SizedBox.shrink(),
               data: (orders) {
-                if (orders.isEmpty) {
-                  return Center(
-                    child: Text(
-                      '暂无未完成订单',
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                  );
-                }
+                if (orders.isEmpty) return const SizedBox.shrink();
                 return SingleChildScrollView(
                   child: DataTable(
                     dataRowMinHeight: 40,
@@ -1762,44 +1666,25 @@ class _OrderTab extends StatelessWidget {
 }
 
 class _AccountSummaryPanel extends StatelessWidget {
-  const _AccountSummaryPanel({required this.assetViewAsync});
+  const _AccountSummaryPanel({required this.positionsAsync});
 
-  final AsyncValue<List<AssetViewResponse>> assetViewAsync;
+  final AsyncValue<List<PositionResponse>> positionsAsync;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final totals = assetViewAsync.maybeWhen(
-      data: (assets) {
-        final totalValue = assets.fold(
-          0.0,
-          (sum, item) => sum + item.marketValue,
-        );
-        final totalPnl = assets.fold(
-          0.0,
-          (sum, item) => sum + item.unrealizedPnl,
-        );
-        return {
-          'marketValue': NumberFormat.currency(
-            symbol: '\$',
-            decimalDigits: 0,
-          ).format(totalValue),
-          'pnl':
-              '${totalPnl >= 0 ? '+' : ''}${NumberFormat.currency(symbol: '\$', decimalDigits: 2).format(totalPnl)}',
-        };
-      },
-      orElse: () => {'marketValue': '—', 'pnl': '—'},
+    final positions = positionsAsync.valueOrNull ?? const <PositionResponse>[];
+    final hasPositions = positions.isNotEmpty;
+    final totalValue = positions.fold(
+      0.0,
+      (sum, position) => sum + position.marketValue,
     );
-    final pnlColor = assetViewAsync.maybeWhen(
-      data: (assets) {
-        final totalPnl = assets.fold(
-          0.0,
-          (sum, item) => sum + item.unrealizedPnl,
-        );
-        return totalPnl >= 0 ? AppColors.gain : AppColors.loss;
-      },
-      orElse: () => AppColors.textSecondary,
+    final totalPnl = positions.fold(
+      0.0,
+      (sum, position) => sum + position.unrealizedPnl,
     );
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final pnlColor = totalPnl >= 0 ? AppColors.gain : AppColors.loss;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -1820,21 +1705,20 @@ class _AccountSummaryPanel extends StatelessWidget {
                 fontWeight: FontWeight.bold,
               ),
             ),
-            const SizedBox(height: 5),
-            _AccountMetric(
-              label: l10n.desktopTotalMarketValue,
-              value: totals['marketValue']!,
-            ),
-            const SizedBox(height: 5),
-            _AccountMetric(label: l10n.desktopCashBalance, value: '—'),
-            const SizedBox(height: 5),
-            _AccountMetric(label: l10n.desktopBuyingPower, value: '—'),
-            const SizedBox(height: 5),
-            _AccountMetric(
-              label: '持仓未实现盈亏',
-              value: totals['pnl']!,
-              valueColor: pnlColor,
-            ),
+            if (hasPositions) ...[
+              const SizedBox(height: 5),
+              _AccountMetric(
+                label: l10n.desktopTotalMarketValue,
+                value: currency.format(totalValue),
+              ),
+              const SizedBox(height: 5),
+              _AccountMetric(
+                label: '持仓未实现盈亏',
+                value:
+                    '${totalPnl >= 0 ? '+' : ''}${NumberFormat.currency(symbol: '\$', decimalDigits: 2).format(totalPnl)}',
+                valueColor: pnlColor,
+              ),
+            ],
           ],
         ),
       ),
@@ -2034,6 +1918,7 @@ class _PortfolioView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final hasPositions = positionsAsync.valueOrNull?.isNotEmpty ?? false;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -2053,28 +1938,16 @@ class _PortfolioView extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
-          _PortfolioSnapshotNotice(syncStatusAsync: syncStatusAsync),
-          const SizedBox(height: 16),
+          if (hasPositions) ...[
+            _PortfolioSnapshotNotice(syncStatusAsync: syncStatusAsync),
+            const SizedBox(height: 16),
+          ],
           Expanded(
             child: positionsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.accent),
-              ),
-              error: (e, _) => Center(
-                child: Text(
-                  l10n.errorLoadFailed,
-                  style: const TextStyle(color: AppColors.textSecondary),
-                ),
-              ),
+              loading: () => const SizedBox.shrink(),
+              error: (_, _) => const SizedBox.shrink(),
               data: (positions) {
-                if (positions.isEmpty) {
-                  return Center(
-                    child: Text(
-                      l10n.homeNoPosions,
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                  );
-                }
+                if (positions.isEmpty) return const SizedBox.shrink();
 
                 final totalValue = positions.fold<double>(
                   0.0,
@@ -2178,6 +2051,7 @@ class _OrdersView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final hasOrders = ordersAsync.valueOrNull?.isNotEmpty ?? false;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -2197,31 +2071,22 @@ class _OrdersView extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
-          _PortfolioSnapshotNotice(
-            syncStatusAsync: syncStatusAsync,
-            showOrders: true,
-          ),
-          const SizedBox(height: 16),
+          if (hasOrders) ...[
+            _PortfolioSnapshotNotice(
+              syncStatusAsync: syncStatusAsync,
+              showOrders: true,
+            ),
+            const SizedBox(height: 16),
+          ],
           Expanded(
             child: ordersAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.accent),
-              ),
-              error: (e, _) => Center(
-                child: Text(
-                  l10n.errorLoadFailed,
-                  style: const TextStyle(color: AppColors.textSecondary),
-                ),
-              ),
+              skipLoadingOnRefresh: true,
+              skipLoadingOnReload: true,
+              skipError: true,
+              loading: () => const SizedBox.shrink(),
+              error: (_, _) => const SizedBox.shrink(),
               data: (orders) {
-                if (orders.isEmpty) {
-                  return Center(
-                    child: Text(
-                      '暂无订单',
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                  );
-                }
+                if (orders.isEmpty) return const SizedBox.shrink();
 
                 return SingleChildScrollView(
                   child: DataTable(
@@ -2229,7 +2094,6 @@ class _OrdersView extends StatelessWidget {
                       DataColumn(label: Text('股票代码')),
                       DataColumn(label: Text('方向')),
                       DataColumn(label: Text('状态')),
-                      DataColumn(label: Text('来源')),
                       DataColumn(label: Text('数量')),
                       DataColumn(label: Text('价格')),
                       DataColumn(label: Text('时间')),
@@ -2250,13 +2114,6 @@ class _OrdersView extends StatelessWidget {
                                 ),
                               ),
                               DataCell(Text(order.status)),
-                              DataCell(
-                                Text(
-                                  order.orderSource == 'BROKER'
-                                      ? 'Tastytrade'
-                                      : 'FlashTrade',
-                                ),
-                              ),
                               DataCell(Text('${order.quantity}')),
                               DataCell(
                                 Text(
@@ -2301,25 +2158,20 @@ class _PortfolioSnapshotNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
     return syncStatusAsync.when(
       loading: () => const SizedBox.shrink(),
-      error: (_, _) => Text(
-        l10n.errorLoadFailed,
-        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
-      ),
+      error: (_, _) => const SizedBox.shrink(),
       data: (status) {
         final state = showOrders ? status.orders : status.positions;
         final message = switch (state.status) {
-          'RUNNING' => l10n.portfolioSnapshotSyncRunning,
+          'RUNNING' || 'NOT_SYNCED' => null,
           'FAILED' when state.lastSuccessAt != null =>
-            l10n.portfolioSnapshotSyncFailedAt(
+            AppLocalizations.of(context).portfolioSnapshotSyncFailedAt(
               state.lastSuccessAt!.replaceFirst('T', ' '),
             ),
-          'FAILED' => l10n.portfolioSnapshotSyncFailed,
-          'NOT_SYNCED' => l10n.portfolioSnapshotNotSynced,
+          'FAILED' => AppLocalizations.of(context).portfolioSnapshotSyncFailed,
           'SUCCESS' when state.lastSuccessAt != null =>
-            l10n.portfolioSnapshotUpdatedAt(
+            AppLocalizations.of(context).portfolioSnapshotUpdatedAt(
               state.lastSuccessAt!.replaceFirst('T', ' '),
             ),
           _ => null,
@@ -2346,14 +2198,14 @@ class _PortfolioSnapshotNotice extends StatelessWidget {
 class _TradeView extends StatelessWidget {
   const _TradeView({
     required this.selectedSymbol,
-    required this.selectedAsset,
+    required this.selectedPosition,
     required this.estimatedAmount,
     required this.onBuy,
     required this.onSell,
   });
 
   final String selectedSymbol;
-  final AssetViewResponse? selectedAsset;
+  final PositionResponse? selectedPosition;
   final String estimatedAmount;
   final VoidCallback onBuy;
   final VoidCallback onSell;
@@ -2388,7 +2240,7 @@ class _TradeView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // Quote Panel
-                  if (selectedAsset != null) ...[
+                  if (selectedPosition != null) ...[
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -2411,7 +2263,7 @@ class _TradeView extends StatelessWidget {
                             NumberFormat.currency(
                               symbol: '\$',
                               decimalDigits: 2,
-                            ).format(selectedAsset!.currentPrice),
+                            ).format(selectedPosition!.currentPrice),
                             style: const TextStyle(
                               color: AppColors.textPrimary,
                               fontSize: 24,

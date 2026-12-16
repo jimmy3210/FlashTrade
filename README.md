@@ -72,6 +72,10 @@ VS Code 项目级 Copilot 局部指令的受支持格式为 `.github/instruction
 
 本仓库未添加 `.copilotignore`：VS Code/Copilot 官方支持的项目配置不包括该文件，不能依赖它阻止 Copilot 读取内容。`.gitignore` 用于 Git 忽略，并不等同于 Copilot 内容排除。若需阻止 Copilot Chat、Agent 或代码补全访问敏感路径，应由有权限的仓库/组织管理员在 GitHub Copilot 内容排除设置中配置，并按所用套餐与客户端验证生效；不要把 `.env`、密钥或凭证加入提示词、测试数据或提交内容。
 
+### 外部 Agent Skill 参考
+
+- [Copilot / Agent Skill 选型与接入建议](docs/Copilot-Agent-Skill选型与接入建议.md)：评估 `agent-sdlc` 上游 Skills 对 FlashTrade 的适用性、限制和接入边界。
+
 ## CI/CD
 
 仓库级 CI 与 GHCR 镜像发布流程见 [CI/CD 流程文档](docs/ci-cd.md)。PR 和 `main`/`develop` 推送会运行后端、Mock、Flutter 与管理端检查；只有全套检查通过的 `vX.Y.Z` 版本标签才会发布 API 镜像到 GHCR。该流程不会自动部署到生产环境，分支保护、Merge Queue 和 Copilot code review 需由仓库管理员在 GitHub 设置中启用。

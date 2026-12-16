@@ -1,0 +1,1 @@
+const e=(s,t)=>s instanceof Error&&s.message?s.message:typeof s=="string"&&s?s:typeof s=="object"&&s!==null&&"message"in s&&typeof s.message=="string"&&s.message?s.message:typeof s=="object"&&s!==null&&"code"in s&&typeof s.code=="string"&&s.code?s.code:t;export{e as g};

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class SecureStorageService {
@@ -15,7 +13,6 @@ class SecureStorageService {
   static const String _rememberedUsernameKey =
       'flash_trade_remembered_username';
   static const String _activeUsernameKey = 'flash_trade_active_username';
-  static const String _pendingOrderKeyPrefix = 'flash_trade_pending_order_';
 
   static Future<void> saveActiveUsername(String username) => _serializeMutation(
     () => _storage.write(
@@ -29,32 +26,6 @@ class SecureStorageService {
 
   static Future<void> clearActiveUsername() =>
       _serializeMutation(() => _storage.delete(key: _activeUsernameKey));
-
-  static Future<void> savePendingOrderId({
-    required String username,
-    required String clientOrderId,
-  }) => _serializeMutation(
-    () => _storage.write(key: _pendingOrderKey(username), value: clientOrderId),
-  );
-
-  static Future<String?> getPendingOrderId(String username) =>
-      _storage.read(key: _pendingOrderKey(username));
-
-  static Future<void> clearPendingOrderId(String username) =>
-      _serializeMutation(
-        () => _storage.delete(key: _pendingOrderKey(username)),
-      );
-
-  static String _pendingOrderKey(String username) {
-    final normalizedUsername = username.trim().toLowerCase();
-    if (normalizedUsername.isEmpty) {
-      throw ArgumentError.value(username, 'username', 'must not be empty');
-    }
-    final encodedUsername = base64Url
-        .encode(utf8.encode(normalizedUsername))
-        .replaceAll('=', '');
-    return '$_pendingOrderKeyPrefix$encodedUsername';
-  }
 
   static Future<void> saveRememberedUsername(String username) =>
       _serializeMutation(

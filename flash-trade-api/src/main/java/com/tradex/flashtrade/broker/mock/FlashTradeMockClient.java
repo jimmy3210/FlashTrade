@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
@@ -23,7 +24,13 @@ import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
 import com.tradex.flashtrade.broker.dto.ComplexOrderRequest;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
+import com.tradex.flashtrade.broker.dto.MarketData;
+import com.tradex.flashtrade.entity.OrderSide;
+import com.tradex.flashtrade.entity.OrderStatus;
+import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.ErrorCode;
+import com.tradex.flashtrade.service.MarketDataService;
 
 @Component
 public class FlashTradeMockClient {
@@ -39,11 +46,21 @@ public class FlashTradeMockClient {
             new ParameterizedTypeReference<>() {};
 
     private final RestClient restClient;
+    private final MarketDataService marketDataService;
+
+    @Autowired
+    public FlashTradeMockClient(
+            RestClient.Builder builder,
+            @Value("${flashtrade.mock.base-url:http://localhost:8090}") String baseUrl,
+            MarketDataService marketDataService) {
+        this.restClient = builder.baseUrl(baseUrl).build();
+        this.marketDataService = marketDataService;
+    }
 
     public FlashTradeMockClient(
             RestClient.Builder builder,
             @Value("${flashtrade.mock.base-url:http://localhost:8090}") String baseUrl) {
-        this.restClient = builder.baseUrl(baseUrl).build();
+        this(builder, baseUrl, null);
     }
 
     public BrokerPortfolio getPortfolio(String brokerName, String accountId) {
@@ -102,9 +119,14 @@ public class FlashTradeMockClient {
     }
 
     public BrokerOrderPreview previewOrder(String brokerName, String accountId, OrderRequest request) {
+        return previewOrder(brokerName, accountId, request, marketExecutionPrice(request));
+    }
+
+    public BrokerOrderPreview previewOrder(
+            String brokerName, String accountId, OrderRequest request, BigDecimal marketExecutionPrice) {
         MockOrderPreview preview = execute(brokerName, () -> restClient.post()
                 .uri("/mock/{broker}/accounts/{accountId}/orders/preview", brokerName, accountId)
-                .body(toMockOrderRequest(request))
+                .body(toMockOrderRequest(request, marketExecutionPrice))
                 .retrieve().body(MockOrderPreview.class));
         if (preview == null) {
             throw invalidResponse(brokerName, "Mock preview response was empty");
@@ -115,18 +137,30 @@ public class FlashTradeMockClient {
     }
 
     public PlaceOrderResult placeOrder(String brokerName, String accountId, OrderRequest request) {
+        return placeOrder(brokerName, accountId, request, marketExecutionPrice(request));
+    }
+
+    public PlaceOrderResult placeOrder(
+            String brokerName, String accountId, OrderRequest request, BigDecimal marketExecutionPrice) {
         return toPlaceOrderResult(brokerName, execute(brokerName, () -> restClient.post()
                 .uri("/mock/{broker}/accounts/{accountId}/orders", brokerName, accountId)
-                .body(toMockOrderRequest(request))
+                .body(toMockOrderRequest(request, marketExecutionPrice))
                 .retrieve().body(MockOrderResponse.class)));
     }
 
     public PlaceOrderResult replaceOrder(
             String brokerName, String accountId, String orderId, OrderRequest request) {
+        return replaceOrder(
+                brokerName, accountId, orderId, request, marketExecutionPrice(request));
+    }
+
+    public PlaceOrderResult replaceOrder(
+            String brokerName, String accountId, String orderId, OrderRequest request,
+            BigDecimal marketExecutionPrice) {
         return toPlaceOrderResult(brokerName, execute(brokerName, () -> restClient.put()
                 .uri("/mock/{broker}/accounts/{accountId}/orders/{orderId}",
                         brokerName, accountId, orderId)
-                .body(toMockOrderRequest(request))
+                .body(toMockOrderRequest(request, marketExecutionPrice))
                 .retrieve().body(MockOrderResponse.class)));
     }
 
@@ -182,13 +216,36 @@ public class FlashTradeMockClient {
         }
     }
 
-    private MockOrderRequest toMockOrderRequest(OrderRequest request) {
+    private MockOrderRequest toMockOrderRequest(
+            OrderRequest request, BigDecimal marketExecutionPrice) {
         return new MockOrderRequest(request.getSymbol(), request.getSide().name(),
                 request.getOrderType().name(), request.getQuantity(),
                 request.getLimitPrice() == null ? null : request.getLimitPrice().doubleValue(),
                 request.getPositionEffect() == null ? null : request.getPositionEffect().name(),
                 request.getTimeInForce(),
-                request.getStopPrice() == null ? null : request.getStopPrice().doubleValue());
+                request.getStopPrice() == null ? null : request.getStopPrice().doubleValue(),
+                request.getClientOrderId(),
+                marketExecutionPrice == null ? null : marketExecutionPrice.doubleValue());
+    }
+
+    private BigDecimal marketExecutionPrice(OrderRequest request) {
+        if (request.getOrderType() != OrderRequest.OrderType.MARKET) {
+            return null;
+        }
+        String symbol = request.getSymbol().trim().toUpperCase(Locale.ROOT);
+        MarketData quote = marketDataService == null
+                ? null : marketDataService.get(symbol).orElse(null);
+        if (quote != null && (quote.getSymbol() == null
+                || !quote.getSymbol().equalsIgnoreCase(symbol))) {
+            quote = null;
+        }
+        BigDecimal price = quote == null ? null
+                : request.getSide() == OrderSide.BUY ? quote.getAskPrice() : quote.getBidPrice();
+        if (price == null || price.signum() <= 0) {
+            throw new BusinessException(ErrorCode.ORDER_NOT_SENT,
+                    "当前没有有效的市价报价，订单未发送；请刷新行情后重试");
+        }
+        return price;
     }
 
     private BrokerOrder toBrokerOrder(MockOrderResponse order) {
@@ -198,11 +255,16 @@ public class FlashTradeMockClient {
         }
         return BrokerOrder.builder()
                 .externalOrderId(order.id())
+                .clientOrderId(order.clientOrderId())
                 .symbol(order.symbol())
                 .side(order.side())
                 .positionEffect(parsePositionEffect(order.positionEffect()))
                 .quantity(BigDecimal.valueOf(order.quantity()))
+                .filledQuantity(order.filledQuantity() == null
+                        ? null : BigDecimal.valueOf(order.filledQuantity()))
                 .price(order.limitPrice() == null ? null : BigDecimal.valueOf(order.limitPrice()))
+                .averageFillPrice(order.averageFillPrice() == null
+                        ? null : BigDecimal.valueOf(order.averageFillPrice()))
                 .orderType(order.orderType())
                 .timeInForce(order.timeInForce())
                 .stopPrice(order.stopPrice() == null ? null : BigDecimal.valueOf(order.stopPrice()))
@@ -232,14 +294,38 @@ public class FlashTradeMockClient {
         if (order == null) {
             throw invalidResponse(brokerName, "Mock order response was empty");
         }
-        if ("REJECTED".equals(order.status())) {
-            return PlaceOrderResult.builder().success(false).message("模拟券商拒绝了该订单").build();
-        }
         if (order.id() == null || order.id().isBlank()) {
-            throw invalidResponse(brokerName, "Accepted mock order did not include an order ID");
+            throw invalidResponse(brokerName, "Mock order response did not include an order ID");
         }
-        return PlaceOrderResult.builder().success(true)
-                .externalOrderId(order.id()).message("Mock order accepted").build();
+        OrderStatus status;
+        try {
+            status = OrderStatus.valueOf(order.status());
+        } catch (IllegalArgumentException | NullPointerException exception) {
+            throw invalidResponse(brokerName, "Mock order response included an invalid status");
+        }
+        BigDecimal filledQuantity = BigDecimal.valueOf(
+                order.filledQuantity() == null ? 0 : order.filledQuantity());
+        BigDecimal quantity = BigDecimal.valueOf(order.quantity());
+        if (filledQuantity.signum() < 0 || filledQuantity.compareTo(quantity) > 0
+                || (status == OrderStatus.FILLED && filledQuantity.compareTo(quantity) != 0)
+                || (status == OrderStatus.PARTIALLY_FILLED
+                        && (filledQuantity.signum() == 0 || filledQuantity.compareTo(quantity) >= 0))) {
+            throw invalidResponse(brokerName, "Mock order response included an invalid filled quantity");
+        }
+        return PlaceOrderResult.builder()
+                .success(status != OrderStatus.REJECTED && status != OrderStatus.EXPIRED
+                        && status != OrderStatus.UNKNOWN)
+                .outcomeUnknown(status == OrderStatus.UNKNOWN)
+                .externalOrderId(order.id())
+                .orderStatus(status)
+                .filledQuantity(filledQuantity)
+                .averageFillPrice(order.averageFillPrice() == null
+                        ? null : BigDecimal.valueOf(order.averageFillPrice()))
+                .filledAt(order.filledAt())
+                .message(status == OrderStatus.REJECTED
+                        ? "模拟券商拒绝了该订单"
+                        : "Mock order " + status)
+                .build();
     }
 
     private com.tradex.flashtrade.entity.PositionEffect parsePositionEffect(String value) {
@@ -258,11 +344,13 @@ public class FlashTradeMockClient {
     private record MockPosition(String symbol, int quantity, double price, double marketValue) {}
     private record MockOrderRequest(
             String symbol, String side, String orderType, int quantity, Double limitPrice,
-            String positionEffect, String timeInForce, Double stopPrice) {}
+            String positionEffect, String timeInForce, Double stopPrice,
+            String clientOrderId, Double marketExecutionPrice) {}
     private record MockOrderResponse(
-            String id, String symbol, String side, String orderType, int quantity, Double limitPrice,
-            String status, String positionEffect, String timeInForce, Double stopPrice,
-            LocalDateTime createdAt, LocalDateTime filledAt) {}
+            String id, String symbol, String side, String orderType, int quantity, Integer filledQuantity,
+            Double limitPrice, Double averageFillPrice, String status, String positionEffect,
+            String timeInForce, Double stopPrice, LocalDateTime createdAt, LocalDateTime filledAt,
+            String clientOrderId) {}
     private record MockTrade(String id, String symbol, String side, int quantity, double price, String timestamp) {}
     private record MockWatchlistItem(String symbol, String name, Double price, Double changePercent) {}
     private record MockOrderPreview(

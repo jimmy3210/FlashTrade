@@ -6,7 +6,20 @@
 
 > **历史版本说明**：本文是 2026-07-26 的 V1.2 快照，不是当前 API 契约。尤其不要把旧示例中的 `LIVE` 默认值或客户端直连券商端点用于现行实现。当前 Tastytrade 环境由管理端券商账户的 `apiEnvironment` 选择（`MOCK`/`SANDBOX`/`LIVE`），并由服务端部署准入和对应 Secret 限制；参见 [Tastytrade 账户说明](./api/tastytrade/accounts.md)、[生产接入 Runbook](./api/tastytrade/production-setup.md) 和 [MOCK/Sandbox 测试说明](./api/tastytrade/mock-and-sandbox-test-plan.md)。
 
-**响应格式状态**：当前后端及 Flutter/Web 自有客户端已按 V1 `code/message/data` 契约迁移；`code` 使用稳定业务码，HTTP 状态独立表达，错误 `data` 包含 `fieldErrors` 和服务端生成/验证的 `traceId`。本文件中早期端点示例可能保留历史包装，实际响应以 API 规格书及运行代码为准。完整 API 回归和已部署调用方升级仍待验收。
+**响应格式状态**：当前后端及 Flutter/Web 自有客户端使用 `code/message/data` 响应封装；`code` 使用稳定业务码，HTTP 状态独立表达。HTTP 与 WebSocket JSON 对象字段统一使用 `snake_case`，错误 `data` 包含 `field_errors` 和服务端生成/验证的 `trace_id`。本文件中早期端点示例可能保留历史包装和旧字段名，实际响应以当前运行代码为准。
+
+## 当前实现增补（2026-11-30）
+
+以下端点和字段是当前已实现契约；本文件其余旧示例仍属于 V1.2 历史快照。
+
+- HTTP 和 WebSocket JSON 请求/响应字段均使用 `snake_case`；自有 Web/Flutter 客户端在网络边界转换字段。URL 查询参数不属于 JSON，保持各端点既有名称。
+- 交易用户使用 `users.user_id` 作为不可变、唯一的登录 ID；`users.user_name` 是可修改的表示名。交易用户登录请求字段为 `user_id`，不再使用 `user_name` 登录。管理端用户 DTO 中的数字 `user_id` 仍是数据库主键，登录标识另以 `login_id` 返回。
+- 交易用户资料：`GET /api/v1/auth/profile`；更新表示名：`PATCH /api/v1/auth/profile`，请求体为 `{"user_name":"新表示名"}`。修改密码：`POST /api/v1/auth/change-password`，验证当前密码后轮换令牌。
+- 管理员通知计划：`GET/POST /api/v1/admin/notifications`，`DELETE /api/v1/admin/notifications/{id}` 停用计划。支持 `ALL`、`COMPANY`、`USER` 对象，以及 `ONCE`、`DAILY`、`WEEKLY`、`MONTHLY` 频率；重复计划可设置结束时间和 IANA `zoneId`。全体广播仅限平台超级管理员，公司管理员只能操作当前公司 Scope 内对象。
+- 数据库日志保留策略：仅 `SUPER_ADMIN` 可管理 `OPERATION`、`LOGIN`、`API_CALL`、`SYSTEM_EVENT`。策略通过 `GET /api/v1/admin/log-retention-policies` 查询、`PUT /api/v1/admin/log-retention-policies/{log_type}` 更新，包含保留天数和分类有效开关；全局归档期限及执行窗口通过 `GET/PUT /api/v1/admin/log-retention-policies/schedule` 管理。V045 将已有策略设为有效但保留原天数，为缺失策略插入 365/180/90/180 天默认值；开发环境的 `R__09_seed_log_retention_policy.sql` 仅负责 seed/upsert 策略值，不代替 V045 schema 迁移。启用类别会在全局时区/窗口内分批归档，默认时区为纽约、窗口为 02:00–03:45。归档保留默认 360 天且须为 30 天倍数，到期后永久删除；未解决系统事件留在活动表。归档与活动表位于同一 MySQL，当前审计查询 API 不查询归档表。该策略只管数据库审计日志，不管服务器/Logback/容器日志文件；后者须单独配置轮转与保留。
+- 公司业务数据保留期限：`GET/PUT /api/v1/admin/companies/{companyId}/data-retention` 由公司管理员仅管理本公司，超级管理员可管理任意公司；服务端校验公司 Scope 并记录配置变更审计。V046 为现有和新公司设定 90 天默认值，只允许 90/120/180 天，保存后立即生效。清理任务在全局配置的执行窗口内按公司分批直接永久删除超期业务历史，不进入日志归档；该窗口默认纽约时间 02:00–03:45。活动/结果未知订单、未平仓或待核对持仓以及未完成对账关联的数据受保护。最新余额、市场状态和持仓读模型快照不删除；每日盈亏历史快照则至少保留到覆盖业绩 API 当前允许的自然月查询区间（当前月及之前两个月），因此在区间边界可能长于配置天数。
+- 交易用户收件箱：`GET /api/v1/notifications?limit=100`、`POST /api/v1/notifications/{id}/read`、`POST /api/v1/notifications/read-all`。后端按认证用户隔离数据，只返回最近 7 天；过期通知由定时任务清理。
+- 业绩查询（仅交易用户）：客户端使用 `GET /api/v1/analytics/pnl/month?months_ago=0`（`0` 当前月、`1` 上月、`2` 前两月），由后端按快照时区计算月份边界；日期范围接口 `GET /api/v1/analytics/pnl/range?from=YYYY-MM-DD&to=YYYY-MM-DD` 同样仅允许快照时区当前月及之前两个自然月，且结束日期不能晚于今天。后端仅汇总当前登录用户绑定账户的日快照，返回每日 `total_pnl`、`total_realized_pnl` 和 `total_market_value`。这些是每日账户快照，不应跨日累加为月收益。公司业务数据清理会保护该完整自然月查询范围；90 天策略不会截断当前 API 仍允许查询的更早月初快照。
 
 ---
 
@@ -28,10 +41,12 @@ POST /auth/login
 Content-Type: application/json
 
 {
-  "username": "trader01",
+  "userId": "trader01",
   "password": "password123"
 }
 ```
+
+现行交易用户登录字段为 `userId`（登录 ID）；`username` 仅表示可修改的用户显示名。
 
 **响应** (200 OK):
 ```json
@@ -648,11 +663,14 @@ Content-Type: application/json
 
 ```json
 {
+  "userId": "trader01",
   "username": "trader01",
   "companyId": 42,
   "password": "<initial-password>"
 }
 ```
+
+`userId` 是登录 ID，`username` 是表示名；编辑时登录 ID 不可修改。`UserAdminDto.userId` 是数据库数字主键，另有 `loginId` 字段。
 
 用户管理接口只负责用户资料，不创建或更新券商账户绑定。旧请求中的 `accountUserId`、`brokerName` 字段已废弃；任一字段提供非空值都会返回 `INVALID_ARGUMENT`。券商账户须通过 `POST /admin/broker-accounts` 创建，再通过 `POST /admin/broker-accounts/user/{userId}/bind/{accountId}` 绑定或切换。`companyId` 必须指向已启用公司；创建和更新都必填。变更公司归属只允许平台管理员；用户当前已绑定账户时，须先经唯一绑定入口解除绑定，否则更新返回 `INVALID_ARGUMENT`。公司变更写入操作审计。用户始终以 `ROLE_TRADER` 创建；更新保留现有角色，不接受客户端角色字段。密码不会写入审计内容。
 
@@ -674,8 +692,9 @@ Authorization: Bearer {token}
 
 ```typescript
 interface UserAdminDto {
-  userId: number;
-  username: string;
+  userId: number;                           // 数据库主键
+  loginId: string;                          // 不可变的交易用户登录 ID
+  username: string;                         // 可修改的表示名
   accountUserId: string | null; // 当前绑定的券商账户号，脱敏显示；未绑定时为 null
   brokerName: string | null;
   companyId: number | null;
@@ -684,6 +703,36 @@ interface UserAdminDto {
   deleteFlag: 0 | 1;
 }
 ```
+
+### 3.5 交易用户资料与密码
+
+```http
+GET /api/v1/auth/profile
+PATCH /api/v1/auth/profile
+POST /api/v1/auth/change-password
+Authorization: Bearer {token}
+```
+
+资料响应包含登录 ID `userId` 和表示名 `username`。资料和改密接口仅接受当前认证的交易用户；改密请求须提供 `currentPassword`、`newPassword`，成功后服务端撤销旧令牌并返回新令牌。
+
+### 3.6 通知
+
+管理员创建通知计划的请求字段：
+
+```json
+{
+  "title": "计划维护",
+  "content": "服务将在指定时间维护",
+  "targetType": "COMPANY",
+  "targetId": 42,
+  "scheduleType": "WEEKLY",
+  "startsAt": "2026-12-01T09:00:00-05:00",
+  "endsAt": null,
+  "zoneId": "America/New_York"
+}
+```
+
+`targetType` 为 `ALL`、`COMPANY` 或 `USER`；指定公司/用户时 `targetId` 为对应数据库主键。周期为 `ONCE`、`DAILY`、`WEEKLY` 或 `MONTHLY`。交易用户收件箱只可读取和标记本人通知；列表及未读数均限定最近 7 天。
 
 ---
 

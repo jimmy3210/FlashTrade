@@ -1,0 +1,38 @@
+CREATE TABLE `order_submission_attempts` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `order_id` bigint DEFAULT NULL,
+  `user_id` bigint NOT NULL,
+  `broker_account_id` bigint DEFAULT NULL,
+  `broker_name` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `client_order_id` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `symbol` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `side` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `quantity` decimal(15,4) NOT NULL,
+  `order_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `time_in_force` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `limit_price` decimal(15,4) DEFAULT NULL,
+  `broker_mode` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `operation` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'SUBMIT',
+  `attempt_number` int NOT NULL DEFAULT 1,
+  `outcome` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'IN_PROGRESS',
+  `http_status` smallint DEFAULT NULL,
+  `provider_code` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `provider_message` varchar(512) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `provider_errors` text COLLATE utf8mb4_unicode_ci,
+  `provider_warnings` text COLLATE utf8mb4_unicode_ci,
+  `provider_request_id` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `provider_support_identifier` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `external_order_id` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `failure_type` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `started_at` datetime(6) NOT NULL,
+  `completed_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_submission_attempt_order` (`order_id`, `started_at`),
+  KEY `idx_submission_attempt_support` (`provider_support_identifier`),
+  KEY `idx_submission_attempt_scope` (`user_id`, `broker_account_id`, `started_at`),
+  CONSTRAINT `fk_submission_attempt_order`
+    FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`),
+  CONSTRAINT `fk_submission_attempt_user`
+    FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='Structured broker order submission outcomes; raw provider bodies are not stored';

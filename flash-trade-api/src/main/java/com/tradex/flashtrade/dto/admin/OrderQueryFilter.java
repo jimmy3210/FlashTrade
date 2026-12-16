@@ -20,6 +20,9 @@ public class OrderQueryFilter {
     
     @Schema(description = "用户ID（可选，不指定则查所有）")
     private Long userId;
+
+    @Schema(description = "用户名（可选，支持部分匹配）")
+    private String username;
     
     @Schema(description = "订单状态（可选）")
     private String status;

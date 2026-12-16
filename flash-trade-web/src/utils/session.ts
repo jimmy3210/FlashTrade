@@ -1,5 +1,6 @@
 import axios, { type AxiosResponse } from 'axios'
 import { ref } from 'vue'
+import { fromApiCase, toApiCase } from '@/utils/apiCase'
 
 const webAuthClient = axios.create({
     baseURL: '/',
@@ -9,6 +10,24 @@ const webAuthClient = axios.create({
     xsrfCookieName: 'XSRF-TOKEN',
     xsrfHeaderName: 'X-XSRF-TOKEN'
 })
+
+webAuthClient.interceptors.request.use(config => {
+    config.data = toApiCase(config.data)
+    return config
+})
+
+webAuthClient.interceptors.response.use(
+    response => {
+        response.data = fromApiCase(response.data)
+        return response
+    },
+    error => {
+        if (axios.isAxiosError(error) && error.response) {
+            error.response.data = fromApiCase(error.response.data)
+        }
+        return Promise.reject(error)
+    }
+)
 
 const csrfPath = '/api/v1/auth/web/csrf'
 const loginPath = '/api/v1/auth/web/login'
@@ -23,7 +42,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null
 
 const unwrapResponse = (response: AxiosResponse<unknown>): unknown => {
-    const body = response.data
+    const body = fromApiCase(response.data)
     if (!isRecord(body)) return body
 
     if (body.code === 'SUCCESS' || body.success === true) return body.data

@@ -27,7 +27,10 @@
         class="user-form"
         @submit.prevent="save"
       >
-        <el-form-item label="用户名" prop="username">
+        <el-form-item label="登录 ID">
+          <el-input :model-value="currentUser?.loginId" disabled />
+        </el-form-item>
+        <el-form-item label="用户表示名" prop="username">
           <el-input
             v-model="form.username"
             autocomplete="username"
@@ -127,6 +130,7 @@ import { loadAdminCompanies, type AdminCompanyOption } from '@/utils/adminCompan
 
 interface UserAdmin {
   userId: number
+  loginId: string
   username: string
   accountUserId: string | null
   brokerName: string | null
@@ -241,6 +245,7 @@ const loadUser = async () => {
     const result = await request.get<UserAdmin>(`/users/${id}`)
     if (!result
         || result.userId !== id
+        || typeof result.loginId !== 'string'
         || typeof result.username !== 'string'
         || (result.companyId != null
           && (!Number.isSafeInteger(result.companyId) || result.companyId <= 0))
@@ -275,6 +280,7 @@ const save = async () => {
   submitError.value = ''
   try {
     await request.put(`/users/${currentUser.value.userId}`, {
+      userId: currentUser.value.loginId,
       username: form.username.trim(),
       companyId: form.companyId
     })

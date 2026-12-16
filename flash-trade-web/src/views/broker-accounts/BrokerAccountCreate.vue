@@ -9,7 +9,7 @@
       </template>
 
       <el-alert
-        title="账户环境由管理员指定。LIVE 会调用真实券商账户；请确认账户所有者授权和生产准入已完成。"
+        title="环境属于单个券商账户。开发环境仅开放 MOCK/SANDBOX；LIVE 只会在生产部署通过准入后显示，并会调用真实券商账户。"
         type="warning"
         show-icon
         :closable="false"
@@ -115,22 +115,64 @@
             :disabled="brokerEnvironmentLoading || Boolean(brokerEnvironmentError)"
           >
             <el-option
-              v-if="isTastytrade && tastytradeEnvironment === 'MOCK'"
+              v-if="isTastytrade && tastytradeEnvironments.includes('MOCK')"
               label="MOCK（本地测试桩）"
               value="MOCK"
             />
             <el-option
-              v-if="!isTastytrade || tastytradeEnvironment === 'SANDBOX'"
+              v-if="isTastytrade && tastytradeEnvironments.includes('SANDBOX')"
               label="SANDBOX（券商测试环境）"
               value="SANDBOX"
             />
             <el-option
-              v-if="!isTastytrade || tastytradeEnvironment === 'LIVE'"
+              v-if="isTastytrade && tastytradeEnvironments.includes('LIVE')"
               label="LIVE（真实券商）"
               value="LIVE"
             />
+            <el-option
+              v-if="!isTastytrade"
+              label="MOCK（本地测试桩；其他券商外部环境待接入）"
+              value="MOCK"
+            />
           </el-select>
+          <span class="field-hint">LIVE 需由运维在生产环境获批开放；开发环境不会显示。</span>
         </el-form-item>
+        <el-alert
+          v-if="!isTastytrade && form.brokerName"
+          title="其他券商的账户级 Sandbox/Live 环境尚未接入；当前只能使用 MOCK。"
+          type="info"
+          show-icon
+          :closable="false"
+          class="environment-notice"
+        />
+        <template v-if="requiresTastytradeCredentials">
+          <el-alert
+            title="请粘贴 Tastytrade personal Grant 创建结果中标注的 REFRESH TOKEN。GRANTS 列表里的 G... 是 Grant ID，不是 Refresh Token。请使用 Copy 复制完整 Token；保存时系统会自动验证并加密保存凭证。"
+            type="info"
+            show-icon
+            :closable="false"
+            class="environment-notice"
+          />
+          <el-form-item label="Client Secret" required>
+            <el-input
+              v-model="form.tastytradeClientSecret"
+              type="password"
+              show-password
+              autocomplete="new-password"
+            />
+            <span class="field-hint">填写 Tastytrade OAuth 应用的 Client Secret，不是 Client ID。</span>
+          </el-form-item>
+          <el-form-item label="Refresh Token" required>
+            <el-input
+              v-model="form.tastytradeRefreshToken"
+              type="password"
+              show-password
+              autocomplete="new-password"
+              placeholder="粘贴 Grant 创建结果中的 REFRESH TOKEN，不是 Grant ID"
+            />
+            <span class="field-hint">请使用 Grant 创建结果卡片中 REFRESH TOKEN 旁的 Copy；GRANTS 列表里的 G... 仅是 Grant ID。</span>
+          </el-form-item>
+        </template>
         <el-form-item>
           <el-button @click="cancel">取消</el-button>
           <el-button
@@ -197,6 +239,7 @@ interface DevAccountOption {
 
 interface BrokerRuntimeConfig {
   mode: string
+  availableAccountEnvironments: string[]
 }
 
 const router = useRouter()
@@ -209,7 +252,7 @@ const loadError = ref('')
 const devAccountLoadError = ref('')
 const brokerEnvironmentError = ref('')
 const brokerEnvironmentLoading = ref(false)
-const tastytradeEnvironment = ref<string | null>(null)
+const tastytradeEnvironments = ref<string[]>([])
 const saving = ref(false)
 let devAccountLoadSequence = 0
 let brokerEnvironmentLoadSequence = 0
@@ -220,9 +263,23 @@ const form = ref({
   accountType: 'CASH',
   status: 'ACTIVE',
   devAccountId: null as number | null,
-  apiEnvironment: 'SANDBOX'
+  apiEnvironment: '',
+  tastytradeClientSecret: '',
+  tastytradeRefreshToken: ''
 })
 const isTastytrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'TASTYTRADE')
+const requiresTastytradeCredentials = computed(() => isTastytrade.value
+  && ['SANDBOX', 'LIVE'].includes(form.value.apiEnvironment))
+
+const isDefinitiveApiError = (error: unknown): error is { code: string; message: string } =>
+  typeof error === 'object'
+  && error !== null
+  && 'code' in error
+  && typeof error.code === 'string'
+  && error.code !== 'INTERNAL_ERROR'
+  && 'message' in error
+  && typeof error.message === 'string'
+  && !('isAxiosError' in error)
 
 const loadOptions = async () => {
   optionsLoading.value = true
@@ -276,7 +333,7 @@ const loadDevAccounts = async () => {
 const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
   const requestId = ++brokerEnvironmentLoadSequence
   brokerEnvironmentError.value = ''
-  tastytradeEnvironment.value = null
+  tastytradeEnvironments.value = []
   if (!isTastytrade.value) {
     brokerEnvironmentLoading.value = false
     return
@@ -285,18 +342,25 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
   brokerEnvironmentLoading.value = true
   try {
     const config = await request.get<BrokerRuntimeConfig>('/admin/brokers/configs/TASTYTRADE')
-    const mode = typeof config?.mode === 'string' ? config.mode.toUpperCase() : ''
-    const environment = mode === 'PRODUCTION' ? 'LIVE'
-      : mode === 'SANDBOX' ? 'SANDBOX'
-        : mode === 'MOCK' ? 'MOCK'
-          : null
-    if (!environment) throw new Error('服务器未返回有效的 Tastytrade 运行模式')
+    if (!Array.isArray(config?.availableAccountEnvironments)) {
+      throw new Error('服务器未返回可用的 Tastytrade 账户环境')
+    }
+    const availableEnvironments = ['MOCK', 'SANDBOX', 'LIVE']
+      .filter(environment => config.availableAccountEnvironments.includes(environment))
+    if (availableEnvironments.length === 0) {
+      throw new Error('服务器未返回有效的 Tastytrade 账户环境')
+    }
     if (requestId === brokerEnvironmentLoadSequence) {
-      tastytradeEnvironment.value = environment
-      if (resetEnvironment) form.value.apiEnvironment = environment
+      tastytradeEnvironments.value = availableEnvironments
+      if (resetEnvironment) {
+        form.value.apiEnvironment = availableEnvironments.includes('SANDBOX')
+          ? 'SANDBOX'
+          : availableEnvironments.includes('MOCK') ? 'MOCK' : ''
+      }
     }
   } catch (error) {
     if (requestId === brokerEnvironmentLoadSequence) {
+      tastytradeEnvironments.value = []
       brokerEnvironmentError.value =
         `读取 Tastytrade 可用环境失败：${getErrorMessage(error, '请检查券商配置后重试')}`
     }
@@ -306,9 +370,23 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
 }
 
 watch(() => form.value.brokerName, (brokerCode, previousCode) => {
-  if (brokerCode !== previousCode) form.value.devAccountId = null
+  if (brokerCode !== previousCode) {
+    form.value.devAccountId = null
+    form.value.tastytradeClientSecret = ''
+    form.value.tastytradeRefreshToken = ''
+    if (brokerCode.trim().toUpperCase() !== 'TASTYTRADE') {
+      form.value.apiEnvironment = 'MOCK'
+    }
+  }
   void loadDevAccounts()
   void loadTastytradeEnvironment(true)
+})
+
+watch(() => form.value.apiEnvironment, (environment, previousEnvironment) => {
+  if (environment !== previousEnvironment) {
+    form.value.tastytradeClientSecret = ''
+    form.value.tastytradeRefreshToken = ''
+  }
 })
 
 const save = async () => {
@@ -326,12 +404,19 @@ const save = async () => {
     return
   }
   if (isTastytrade.value && (brokerEnvironmentLoading.value
-    || Boolean(brokerEnvironmentError.value) || !tastytradeEnvironment.value)) {
-    ElMessage.warning(brokerEnvironmentError.value || '尚未确认 Tastytrade 当前允许的环境')
+    || Boolean(brokerEnvironmentError.value)
+    || !tastytradeEnvironments.value.includes(form.value.apiEnvironment))) {
+    ElMessage.warning(brokerEnvironmentError.value || '当前 Tastytrade 部署未开放所选环境')
     return
   }
-  if (isTastytrade.value && form.value.apiEnvironment !== tastytradeEnvironment.value) {
-    ElMessage.warning('请选择服务端当前允许的 Tastytrade 环境')
+  if (!form.value.apiEnvironment) {
+    ElMessage.warning('请选择账户 API 环境')
+    return
+  }
+  if (requiresTastytradeCredentials.value
+      && (!form.value.tastytradeClientSecret.trim()
+        || !form.value.tastytradeRefreshToken.trim())) {
+    ElMessage.warning('请填写 Tastytrade Client Secret 和 personal Grant Refresh Token')
     return
   }
 
@@ -349,17 +434,31 @@ const save = async () => {
 
   saving.value = true
   try {
-    await request.post('/admin/broker-accounts', {
+    const payload = {
       ...form.value,
       brokerName,
-      accountNo
+      accountNo,
+      ...(requiresTastytradeCredentials.value
+        ? {
+            tastytradeClientSecret: form.value.tastytradeClientSecret.trim(),
+            tastytradeRefreshToken: form.value.tastytradeRefreshToken.trim()
+          }
+        : {})
+    }
+    await request.post('/admin/broker-accounts', {
+      ...payload
     })
+    form.value.tastytradeClientSecret = ''
+    form.value.tastytradeRefreshToken = ''
     ElMessage.success('券商账户已创建')
     await router.push({ name: 'BrokerAccountList' })
   } catch (error) {
-    ElMessage.warning(
-      `创建请求结果未确认，请先刷新账户列表核对后再提交：${getErrorMessage(error, '请检查账户和券商环境配置')}`
-    )
+    const message = getErrorMessage(error, '请检查账户和券商环境配置')
+    if (isDefinitiveApiError(error)) {
+      ElMessage.error(`创建失败，账户未创建：${message}`)
+    } else {
+      ElMessage.warning(`创建请求结果未确认，请先刷新账户列表核对后再提交：${message}`)
+    }
   } finally {
     saving.value = false
   }

@@ -12,13 +12,13 @@ import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    Optional<User> findByUsername(String username);
+    Optional<User> findByUserId(String userId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select u from User u where u.username = :username")
-    Optional<User> findByUsernameForUpdate(@Param("username") String username);
+    @Query("select u from User u where u.userId = :userId")
+    Optional<User> findByUserIdForUpdate(@Param("userId") String userId);
 
     boolean existsByRole(Role role);
 
-    boolean existsByUsername(String username);
+    boolean existsByUserId(String userId);
 }

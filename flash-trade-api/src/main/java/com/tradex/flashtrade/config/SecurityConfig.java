@@ -6,6 +6,7 @@ import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.logging.TraceIdSupport;
 import com.tradex.flashtrade.security.JwtAuthenticationFilter;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -46,7 +47,9 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:5173}")
     private List<String> allowedOrigins;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, ObjectMapper objectMapper) {
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            @Qualifier("apiObjectMapper") ObjectMapper objectMapper) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.objectMapper = objectMapper;
     }
@@ -77,6 +80,10 @@ public class SecurityConfig {
                     .authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout")
                     .authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/change-password")
+                    .authenticated()
+                .requestMatchers("/api/v1/auth/profile")
+                    .authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/v1/auth/me")
                     .authenticated()
                 .requestMatchers(
@@ -90,6 +97,12 @@ public class SecurityConfig {
                     .hasRole("SUPER_ADMIN")
                 .requestMatchers("/api/v1/admin/companies", "/api/v1/admin/companies/**")
                     .hasAnyRole("ADMIN", "COMPANY_ADMIN", "SUPER_ADMIN")
+                .requestMatchers(
+                    "/api/v1/admin/notifications",
+                    "/api/v1/admin/notifications/**")
+                    .hasAnyRole("ADMIN", "COMPANY_ADMIN", "SUPER_ADMIN")
+                .requestMatchers("/api/v1/notifications/**")
+                    .hasRole("TRADER")
                 .requestMatchers(
                     HttpMethod.GET,
                     "/users",

@@ -16,6 +16,9 @@ public class Trade {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    @Column(name = "broker_account_id")
+    private Long brokerAccountId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "order_id")
     private Order order;
@@ -63,6 +66,9 @@ public class Trade {
 
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }
+
+    public Long getBrokerAccountId() { return brokerAccountId; }
+    public void setBrokerAccountId(Long brokerAccountId) { this.brokerAccountId = brokerAccountId; }
 
     public Order getOrder() { return order; }
     public void setOrder(Order order) { this.order = order; }

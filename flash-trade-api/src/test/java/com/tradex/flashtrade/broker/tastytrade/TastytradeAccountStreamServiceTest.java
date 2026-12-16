@@ -92,7 +92,7 @@ class TastytradeAccountStreamServiceTest {
     }
 
     @Test
-    void configuredAccountNotificationEvictsCacheAndUsesRestSync() throws Exception {
+    void filledOrderNotificationEvictsCacheAndRequestsPositionRefresh() throws Exception {
         BrokerSyncProperties syncProperties = new BrokerSyncProperties();
         AccountMapping mapping = new AccountMapping();
         mapping.setUserId(12L);
@@ -115,19 +115,20 @@ class TastytradeAccountStreamServiceTest {
                 true);
         try {
             service.handleNotification(new ObjectMapper().readTree("""
-                    {"type":"Order","data":{"account-number":"sandbox-account","status":"Filled"}}
+                    {"type":"Order","data":{"account-number":"sandbox-account","status":"Live",
+                      "legs":[{"fills":[{"quantity":1}]}]}}
                     """));
 
             verify(brokerService, timeout(3000))
                     .evictAccountCache("TASTYTRADE", "sandbox-account");
-            verify(brokerSyncService, timeout(3000)).syncAccount(mapping);
+            verify(brokerSyncService, timeout(3000)).requestTastytradePositionRefresh(mapping);
         } finally {
             service.stop();
         }
     }
 
     @Test
-    void boundAccountNotificationUsesDatabaseMapping() throws Exception {
+    void boundFilledOrderNotificationUsesDatabaseMapping() throws Exception {
         BrokerSyncProperties syncProperties = new BrokerSyncProperties();
         syncProperties.setEnabled(true);
         BrokerAccountDto account = new BrokerAccountDto();
@@ -142,10 +143,13 @@ class TastytradeAccountStreamServiceTest {
                 .thenReturn(List.of(account));
         when(accountService.getTastytradeModeForAccount("bound-account"))
                 .thenReturn(BrokerMode.SANDBOX);
+        TastytradeTokenService tokenService = mock(TastytradeTokenService.class);
+        when(tokenService.credentialsMatch(List.of("bound-account"), BrokerMode.SANDBOX))
+                .thenReturn(true);
         BrokerService brokerService = mock(BrokerService.class);
         BrokerSyncService brokerSyncService = mock(BrokerSyncService.class);
         TastytradeAccountStreamService service = new TastytradeAccountStreamService(
-                mock(TastytradeTokenService.class),
+                tokenService,
                 new com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties(),
                 syncProperties,
                 configService,
@@ -162,7 +166,7 @@ class TastytradeAccountStreamServiceTest {
 
             verify(brokerService, timeout(3000))
                     .evictAccountCache("TASTYTRADE", "bound-account");
-            verify(brokerSyncService, timeout(3000)).syncAccount(
+            verify(brokerSyncService, timeout(3000)).requestTastytradePositionRefresh(
                     org.mockito.ArgumentMatchers.argThat(mapping ->
                             mapping.getUserId().equals(12L)
                                     && mapping.getBrokerAccountId().equals(101L)));

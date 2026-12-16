@@ -271,6 +271,8 @@ GET /api/orders
         "quantity": 100,
         "price": 150.00,
         "status": "FILLED",
+        "failureReason": null,
+        "failureReasonDetail": null,
         "createdAt": "2026-03-28T09:00:00Z",
         "filledAt": "2026-03-28T09:01:00Z"
       }
@@ -282,6 +284,22 @@ GET /api/orders
 }
 ```
 
+订单被拒绝时，`failureReason` 提供系统归一化后的原因代码，`failureReasonDetail` 提供可直接展示给用户的说明；其他状态或无法确定原因时可为空。客户端显示说明，不直接显示代码或券商原始错误。
+
+| `failureReason` | `failureReasonDetail` |
+|---|---|
+| `MARKET_CLOSED_OPENING_MARKET_ORDER` | 美股开盘期间才能提交开仓市价单 |
+| `INSUFFICIENT_BUYING_POWER` | 账户购买力不足，请减少订单数量 |
+| `REQUEST_RATE_LIMITED` | 请求太频繁，请稍后再试 |
+| `BROKER_CONNECTION_FAILED` | 无法连接券商，请稍后重试 |
+| `BROKER_UNAVAILABLE` | 券商服务暂时不可用，请稍后重试 |
+| `ACCOUNT_RISK_BLOCKED` | 账户当前不可交易，请联系管理员 |
+| `ACCOUNT_OPERATION_IN_PROGRESS` | 账户正在执行其他交易操作，请稍后重试 |
+| `ORDER_RECORD_UNAVAILABLE` | 订单暂时无法保存，请稍后重试 |
+| `ORDER_CHECK_FAILED` | 下单前检查未通过，请检查订单信息和账户权限 |
+| `INVALID_ORDER` | 订单信息无效，请检查后重试 |
+| `BROKER_REJECTED` | 券商未接受此订单，请检查订单信息或账户权限 |
+
 ---
 
 ## 4. WebSocket 接口（Phase 4 ✅ 已实装）
@@ -292,7 +310,13 @@ GET /api/orders
 ws://localhost:8080/ws
 ```
 
-使用 STOMP + SockJS 连接（`@EnableWebSocketMessageBroker`）。
+`/ws` 提供 STOMP + SockJS 连接。原生 WebSocket STOMP 客户端（包括 Flutter 桌面端）使用：
+
+```
+ws://localhost:8080/ws/native
+```
+
+两种连接均要求 STOMP `CONNECT` 帧携带 `Authorization:Bearer <access-token>`；连接成功后再订阅获准的 Topic。
 
 ### 4.2 订阅持仓更新
 
@@ -319,6 +343,16 @@ ws://localhost:8080/ws
   "timestamp": "2026-03-28T10:00:00Z"
 }
 ```
+
+### 4.3 订阅实时行情
+
+原生 WebSocket 或 SockJS 客户端连接成功后，可订阅单只股票行情：
+
+```
+/topic/market/{symbol}
+```
+
+例如 `/topic/market/AAPL`。客户端断线重连后应重新发送订阅帧。
 
 ---
 

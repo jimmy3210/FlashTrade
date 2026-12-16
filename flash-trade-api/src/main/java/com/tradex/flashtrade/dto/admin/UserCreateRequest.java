@@ -9,6 +9,11 @@ import jakarta.validation.constraints.Size;
 @Schema(description = "创建 / 更新用户请求")
 public class UserCreateRequest {
 
+    @Schema(description = "登录 ID")
+    @NotBlank
+    @Size(max = 50, message = "登录 ID 最多 50 个字符")
+    private String userId;
+
     @Schema(description = "用户名")
     @NotBlank
     @Size(max = 50, message = "用户名最多 50 个字符")
@@ -28,6 +33,9 @@ public class UserCreateRequest {
     @Schema(description = "密码（新建必填，编辑时若不修改可留空）")
     @Size(min = 6, max = 100, message = "密码长度须在 6~100 字符之间")
     private String password;
+
+    public String getUserId() { return userId; }
+    public void setUserId(String userId) { this.userId = userId; }
 
     public String getUsername() { return username; }
     public void setUsername(String username) { this.username = username; }

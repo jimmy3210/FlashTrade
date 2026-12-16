@@ -6,7 +6,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -14,12 +13,14 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.tradex.flashtrade.mock.service.BrokerMockService;
 import com.tradex.flashtrade.mock.service.DefaultMockStrategy;
 import com.tradex.flashtrade.mock.service.EtradeMockStrategy;
 import com.tradex.flashtrade.mock.service.MockOrderRequestValidator;
+import com.tradex.flashtrade.mock.service.MockAccountStateStore;
 import com.tradex.flashtrade.mock.service.SchwabMockStrategy;
 import com.tradex.flashtrade.mock.service.TastytradeMockStrategy;
 import com.tradex.flashtrade.mock.service.TastyworksMockStrategy;
@@ -36,24 +37,28 @@ class MockBrokerControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @MockitoBean
+    private MockAccountStateStore stateStore;
+
     @Test
-    void positionsEndpointReturnsDemoData() throws Exception {
-        mockMvc.perform(get("/mock/accounts/demo-001/positions"))
+    void positionsEndpointStartsEmpty() throws Exception {
+        mockMvc.perform(get("/mock/accounts/empty-account/positions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].symbol").value("XYZ"));
+                .andExpect(jsonPath("$.length()").value(0));
+        mockMvc.perform(get("/mock/accounts/empty-account/orders"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
-    void brokerSpecificRoutesReturnDifferentDemoData() throws Exception {
-        mockMvc.perform(get("/mock/etrade/accounts/demo-001/positions"))
+    void brokerSpecificPositionEndpointsStartEmpty() throws Exception {
+        mockMvc.perform(get("/mock/etrade/accounts/etrade-empty/positions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].symbol").value("AAPL"))
-                .andExpect(jsonPath("$[1].symbol").value("AMZN"));
+                .andExpect(jsonPath("$.length()").value(0));
 
-        mockMvc.perform(get("/mock/schwab/accounts/demo-001/positions"))
+        mockMvc.perform(get("/mock/schwab/accounts/schwab-empty/positions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].symbol").value("MSFT"))
-                .andExpect(jsonPath("$[1].symbol").value("NVDA"));
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
@@ -64,25 +69,64 @@ class MockBrokerControllerTest {
     }
 
     @Test
-    void placeOrderEndpointReturnsPendingOrder() throws Exception {
+    void placeOrderEndpointReturnsFilledOrPartiallyFilledOrder() throws Exception {
+        String accountId = "client-operation-account";
         String payload = "{\"symbol\":\"AAPL\",\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"quantity\":10,\"limitPrice\":185.25}";
 
-        mockMvc.perform(post("/mock/accounts/demo-001/orders")
+        MvcResult result = mockMvc.perform(post("/mock/accounts/{accountId}/orders", accountId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PENDING"));
+                .andReturn();
+        var order = objectMapper.readTree(result.getResponse().getContentAsString());
+        org.assertj.core.api.Assertions.assertThat(order.path("status").asText())
+                .isIn("FILLED", "PARTIALLY_FILLED");
+        org.assertj.core.api.Assertions.assertThat(order.path("filledQuantity").asInt())
+                .isBetween(1, order.path("quantity").asInt());
+        mockMvc.perform(get("/mock/accounts/{accountId}/positions", accountId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].symbol").value("AAPL"))
+                .andExpect(jsonPath("$[0].quantity").value(order.path("filledQuantity").asInt()));
     }
 
     @Test
-    void businessRejectionScenarioReturnsRejectedOrderWithoutExternalId() throws Exception {
+    void businessRejectionScenarioReturnsExplicitNotAcceptedError() throws Exception {
         mockMvc.perform(post("/mock/tastytrade/accounts/demo-001/orders")
                         .header("X-Mock-Scenario", "BUSINESS_REJECTED")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validLimitOrder()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("REJECTED"))
-                .andExpect(jsonPath("$.id").value(Matchers.nullValue()));
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("MOCK_ORDER_REJECTED"))
+                .andExpect(jsonPath("$.data.requestAccepted").value(false));
+    }
+
+    @Test
+    void failSymbolRotatesThroughErrorResponses() throws Exception {
+        String payload = "{\"symbol\":\"fAiL-test\",\"side\":\"BUY\",\"orderType\":\"MARKET\",\"quantity\":10,\"marketExecutionPrice\":100}";
+        int[] statuses = {422, 429, 400, 504};
+        String[] codes = {
+                "MOCK_ORDER_REJECTED", "MOCK_RATE_LIMITED",
+                "MOCK_INVALID_SYMBOL", "MOCK_OUTCOME_UNKNOWN"
+        };
+
+        for (int index = 0; index < statuses.length; index++) {
+            var result = mockMvc.perform(post("/mock/tastytrade/accounts/fail-demo/orders")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().is(statuses[index]))
+                    .andExpect(jsonPath("$.code").value(codes[index]))
+                    .andReturn();
+            var body = objectMapper.readTree(result.getResponse().getContentAsString());
+            if (index < 3) {
+                org.assertj.core.api.Assertions.assertThat(body.path("data").path("requestAccepted").asBoolean())
+                        .isFalse();
+            } else {
+                org.assertj.core.api.Assertions.assertThat(body.path("data").path("outcomeUnknown").asBoolean())
+                        .isTrue();
+                org.assertj.core.api.Assertions.assertThat(body.path("data").path("retryable").asBoolean())
+                        .isFalse();
+            }
+        }
     }
 
     @Test
@@ -129,7 +173,9 @@ class MockBrokerControllerTest {
                         .content(payload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.quantity").value(1))
-                .andExpect(jsonPath("$.limitPrice").value(0.01));
+                .andExpect(jsonPath("$.limitPrice").value(0.01))
+                .andExpect(jsonPath("$.status").value("FILLED"))
+                .andExpect(jsonPath("$.filledQuantity").value(1));
     }
 
     @Test
@@ -182,7 +228,11 @@ class MockBrokerControllerTest {
 
     @Test
     void sharedOrderCancellationUsesTheSelectedBrokerStrategy() throws Exception {
-        mockMvc.perform(post("/mock/schwab/accounts/demo-001/orders/schwab-ord-001/cancel"))
+        String accountId = "schwab-cancel-account";
+        String orderId = placePartiallyFilledOrder("schwab", accountId);
+
+        mockMvc.perform(post("/mock/schwab/accounts/{accountId}/orders/{orderId}/cancel",
+                        accountId, orderId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.broker").value("SCHWAB"))
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
@@ -190,32 +240,29 @@ class MockBrokerControllerTest {
 
     @Test
     void mockOrderLifecycleSupportsPreviewPlaceStatusReplaceAndCancel() throws Exception {
-        mockMvc.perform(post("/mock/tastytrade/accounts/demo-001/orders/preview")
+        String accountId = "tastytrade-lifecycle-account";
+        mockMvc.perform(post("/mock/tastytrade/accounts/{accountId}/orders/preview", accountId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validLimitOrder()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.valid").value(true));
 
-        MvcResult placed = mockMvc.perform(post("/mock/tastytrade/accounts/demo-001/orders")
+        String orderId = placePartiallyFilledOrder("tastytrade", accountId);
+
+        mockMvc.perform(get("/mock/tastytrade/accounts/{accountId}/orders/{orderId}",
+                        accountId, orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PARTIALLY_FILLED"));
+
+        mockMvc.perform(put("/mock/tastytrade/accounts/{accountId}/orders/{orderId}",
+                        accountId, orderId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(validLimitOrder()))
+                        .content("{\"symbol\":\"AAPL\",\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"quantity\":30,\"limitPrice\":190.00}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PENDING"))
-                .andReturn();
-        String orderId = objectMapper.readTree(placed.getResponse().getContentAsString())
-                .get("id").asText();
+                .andExpect(jsonPath("$.quantity").value(30));
 
-        mockMvc.perform(get("/mock/tastytrade/accounts/demo-001/orders/{orderId}", orderId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PENDING"));
-
-        mockMvc.perform(put("/mock/tastytrade/accounts/demo-001/orders/{orderId}", orderId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"symbol\":\"AAPL\",\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"quantity\":4,\"limitPrice\":190.00}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.quantity").value(4));
-
-        mockMvc.perform(post("/mock/tastytrade/accounts/demo-001/orders/{orderId}/cancel", orderId))
+        mockMvc.perform(post("/mock/tastytrade/accounts/{accountId}/orders/{orderId}/cancel",
+                        accountId, orderId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
     }
@@ -273,5 +320,21 @@ class MockBrokerControllerTest {
 
     private String validLimitOrder() {
         return "{\"symbol\":\"AAPL\",\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"quantity\":10,\"limitPrice\":185.25}";
+    }
+
+    private String placePartiallyFilledOrder(String broker, String accountId) throws Exception {
+        for (int attempt = 0; attempt < 32; attempt++) {
+            MvcResult result = mockMvc.perform(post(
+                            "/mock/{broker}/accounts/{accountId}/orders", broker, accountId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validLimitOrder()))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            var order = objectMapper.readTree(result.getResponse().getContentAsString());
+            if ("PARTIALLY_FILLED".equals(order.path("status").asText())) {
+                return order.path("id").asText();
+            }
+        }
+        throw new AssertionError("Expected a client-created partially filled order");
     }
 }

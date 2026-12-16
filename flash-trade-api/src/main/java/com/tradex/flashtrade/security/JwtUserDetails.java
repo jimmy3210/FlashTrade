@@ -21,7 +21,9 @@ public class JwtUserDetails implements UserDetails {
     
     private Long id;
     private String username;
+    private String displayName;
     private String password;
+    private int authVersion;
     private String role;
     private String identityType;
     private Collection<? extends GrantedAuthority> authorities;

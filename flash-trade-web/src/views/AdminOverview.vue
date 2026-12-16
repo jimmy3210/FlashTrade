@@ -72,7 +72,7 @@ interface BrokerAccount {
 }
 
 interface AdminPositionRecord {
-  has_position: boolean
+  hasPosition: boolean
 }
 
 interface OrderPage {
@@ -126,11 +126,11 @@ const metricLoaders: Record<MetricKey, () => Promise<number>> = {
       if (!Array.isArray(rows)) throw new Error('服务器返回的持仓分组格式无效')
       rows.forEach(row => {
         if (!row || typeof row !== 'object'
-            || typeof row.has_position !== 'boolean') {
+            || typeof row.hasPosition !== 'boolean') {
           throw new Error('服务器返回的持仓记录格式无效')
         }
       })
-      return total + rows.filter(row => row.has_position).length
+      return total + rows.filter(row => row.hasPosition).length
     }, 0)
   },
   pendingOrders: async () => {

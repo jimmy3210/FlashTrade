@@ -7,6 +7,7 @@ import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.exception.GlobalExceptionHandler;
 import com.tradex.flashtrade.config.SecurityConfig;
+import com.tradex.flashtrade.config.ApiJsonConfig;
 import com.tradex.flashtrade.security.JwtTokenProvider;
 import com.tradex.flashtrade.security.UserDetailsServiceImpl;
 import com.tradex.flashtrade.service.PositionAggregatorService;
@@ -39,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     value = PortfolioController.class,
     excludeAutoConfiguration = {SecurityAutoConfiguration.class, SecurityFilterAutoConfiguration.class}
 )
-@Import({GlobalExceptionHandler.class, SecurityConfig.class})
+@Import({GlobalExceptionHandler.class, ApiJsonConfig.class, SecurityConfig.class})
 @WithMockUser(username = "trader01")
 class PortfolioControllerTest {
 
@@ -159,8 +160,21 @@ class PortfolioControllerTest {
 
         mockMvc.perform(get("/api/v1/portfolio/sync-status"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.brokerName").value("TASTYTRADE"))
+                .andExpect(jsonPath("$.data.broker_name").value("TASTYTRADE"))
                 .andExpect(jsonPath("$.data.orders.status").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.positions.status").value("RUNNING"));
+    }
+
+    @Test
+    @DisplayName("GET /api/portfolio/asset-view - 未绑定券商账户时返回空数组")
+    void getAssetView_withoutBoundAccountReturnsEmptyList() throws Exception {
+        when(portfolioSnapshotService.hasCurrentBoundAccount(anyString())).thenReturn(false);
+
+        mockMvc.perform(get("/api/v1/portfolio/asset-view"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        verifyNoInteractions(positionAggregatorService, tradeExecutionService);
     }
 }

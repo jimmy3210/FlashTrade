@@ -61,6 +61,7 @@ class AdminCloseAllPositionsServiceTest {
                 authService);
         targetUser = new User();
         targetUser.setId(TARGET_USER_ID);
+        targetUser.setUserId("trader-23");
         targetUser.setUsername("trader-23");
         targetUser.setCompanyId(COMPANY_ID);
         targetUser.setEnabled(true);

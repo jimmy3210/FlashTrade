@@ -24,6 +24,21 @@ class PositionResponse {
     return costBasis == 0 ? 0 : unrealizedPnl / costBasis;
   }
 
+  PositionResponse markToMarket(double? latestPrice) {
+    if (!_isValidMarketPrice(latestPrice)) return this;
+    final price = latestPrice!;
+    return PositionResponse(
+      symbol: symbol,
+      quantity: quantity,
+      averageCost: averageCost,
+      currentPrice: price,
+      marketValue: price * quantity,
+      unrealizedPnl: (price - averageCost) * quantity,
+      brokerName: brokerName,
+      updatedAt: updatedAt,
+    );
+  }
+
   factory PositionResponse.fromJson(Map<String, dynamic> json) =>
       PositionResponse(
         symbol: json['symbol'] as String,
@@ -114,6 +129,26 @@ class AssetViewResponse {
   double get unrealizedPnlRate =>
       costValue == 0 ? 0 : unrealizedPnl / costValue;
 
+  AssetViewResponse markToMarket(double? latestPrice) {
+    if (!_isValidMarketPrice(latestPrice)) return this;
+    final price = latestPrice!;
+    final cost =
+        averageCost ?? (quantity == 0 ? 0 : costValue / quantity.abs());
+    final markedUnrealizedPnl = (price - cost) * quantity;
+    return AssetViewResponse(
+      symbol: symbol,
+      marketValue: price * quantity,
+      unrealizedPnl: markedUnrealizedPnl,
+      currentPrice: price,
+      quantity: quantity,
+      costValue: costValue,
+      averageCost: averageCost,
+      realizedPnl: realizedPnl,
+      totalPnl: (realizedPnl ?? 0) + markedUnrealizedPnl,
+      totalQuantity: totalQuantity,
+    );
+  }
+
   factory AssetViewResponse.fromJson(Map<String, dynamic> json) {
     return AssetViewResponse(
       symbol: json['symbol'] as String,
@@ -137,6 +172,9 @@ double _requiredNumber(Map<String, dynamic> json, String key) {
   }
   return value.toDouble();
 }
+
+bool _isValidMarketPrice(double? price) =>
+    price != null && price.isFinite && price > 0;
 
 double _optionalNumber(Map<String, dynamic> json, String key) {
   final value = json[key];

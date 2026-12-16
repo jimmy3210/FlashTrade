@@ -104,25 +104,84 @@
               :disabled="brokerEnvironmentLoading || Boolean(brokerEnvironmentError)"
             >
               <el-option
-                v-if="isTastytrade && tastytradeEnvironment === 'MOCK'"
+                v-if="isTastytrade && tastytradeEnvironments.includes('MOCK')"
                 label="MOCK（本地测试桩）"
                 value="MOCK"
               />
               <el-option
-                v-if="!isTastytrade || tastytradeEnvironment === 'SANDBOX'"
+                v-if="isTastytrade && tastytradeEnvironments.includes('SANDBOX')"
                 label="SANDBOX（券商测试环境）"
                 value="SANDBOX"
               />
               <el-option
-                v-if="!isTastytrade || tastytradeEnvironment === 'LIVE'"
+                v-if="isTastytrade && tastytradeEnvironments.includes('LIVE')"
                 label="LIVE（真实券商）"
                 value="LIVE"
+              />
+              <el-option
+                v-if="isTastytrade && brokerEnvironmentMismatch"
+                :label="`${form.apiEnvironment}（当前部署不可用）`"
+                :value="form.apiEnvironment"
+                disabled
+              />
+              <el-option
+                v-if="!isTastytrade"
+                label="MOCK（本地测试桩；其他券商外部环境待接入）"
+                value="MOCK"
+              />
+              <el-option
+                v-if="!isTastytrade && form.apiEnvironment !== 'MOCK'"
+                :label="`${form.apiEnvironment}（尚未接入；请选择 MOCK）`"
+                :value="form.apiEnvironment"
+                disabled
               />
             </el-select>
           </el-form-item>
           <el-alert
-            v-if="brokerEnvironmentMismatch"
-            :title="`当前部署允许 ${tastytradeEnvironment} 环境，账户记录为 ${form.apiEnvironment}。请选择当前允许的环境后再保存。`"
+            v-if="!isTastytrade"
+            title="其他券商的账户级 Sandbox/Live 环境尚未接入；当前只能使用 MOCK。旧账户若仍显示外部环境，请先改为 MOCK 后保存。"
+            type="warning"
+            show-icon
+            :closable="false"
+            class="environment-notice"
+          />
+          <template v-if="requiresTastytradeCredentials">
+            <el-alert
+              title="Refresh Token 是 Tastytrade personal Grant 签发的授权凭证，不是登录密码。当前需先在 Tastytrade 创建 Grant 并粘贴到此处；FlashTrade 暂无自动授权页面。系统用它自动换取短期 Access Token。留空表示保留当前环境凭证；更换环境或更新凭证时，请同时填写两项。"
+              type="info"
+              show-icon
+              :closable="false"
+              class="environment-notice"
+            />
+            <el-form-item label="Client Secret">
+              <el-input
+                v-model="form.tastytradeClientSecret"
+                type="password"
+                show-password
+                autocomplete="new-password"
+              />
+            </el-form-item>
+            <el-form-item label="Refresh Token">
+              <el-input
+                v-model="form.tastytradeRefreshToken"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                placeholder="粘贴 Tastytrade personal Grant 提供的 Refresh Token"
+              />
+            </el-form-item>
+          </template>
+          <el-alert
+            v-if="isTastytrade && brokerEnvironmentMismatch"
+            :title="`当前部署开放的环境：${tastytradeEnvironments.join('、') || '无'}；账户当前环境：${form.apiEnvironment}。请选择已开放环境后再保存。`"
+            type="warning"
+            show-icon
+            :closable="false"
+            class="environment-notice"
+          />
+          <el-alert
+            v-else-if="!isTastytrade && brokerEnvironmentMismatch"
+            title="该券商的账户级外部环境尚未接入。请选择 MOCK 后再保存。"
             type="warning"
             show-icon
             :closable="false"
@@ -174,7 +233,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getErrorMessage } from '@/utils/errorMessage'
@@ -205,7 +264,7 @@ interface AccountResponse {
 }
 
 interface BrokerRuntimeConfig {
-  mode: string
+  availableAccountEnvironments: string[]
 }
 
 const route = useRoute()
@@ -218,7 +277,7 @@ const devAccountsLoading = ref(false)
 const devAccountLoadError = ref('')
 const brokerEnvironmentError = ref('')
 const brokerEnvironmentLoading = ref(false)
-const tastytradeEnvironment = ref<string | null>(null)
+const tastytradeEnvironments = ref<string[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
@@ -231,14 +290,18 @@ const form = ref({
   accountType: 'CASH',
   status: 'ACTIVE',
   devAccountId: null as number | null,
-  apiEnvironment: 'SANDBOX'
+  apiEnvironment: 'SANDBOX',
+  tastytradeClientSecret: '',
+  tastytradeRefreshToken: ''
 })
 
 const isLive = computed(() => form.value.apiEnvironment === 'LIVE')
 const isTastytrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'TASTYTRADE')
+const requiresTastytradeCredentials = computed(() => isTastytrade.value
+  && ['SANDBOX', 'LIVE'].includes(form.value.apiEnvironment))
 const brokerEnvironmentMismatch = computed(() => isTastytrade.value
-  && tastytradeEnvironment.value !== null
-  && form.value.apiEnvironment !== tastytradeEnvironment.value)
+  ? !tastytradeEnvironments.value.includes(form.value.apiEnvironment)
+  : form.value.apiEnvironment !== 'MOCK')
 const maskedAccountNo = computed(() => {
   const accountNo = form.value.accountNo
   return accountNo.length <= 4 ? '••••' : `${'•'.repeat(Math.min(accountNo.length - 4, 8))}${accountNo.slice(-4)}`
@@ -274,7 +337,9 @@ const loadData = async () => {
       accountType: account.accountType || 'CASH',
       status: account.status || 'ACTIVE',
       devAccountId: account.devAccountId,
-      apiEnvironment: account.apiEnvironment || 'SANDBOX'
+      apiEnvironment: account.apiEnvironment || 'SANDBOX',
+      tastytradeClientSecret: '',
+      tastytradeRefreshToken: ''
     }
     originalApiEnvironment.value = form.value.apiEnvironment
     await Promise.all([loadDevAccounts(), loadTastytradeEnvironment(false)])
@@ -314,7 +379,7 @@ const loadDevAccounts = async () => {
 const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
   const requestId = ++brokerEnvironmentLoadSequence
   brokerEnvironmentError.value = ''
-  tastytradeEnvironment.value = null
+  tastytradeEnvironments.value = []
   if (!isTastytrade.value) {
     brokerEnvironmentLoading.value = false
     return
@@ -323,18 +388,25 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
   brokerEnvironmentLoading.value = true
   try {
     const config = await request.get<BrokerRuntimeConfig>('/admin/brokers/configs/TASTYTRADE')
-    const mode = typeof config?.mode === 'string' ? config.mode.toUpperCase() : ''
-    const environment = mode === 'PRODUCTION' ? 'LIVE'
-      : mode === 'SANDBOX' ? 'SANDBOX'
-        : mode === 'MOCK' ? 'MOCK'
-          : null
-    if (!environment) throw new Error('服务器未返回有效的 Tastytrade 运行模式')
+    if (!Array.isArray(config?.availableAccountEnvironments)) {
+      throw new Error('服务器未返回可用的 Tastytrade 账户环境')
+    }
+    const availableEnvironments = ['MOCK', 'SANDBOX', 'LIVE']
+      .filter(environment => config.availableAccountEnvironments.includes(environment))
+    if (availableEnvironments.length === 0) {
+      throw new Error('服务器未返回可用的 Tastytrade 账户环境')
+    }
     if (requestId === brokerEnvironmentLoadSequence) {
-      tastytradeEnvironment.value = environment
-      if (resetEnvironment) form.value.apiEnvironment = environment
+      tastytradeEnvironments.value = availableEnvironments
+      if (resetEnvironment) {
+        form.value.apiEnvironment = availableEnvironments.includes('MOCK')
+          ? 'MOCK'
+          : availableEnvironments.includes('SANDBOX') ? 'SANDBOX' : ''
+      }
     }
   } catch (error) {
     if (requestId === brokerEnvironmentLoadSequence) {
+      tastytradeEnvironments.value = []
       brokerEnvironmentError.value =
         `读取 Tastytrade 可用环境失败：${getErrorMessage(error, '请检查券商配置后重试')}`
     }
@@ -345,9 +417,19 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
 
 const handleBrokerChange = () => {
   form.value.devAccountId = null
+  form.value.tastytradeClientSecret = ''
+  form.value.tastytradeRefreshToken = ''
+  if (!isTastytrade.value) form.value.apiEnvironment = 'MOCK'
   void loadDevAccounts()
   void loadTastytradeEnvironment(true)
 }
+
+watch(() => form.value.apiEnvironment, (environment, previousEnvironment) => {
+  if (environment !== previousEnvironment) {
+    form.value.tastytradeClientSecret = ''
+    form.value.tastytradeRefreshToken = ''
+  }
+})
 
 const save = async () => {
   if (saving.value) return
@@ -362,12 +444,19 @@ const save = async () => {
     return
   }
   if (isTastytrade.value && (brokerEnvironmentLoading.value
-    || Boolean(brokerEnvironmentError.value) || !tastytradeEnvironment.value)) {
-    ElMessage.warning(brokerEnvironmentError.value || '尚未确认 Tastytrade 当前允许的环境')
+    || Boolean(brokerEnvironmentError.value) || brokerEnvironmentMismatch.value)) {
+    ElMessage.warning(brokerEnvironmentError.value || '请选择当前部署已开放的 Tastytrade 环境')
     return
   }
-  if (brokerEnvironmentMismatch.value) {
-    ElMessage.warning('请选择服务端当前允许的 Tastytrade 环境')
+  const clientSecret = form.value.tastytradeClientSecret.trim()
+  const refreshToken = form.value.tastytradeRefreshToken.trim()
+  const hasClientSecret = Boolean(clientSecret)
+  const hasRefreshToken = Boolean(refreshToken)
+  const environmentChanged = form.value.apiEnvironment !== originalApiEnvironment.value
+  if (requiresTastytradeCredentials.value
+      && (hasClientSecret !== hasRefreshToken
+        || (environmentChanged && (!hasClientSecret || !hasRefreshToken)))) {
+    ElMessage.warning('请同时填写 Client Secret 和 personal Grant Refresh Token；切换环境时不可留空')
     return
   }
 
@@ -385,12 +474,23 @@ const save = async () => {
 
   saving.value = true
   try {
-    await request.put(`/admin/broker-accounts/${id}`, {
+    const payload = {
       ...form.value,
       companyId: accountCompanyId.value,
       brokerName,
-      apiEnvironment: form.value.apiEnvironment
+      apiEnvironment: form.value.apiEnvironment,
+      ...(hasClientSecret && hasRefreshToken
+        ? {
+            tastytradeClientSecret: clientSecret,
+            tastytradeRefreshToken: refreshToken
+          }
+        : {})
+    }
+    await request.put(`/admin/broker-accounts/${id}`, {
+      ...payload
     })
+    form.value.tastytradeClientSecret = ''
+    form.value.tastytradeRefreshToken = ''
     ElMessage.success('券商账户已更新')
     await router.push({ name: 'BrokerAccountList' })
   } catch (error) {

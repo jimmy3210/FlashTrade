@@ -1,7 +1,7 @@
 package com.tradex.flashtrade.service;
 
-import com.tradex.flashtrade.dto.auth.LoginRequest;
 import com.tradex.flashtrade.dto.auth.LoginResponse;
+import com.tradex.flashtrade.dto.auth.TraderLoginRequest;
 import com.tradex.flashtrade.entity.Role;
 import com.tradex.flashtrade.entity.User;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -17,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -43,6 +44,7 @@ class AuthServiceTest {
     @Mock private PasswordEncoder         passwordEncoder;
     @Mock private RedisTemplate<String, String> redisTemplate;
     @Mock private ValueOperations<String, String> valueOperations;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private AuthService authService;
@@ -53,6 +55,7 @@ class AuthServiceTest {
     void setUp() {
         testUser = new User();
         testUser.setId(1L);
+        testUser.setUserId("trader01");
         testUser.setUsername("trader01");
         testUser.setPasswordHash("$2a$10$hashed");
         testUser.setRole(Role.ROLE_TRADER);
@@ -66,12 +69,14 @@ class AuthServiceTest {
     @Test
     @DisplayName("登录成功：返回 Access Token + Refresh Token")
     void login_success() {
-        LoginRequest request = new LoginRequest("trader01", "password123");
+        TraderLoginRequest request = new TraderLoginRequest("trader01", "password123");
 
-        when(userRepository.findByUsername("trader01")).thenReturn(Optional.of(testUser));
+        when(userRepository.findByUserId("trader01")).thenReturn(Optional.of(testUser));
         when(passwordEncoder.matches("password123", "$2a$10$hashed")).thenReturn(true);
-        when(jwtTokenProvider.generateAccessToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("access-token");
-        when(jwtTokenProvider.generateRefreshToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("refresh-token");
+        when(jwtTokenProvider.generateAccessToken(
+                "trader01", JwtTokenProvider.TRADER_AUDIENCE, 0)).thenReturn("access-token");
+        when(jwtTokenProvider.generateRefreshToken(
+                "trader01", JwtTokenProvider.TRADER_AUDIENCE, 0)).thenReturn("refresh-token");
         when(jwtTokenProvider.getExpirationMs()).thenReturn(3_600_000L);
 
         LoginResponse response = authService.login(request, "127.0.0.1");
@@ -85,8 +90,8 @@ class AuthServiceTest {
     @Test
     @DisplayName("登录失败：凭证错误时抛出 INVALID_CREDENTIALS")
     void login_invalidCredentials() {
-        LoginRequest request = new LoginRequest("trader01", "wrong-pw");
-        when(userRepository.findByUsername("trader01")).thenReturn(Optional.of(testUser));
+        TraderLoginRequest request = new TraderLoginRequest("trader01", "wrong-pw");
+        when(userRepository.findByUserId("trader01")).thenReturn(Optional.of(testUser));
         when(passwordEncoder.matches("wrong-pw", "$2a$10$hashed")).thenReturn(false);
 
         assertThatThrownBy(() -> authService.login(request, "127.0.0.1"))
@@ -94,6 +99,80 @@ class AuthServiceTest {
                 .satisfies(e ->
                     assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(ErrorCode.INVALID_CREDENTIALS));
+    }
+
+    @Test
+    @DisplayName("修改密码成功：更新哈希和会话版本，并签发新令牌")
+    void changePassword_success() {
+        when(userRepository.findByUserIdForUpdate("trader01"))
+                .thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("current-password", "$2a$10$hashed")).thenReturn(true);
+        when(passwordEncoder.matches("new-password", "$2a$10$hashed")).thenReturn(false);
+        when(passwordEncoder.encode("new-password")).thenReturn("new-hash");
+        when(jwtTokenProvider.generateAccessToken(
+                "trader01", JwtTokenProvider.TRADER_AUDIENCE, 1)).thenReturn("new-access");
+        when(jwtTokenProvider.generateRefreshToken(
+                "trader01", JwtTokenProvider.TRADER_AUDIENCE, 1)).thenReturn("new-refresh");
+        when(jwtTokenProvider.getExpirationMs()).thenReturn(3_600_000L);
+
+        LoginResponse response = authService.changePassword(
+                "trader01", 0, "current-password", "new-password", "127.0.0.1");
+
+        assertThat(testUser.getPasswordHash()).isEqualTo("new-hash");
+        assertThat(testUser.getAuthVersion()).isEqualTo(1);
+        assertThat(response.getAccessToken()).isEqualTo("new-access");
+        assertThat(response.getRefreshToken()).isEqualTo("new-refresh");
+        verify(userRepository).saveAndFlush(testUser);
+        verify(loginRateLimiter).resetOnSuccess("127.0.0.1", "trader01");
+        verify(eventPublisher).publishEvent(new TraderPasswordChangedEvent("trader01"));
+    }
+
+    @Test
+    @DisplayName("修改密码失败：当前密码错误时不更新用户")
+    void changePassword_wrongCurrentPassword() {
+        when(userRepository.findByUserIdForUpdate("trader01"))
+                .thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("wrong-password", "$2a$10$hashed")).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.changePassword(
+                "trader01", 0, "wrong-password", "new-password", "127.0.0.1"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.CURRENT_PASSWORD_INVALID));
+
+        verify(loginRateLimiter).recordFailure("127.0.0.1", "trader01");
+        verify(userRepository, never()).saveAndFlush(any());
+        assertThat(testUser.getPasswordHash()).isEqualTo("$2a$10$hashed");
+    }
+
+    @Test
+    @DisplayName("修改密码失败：拒绝与当前密码相同的新密码")
+    void changePassword_samePassword() {
+        when(userRepository.findByUserIdForUpdate("trader01"))
+                .thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("same-password", "$2a$10$hashed")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.changePassword(
+                "trader01", 0, "same-password", "same-password", "127.0.0.1"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.PASSWORD_UNCHANGED));
+
+        verify(userRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("修改表示名不会更改登录 ID 或密码")
+    void updateDisplayName_keepsLoginIdAndPassword() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(testUser));
+
+        var profile = authService.updateTraderDisplayName(1L, "  Trader Name  ");
+
+        assertThat(profile.userId()).isEqualTo("trader01");
+        assertThat(profile.username()).isEqualTo("Trader Name");
+        assertThat(testUser.getUserId()).isEqualTo("trader01");
+        assertThat(testUser.getPasswordHash()).isEqualTo("$2a$10$hashed");
+        verify(userRepository).saveAndFlush(testUser);
     }
 
     // ============================================================
@@ -112,9 +191,11 @@ class AuthServiceTest {
         when(jwtTokenProvider.getTokenType(rt)).thenReturn("refresh");
         when(tokenBlacklistService.isBlacklisted(rt)).thenReturn(false);
         when(jwtTokenProvider.getUsernameFromToken(rt)).thenReturn("trader01");
-        when(userRepository.findByUsername("trader01")).thenReturn(Optional.of(testUser));
-        when(jwtTokenProvider.generateAccessToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("new-access-token");
-        when(jwtTokenProvider.generateRefreshToken("trader01", JwtTokenProvider.TRADER_AUDIENCE)).thenReturn("new-refresh-token");
+        when(userRepository.findByUserId("trader01")).thenReturn(Optional.of(testUser));
+        when(jwtTokenProvider.generateAccessToken(
+                "trader01", JwtTokenProvider.TRADER_AUDIENCE, 0)).thenReturn("new-access-token");
+        when(jwtTokenProvider.generateRefreshToken(
+                "trader01", JwtTokenProvider.TRADER_AUDIENCE, 0)).thenReturn("new-refresh-token");
         when(jwtTokenProvider.getExpirationMs()).thenReturn(3_600_000L);
         when(jwtTokenProvider.getRefreshExpirationMs()).thenReturn(604_800_000L);
 

@@ -1,0 +1,23 @@
+CREATE TABLE `trades` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `order_id` bigint DEFAULT NULL COMMENT '关联订单（外部导入时可为 NULL）',
+  `user_id` bigint DEFAULT NULL COMMENT '用户ID（由 broker sync 回写）',
+  `account_id` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `symbol` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '证券代码',
+  `side` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'BUY / SELL',
+  `quantity` decimal(15,4) NOT NULL COMMENT '成交数量',
+  `price` decimal(15,4) NOT NULL COMMENT '成交价格',
+  `commission` decimal(10,4) NOT NULL DEFAULT '0.0000' COMMENT '手续费',
+  `broker_name` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '券商标识',
+  `external_trade_id` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '券商侧的成交 ID',
+  `traded_at` datetime(6) NOT NULL COMMENT '成交时间',
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_trades_external` (`external_trade_id`,`broker_name`),
+  KEY `idx_trades_order_id` (`order_id`),
+  KEY `idx_trades_account_traded` (`account_id`,`traded_at`),
+  KEY `idx_trades_user_id` (`user_id`),
+  KEY `idx_trades_sync_cursor` (`user_id`,`account_id`,`broker_name`,`traded_at`),
+  CONSTRAINT `fk_trades_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`),
+  CONSTRAINT `fk_trades_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='成交信息表';

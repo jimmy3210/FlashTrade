@@ -42,7 +42,7 @@ public class OperationLog {
     @Builder.Default
     private String identityType = "UNKNOWN";
     
-    @Column(name = "operator_username", length = 100)
+    @Column(name = "operator_user_name", length = 100)
     private String operatorUsername;
     
     @Column(nullable = false, length = 100)

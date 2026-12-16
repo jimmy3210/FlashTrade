@@ -2,11 +2,9 @@ package com.tradex.flashtrade.broker.etrade;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +15,6 @@ import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
-import com.tradex.flashtrade.broker.dto.BrokerPosition;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
@@ -28,7 +25,7 @@ import com.tradex.flashtrade.service.BrokerConfigService;
 /**
  * E*TRADE 券商客户端实现
  * <p>
- * Mock 模式返回固定演示数据；Real 模式通过 {@link EtradeRestClient} 调用
+ * Mock 模式通过共享 Mock 服务提供请求产生的数据；Real 模式通过 {@link EtradeRestClient} 调用
  * E*TRADE Trader API（OAuth 1.0a）。
  * </p>
  */
@@ -103,88 +100,6 @@ public class EtradeBrokerClient implements BrokerClient {
         }
         log.info("E*TRADE: getTrades accountId={}", accountId);
         return mapper.toTrades(restClient.getTransactions(accountId));
-    }
-
-    // -------------------------------------------------------------------------
-    // Mock 数据生成（开发 / 测试用）
-    // -------------------------------------------------------------------------
-
-    private BrokerPortfolio buildMockPortfolio(String accountId) {
-        List<BrokerPosition> positions = List.of(
-                BrokerPosition.builder()
-                        .symbol("AAPL")
-                        .quantity(BigDecimal.valueOf(80))
-                        .averageCost(BigDecimal.valueOf(155.00))
-                        .currentPrice(BigDecimal.valueOf(178.00))
-                        .marketValue(BigDecimal.valueOf(14240.00))
-                        .unrealizedPnl(BigDecimal.valueOf(1840.00))
-                        .build(),
-                BrokerPosition.builder()
-                        .symbol("AMZN")
-                        .quantity(BigDecimal.valueOf(30))
-                        .averageCost(BigDecimal.valueOf(180.00))
-                        .currentPrice(BigDecimal.valueOf(195.00))
-                        .marketValue(BigDecimal.valueOf(5850.00))
-                        .unrealizedPnl(BigDecimal.valueOf(450.00))
-                        .build()
-        );
-        return BrokerPortfolio.builder()
-                .accountId(accountId)
-                .brokerName(BROKER_NAME)
-                .totalMarketValue(BigDecimal.valueOf(20090.00))
-                .totalUnrealizedPnl(BigDecimal.valueOf(2290.00))
-                .positions(positions)
-                .build();
-    }
-
-    private List<BrokerOrder> buildMockOrders() {
-        return List.of(
-                BrokerOrder.builder()
-                        .externalOrderId("ETRADE-ORD-001")
-                        .symbol("AAPL")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(80))
-                        .price(BigDecimal.valueOf(155.00))
-                        .status("FILLED")
-                        .createdAt(LocalDateTime.now().minusDays(14))
-                        .filledAt(LocalDateTime.now().minusDays(14))
-                        .build(),
-                BrokerOrder.builder()
-                        .externalOrderId("ETRADE-ORD-002")
-                        .symbol("AMZN")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(30))
-                        .price(BigDecimal.valueOf(180.00))
-                        .status("FILLED")
-                        .createdAt(LocalDateTime.now().minusDays(7))
-                        .filledAt(LocalDateTime.now().minusDays(7))
-                        .build()
-        );
-    }
-
-    private List<BrokerTrade> buildMockTrades() {
-        return List.of(
-                BrokerTrade.builder()
-                        .externalTradeId("ETRADE-TRD-001")
-                        .externalOrderId("ETRADE-ORD-001")
-                        .symbol("AAPL")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(80))
-                        .price(BigDecimal.valueOf(155.00))
-                        .commission(BigDecimal.ZERO)
-                        .tradedAt(LocalDateTime.now().minusDays(14))
-                        .build(),
-                BrokerTrade.builder()
-                        .externalTradeId("ETRADE-TRD-002")
-                        .externalOrderId("ETRADE-ORD-002")
-                        .symbol("AMZN")
-                        .side("BUY")
-                        .quantity(BigDecimal.valueOf(30))
-                        .price(BigDecimal.valueOf(180.00))
-                        .commission(BigDecimal.ZERO)
-                        .tradedAt(LocalDateTime.now().minusDays(7))
-                        .build()
-        );
     }
 
     @Override

@@ -273,7 +273,7 @@ public class CompanyService {
         try {
             String username = getCurrentUsername();
             if (username == null) return Optional.empty();
-            Optional<User> u = userRepository.findByUsername(username);
+            Optional<User> u = userRepository.findByUserId(username);
             return u.map(User::getId);
         } catch (Exception e) {
             return Optional.empty();

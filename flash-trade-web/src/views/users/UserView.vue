@@ -41,7 +41,8 @@
             {{ user.deleteFlag === 0 ? '已启用' : '已停用' }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="用户名">{{ user.username }}</el-descriptions-item>
+        <el-descriptions-item label="登录 ID">{{ user.loginId }}</el-descriptions-item>
+        <el-descriptions-item label="表示名">{{ user.username }}</el-descriptions-item>
         <el-descriptions-item label="角色">{{ roleLabel(user.role) }}</el-descriptions-item>
         <el-descriptions-item label="所属公司">
           {{ user.companyName || '未分配' }}
@@ -65,6 +66,7 @@ import { loadIsPlatformAdmin } from '@/utils/adminPermissions'
 
 interface UserAdmin {
   userId: number
+  loginId: string
   username: string
   accountUserId: string | null
   brokerName: string | null
@@ -109,6 +111,7 @@ const loadUser = async () => {
     const result = await request.get<UserAdmin>(`/users/${id}`)
     if (!result
         || result.userId !== id
+        || typeof result.loginId !== 'string'
         || typeof result.username !== 'string'
         || (result.companyId != null
           && (!Number.isSafeInteger(result.companyId) || result.companyId <= 0))

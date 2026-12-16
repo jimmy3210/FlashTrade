@@ -17,7 +17,7 @@
 - 市场数据查询
 - 实时 Streaming（简要说明）
 
-> 官方 API Reference 的 16 个服务、96 个操作摘要见[内部版 1.0 全量摘要](api-reference-v1.0.md)，资料读取日期为 2026-11-23。该摘要不代表 FlashTrade 已实现这些接口；Schema 和环境约束以官方规范为准。
+> 官方 API Reference 的 16 个服务、97 个操作摘要及 FlashTrade 接入核对见[内部版 1.0 全量摘要](api-reference-v1.0.md)，资料读取日期为 2026-12-11。该摘要不代表 FlashTrade 已实现这些接口；Schema 和环境约束以官方规范为准。
 
 FlashTrade 专用的环境开通、Sandbox 验收、Production 部署与回退步骤见 [production-setup.md](production-setup.md)。
 
@@ -1228,6 +1228,7 @@ curl -X GET "https://api.tastyworks.com/market-data/by-type?equity=AAPL,TSLA&cry
 ## 14. 备注
 
 - 由于 tastytrade 官方接口会随时间更新，文档里的字段名称和示例可能与实际环境略有差异。
+- FlashTrade 自选股读取先返回本地最近一次同步快照，再由后台与 Tastytrade 专用自选列表对账；初始列表可能短暂落后，列表项的来源/同步时间用于识别快照状态，后台对账结果会在后续读取中体现。
 - 在生产环境中，建议使用正式 OAuth 应用和受控权限。
 - 实盘交易会涉及实际风险，请务必先在 Sandbox 中测试。
 

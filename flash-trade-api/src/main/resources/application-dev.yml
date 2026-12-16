@@ -40,12 +40,19 @@ spring:
   flyway:
     enabled: true
     encoding: UTF-8
-    locations: classpath:db/migration,classpath:db/seed
-    baseline-on-migrate: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
     validate-on-migrate: true
 
 # JWT 配置（阶段 3 实装时填写实际密钥）
 app:
+  broker:
+    allowed-modes: ${APP_BROKER_ALLOWED_MODES:MOCK,SANDBOX}
+  tastytrade:
+    market-stream:
+      enabled: ${TASTYTRADE_MARKET_STREAM_ENABLED:true}
+    account-stream:
+      enabled: ${TASTYTRADE_ACCOUNT_STREAM_ENABLED:true}
   security:
     web-auth:
       refresh-cookie-secure: false
@@ -72,6 +79,8 @@ app:
   broker-sync:
     enabled: true
     interval-ms: 300000           # 同期間隔（5分）
+    order-poll-interval-ms: ${TASTYTRADE_ORDER_POLL_INTERVAL_MS:5000}
+    position-poll-interval-ms: ${TASTYTRADE_POSITION_POLL_INTERVAL_MS:3000}
     accounts:
       - userId: 1
         brokerName: SCHWAB

@@ -1,7 +1,7 @@
 package com.tradex.flashtrade.service;
 
-import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
 import com.tradex.flashtrade.entity.Stock;
 import com.tradex.flashtrade.entity.Watchlist;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -16,18 +16,18 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class WatchlistServiceTest {
 
     private static final Long USER_ID = 7L;
+    private static final Long MARKET_ACCOUNT_ID = 42L;
     private static final String USERNAME = "trader";
     private static final String BROKER = "TASTYTRADE";
     private static final String ACCOUNT_ID = "mock-account";
@@ -43,84 +43,72 @@ class WatchlistServiceTest {
     @Mock private WatchlistSnapshotService watchlistSnapshotService;
 
     private WatchlistService watchlistService;
+    private final List<Runnable> backgroundTasks = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         watchlistService = new WatchlistService(
                 watchlistRepository, stockRepository, stockService, userLookupService,
-                marketDataService, brokerService, brokerAccountService, watchlistSnapshotService);
+                marketDataService, brokerAccountService, brokerService, watchlistSnapshotService,
+                backgroundTasks::add);
         when(userLookupService.getUserIdByUsername(USERNAME)).thenReturn(USER_ID);
         when(brokerAccountService.getCurrentAccountForUser(USER_ID)).thenReturn(account("ACTIVE"));
     }
 
     @Test
-    void supportedBrokerWatchlistIsReadAndPersistedAsLocalBackup() {
+    void cachedBrokerWatchlistIsReadWithoutCallingBrokerApi() {
         Stock stock = stock("AAPL");
         Watchlist mirroredItem = watchlist("AAPL", BROKER, BACKUP_TIME);
-        when(brokerService.supportsWatchlist(BROKER, ACCOUNT_ID)).thenReturn(true);
-        when(brokerService.getWatchlist(BROKER, ACCOUNT_ID))
-                .thenReturn(List.of(new BrokerWatchlistItem(BROKER, "Main", "AAPL")));
-        when(stockService.validateAndRegister("AAPL")).thenReturn(stock);
         when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
                 .thenReturn(List.of(mirroredItem));
         when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock));
-        when(marketDataService.get("AAPL")).thenReturn(Optional.empty());
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL")).thenReturn(Optional.empty());
 
         var result = watchlistService.getWatchlist(USERNAME);
 
         assertThat(result).extracting("symbol").containsExactly("AAPL");
-        assertThat(result.getFirst().source()).isEqualTo("BROKER");
+        assertThat(result.getFirst().source()).isEqualTo("LOCAL_BACKUP");
         assertThat(result.getFirst().sourceUpdatedAt())
                 .isEqualTo(BACKUP_TIME.toInstant(ZoneOffset.UTC).toEpochMilli());
-        verify(watchlistSnapshotService).replaceBrokerSnapshot(
-                eq(USER_ID), eq(BROKER), eq(List.of("AAPL")), any(LocalDateTime.class));
+        verify(brokerService).supportsWatchlistSync(BROKER, ACCOUNT_ID);
+        verifyNoMoreInteractions(brokerService);
+        verifyNoInteractions(watchlistSnapshotService, stockService);
     }
 
     @Test
-    void unsupportedBrokerUsesLocalWatchlistWithoutCallingBrokerApi() {
+    void localWatchlistLoadsWithoutCallingBrokerApi() {
         Stock stock = stock("MSFT");
-        when(brokerService.supportsWatchlist(BROKER, ACCOUNT_ID)).thenReturn(false);
         when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
                 .thenReturn(List.of(watchlist("MSFT", null, null)));
         when(stockRepository.findByStockCode("MSFT")).thenReturn(Optional.of(stock));
-        when(marketDataService.get("MSFT")).thenReturn(Optional.empty());
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "MSFT")).thenReturn(Optional.empty());
 
         var result = watchlistService.getWatchlist(USERNAME);
 
         assertThat(result).extracting("symbol").containsExactly("MSFT");
         assertThat(result.getFirst().source()).isEqualTo("LOCAL");
-        verify(brokerService, never()).getWatchlist(any(), any());
+        verify(brokerService).supportsWatchlistSync(BROKER, ACCOUNT_ID);
+        verifyNoMoreInteractions(brokerService);
+        verifyNoInteractions(watchlistSnapshotService);
     }
 
     @Test
-    void emptyBrokerSnapshotReplacesBrokerItemsButRetainsLocalItems() {
-        Stock stock = stock("MSFT");
-        when(brokerService.supportsWatchlist(BROKER, ACCOUNT_ID)).thenReturn(true);
-        when(brokerService.getWatchlist(BROKER, ACCOUNT_ID)).thenReturn(List.of());
-        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
-                .thenReturn(List.of(watchlist("MSFT", null, null)));
-        when(stockRepository.findByStockCode("MSFT")).thenReturn(Optional.of(stock));
-        when(marketDataService.get("MSFT")).thenReturn(Optional.empty());
+    void emptyLocalWatchlistReturnsImmediatelyWithoutBrokerRefresh() {
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID)).thenReturn(List.of());
 
-        var result = watchlistService.getWatchlist(USERNAME);
-
-        assertThat(result).extracting("symbol").containsExactly("MSFT");
-        assertThat(result.getFirst().source()).isEqualTo("LOCAL");
-        verify(watchlistSnapshotService).replaceBrokerSnapshot(
-                eq(USER_ID), eq(BROKER), eq(List.of()), any(LocalDateTime.class));
-        verifyNoInteractions(stockService);
+        assertThat(watchlistService.getWatchlist(USERNAME)).isEmpty();
+        verify(brokerService).supportsWatchlistSync(BROKER, ACCOUNT_ID);
+        verifyNoMoreInteractions(brokerService);
+        verifyNoInteractions(watchlistSnapshotService, stockService);
     }
 
     @Test
-    void temporarilyUnavailableBrokerFallsBackToTimestampedLocalBackup() {
+    void staleBrokerSnapshotRemainsAvailableWithoutRequiringBrokerAvailability() {
         Stock stock = stock("MSFT");
-        when(brokerService.supportsWatchlist(BROKER, ACCOUNT_ID)).thenReturn(true);
-        when(brokerService.getWatchlist(BROKER, ACCOUNT_ID))
-                .thenThrow(new BusinessException(ErrorCode.BROKER_UNAVAILABLE));
         when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
                 .thenReturn(List.of(watchlist("MSFT", BROKER, BACKUP_TIME)));
         when(stockRepository.findByStockCode("MSFT")).thenReturn(Optional.of(stock));
-        when(marketDataService.get("MSFT")).thenReturn(Optional.empty());
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "MSFT")).thenReturn(Optional.empty());
 
         var result = watchlistService.getWatchlist(USERNAME);
 
@@ -128,8 +116,9 @@ class WatchlistServiceTest {
         assertThat(result.getFirst().source()).isEqualTo("LOCAL_BACKUP");
         assertThat(result.getFirst().sourceUpdatedAt())
                 .isEqualTo(BACKUP_TIME.toInstant(ZoneOffset.UTC).toEpochMilli());
-        verify(watchlistSnapshotService, never()).replaceBrokerSnapshot(
-                any(), any(), any(), any());
+        verify(brokerService).supportsWatchlistSync(BROKER, ACCOUNT_ID);
+        verifyNoMoreInteractions(brokerService);
+        verifyNoInteractions(watchlistSnapshotService);
     }
 
     @Test
@@ -141,18 +130,161 @@ class WatchlistServiceTest {
         var result = watchlistService.getWatchlist(USERNAME);
 
         assertThat(result).isEmpty();
-        verifyNoInteractions(brokerService);
+        verifyNoInteractions(brokerService, watchlistSnapshotService);
     }
 
     @Test
-    void inactiveAccountDoesNotCallBrokerApi() {
+    void inactiveAccountUsesLocalWatchlistWithoutBrokerApi() {
         when(brokerAccountService.getCurrentAccountForUser(USER_ID)).thenReturn(account("SUSPENDED"));
         when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID)).thenReturn(List.of());
 
         var result = watchlistService.getWatchlist(USERNAME);
 
         assertThat(result).isEmpty();
-        verifyNoInteractions(brokerService);
+        verifyNoInteractions(brokerService, watchlistSnapshotService);
+    }
+
+    @Test
+    void watchlistReturnsLocalSnapshotBeforeRefreshingFromBroker() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlists(BROKER, ACCOUNT_ID))
+                .thenReturn(List.of(new BrokerWatchlist("FlashTrade", List.of("AAPL"))));
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
+                .thenReturn(List.of(watchlist("AAPL", BROKER, BACKUP_TIME)));
+        when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock("AAPL")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL")).thenReturn(Optional.empty());
+
+        var result = watchlistService.getWatchlist(USERNAME);
+
+        assertThat(result).extracting("symbol").containsExactly("AAPL");
+        assertThat(result.getFirst().source()).isEqualTo("LOCAL_BACKUP");
+        verifyNoInteractions(watchlistSnapshotService);
+
+        runBackgroundTask();
+
+        verify(watchlistSnapshotService).replaceBrokerSnapshot(
+                eq(USER_ID), eq(BROKER), eq(List.of("AAPL")), any(LocalDateTime.class));
+    }
+
+    @Test
+    void firstSyncMergesExistingLocalSymbolsIntoDedicatedBrokerList() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlists(BROKER, ACCOUNT_ID))
+                .thenReturn(List.of(new BrokerWatchlist("FlashTrade", List.of("AAPL"))));
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
+                .thenReturn(
+                        List.of(watchlist("AAPL", BROKER, BACKUP_TIME), watchlist("QQQ", null, null)),
+                        List.of(watchlist("AAPL", BROKER, BACKUP_TIME), watchlist("QQQ", null, null)));
+        when(brokerService.upsertWatchlist(BROKER, ACCOUNT_ID, "FlashTrade", List.of("AAPL", "QQQ")))
+                .thenReturn(new BrokerWatchlist("FlashTrade", List.of("AAPL", "QQQ")));
+        when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock("AAPL")));
+        when(stockRepository.findByStockCode("QQQ")).thenReturn(Optional.of(stock("QQQ")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL")).thenReturn(Optional.empty());
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "QQQ")).thenReturn(Optional.empty());
+
+        var result = watchlistService.getWatchlist(USERNAME);
+
+        assertThat(result).extracting("symbol").containsExactly("AAPL", "QQQ");
+        verifyNoInteractions(watchlistSnapshotService);
+
+        runBackgroundTask();
+
+        verify(brokerService).upsertWatchlist(BROKER, ACCOUNT_ID, "FlashTrade", List.of("AAPL", "QQQ"));
+    }
+
+    @Test
+    void firstBrokerReadCreatesDedicatedListFromExistingLocalSymbols() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlists(BROKER, ACCOUNT_ID))
+                .thenReturn(List.of(new BrokerWatchlist("Other", List.of("TSLA"))));
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
+                .thenReturn(List.of(watchlist("AAPL", null, null)),
+                        List.of(watchlist("AAPL", null, null)));
+        when(brokerService.upsertWatchlist(BROKER, ACCOUNT_ID, "FlashTrade", List.of("AAPL")))
+                .thenReturn(new BrokerWatchlist("FlashTrade", List.of("AAPL")));
+        when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock("AAPL")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL")).thenReturn(Optional.empty());
+
+        var result = watchlistService.getWatchlist(USERNAME);
+
+        assertThat(result).extracting("symbol").containsExactly("AAPL");
+        assertThat(result.getFirst().source()).isEqualTo("LOCAL");
+
+        runBackgroundTask();
+
+        verify(brokerService).upsertWatchlist(BROKER, ACCOUNT_ID, "FlashTrade", List.of("AAPL"));
+        verify(watchlistSnapshotService).replaceBrokerSnapshot(
+                eq(USER_ID), eq(BROKER), eq(List.of("AAPL")), any(LocalDateTime.class));
+    }
+
+    @Test
+    void unavailableRemoteWatchlistDoesNotDelayLocalSnapshotResponse() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlists(BROKER, ACCOUNT_ID))
+                .thenThrow(new BusinessException(ErrorCode.BROKER_UNAVAILABLE));
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
+                .thenReturn(List.of(watchlist("AAPL", null, null)));
+        when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock("AAPL")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL")).thenReturn(Optional.empty());
+
+        var result = watchlistService.getWatchlist(USERNAME);
+
+        assertThat(result).extracting("symbol").containsExactly("AAPL");
+        assertThat(result.getFirst().source()).isEqualTo("LOCAL");
+
+        runBackgroundTask();
+
+        verifyNoInteractions(watchlistSnapshotService);
+    }
+
+    @Test
+    void unavailableRemoteWatchlistWithoutSnapshotReturnsEmptyImmediately() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlists(BROKER, ACCOUNT_ID))
+                .thenThrow(new BusinessException(ErrorCode.BROKER_UNAVAILABLE));
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID)).thenReturn(List.of());
+
+        assertThat(watchlistService.getWatchlist(USERNAME)).isEmpty();
+
+        runBackgroundTask();
+
+        verify(brokerService).getWatchlists(BROKER, ACCOUNT_ID);
+    }
+
+    @Test
+    void addToWatchlistWritesTheUpdatedDedicatedBrokerList() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlists(BROKER, ACCOUNT_ID))
+                .thenReturn(List.of(new BrokerWatchlist("FlashTrade", List.of("AAPL"))));
+        when(stockService.validateAndRegister("MSFT")).thenReturn(stock("MSFT"));
+        when(brokerService.upsertWatchlist(
+                BROKER, ACCOUNT_ID, "FlashTrade", List.of("AAPL", "MSFT")))
+                .thenReturn(new BrokerWatchlist("FlashTrade", List.of("AAPL", "MSFT")));
+        when(watchlistRepository.findByUserIdAndSymbol(USER_ID, "MSFT"))
+                .thenReturn(Optional.of(watchlist("MSFT", BROKER, BACKUP_TIME)));
+        when(stockRepository.findByStockCode("MSFT")).thenReturn(Optional.of(stock("MSFT")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "MSFT")).thenReturn(Optional.empty());
+
+        var result = watchlistService.addToWatchlist(USERNAME, "MSFT");
+
+        assertThat(result.symbol()).isEqualTo("MSFT");
+        assertThat(result.source()).isEqualTo("BROKER");
+        verify(watchlistSnapshotService).replaceBrokerSnapshot(
+                eq(USER_ID), eq(BROKER), eq(List.of("AAPL", "MSFT")), any(LocalDateTime.class));
+    }
+
+    @Test
+    void removeFromWatchlistWritesTheUpdatedDedicatedBrokerList() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlists(BROKER, ACCOUNT_ID))
+                .thenReturn(List.of(new BrokerWatchlist("FlashTrade", List.of("AAPL", "MSFT"))));
+        when(brokerService.upsertWatchlist(BROKER, ACCOUNT_ID, "FlashTrade", List.of("AAPL")))
+                .thenReturn(new BrokerWatchlist("FlashTrade", List.of("AAPL")));
+
+        watchlistService.removeFromWatchlist(USERNAME, "MSFT");
+
+        verify(watchlistSnapshotService).replaceBrokerSnapshot(
+                eq(USER_ID), eq(BROKER), eq(List.of("AAPL")), any(LocalDateTime.class));
     }
 
     @Test
@@ -172,6 +304,7 @@ class WatchlistServiceTest {
 
     private BrokerAccountDto account(String status) {
         BrokerAccountDto account = new BrokerAccountDto();
+        account.setId(MARKET_ACCOUNT_ID);
         account.setCurrentBindingUserId(USER_ID);
         account.setBrokerCode(BROKER);
         account.setAccountNo(ACCOUNT_ID);
@@ -195,5 +328,10 @@ class WatchlistServiceTest {
         watchlist.setBrokerName(brokerName);
         watchlist.setBrokerSyncedAt(syncedAt);
         return watchlist;
+    }
+
+    private void runBackgroundTask() {
+        assertThat(backgroundTasks).hasSize(1);
+        backgroundTasks.remove(0).run();
     }
 }

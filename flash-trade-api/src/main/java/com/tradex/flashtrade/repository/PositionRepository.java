@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.repository;
 
 import com.tradex.flashtrade.entity.Position;
+import com.tradex.flashtrade.entity.PositionLifecycleStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -8,24 +9,21 @@ import java.util.Optional;
 
 public interface PositionRepository extends JpaRepository<Position, Long> {
 
-    List<Position> findByUserIdOrderBySymbolAsc(Long userId);
+    Optional<Position> findByLifecycleKey(String lifecycleKey);
 
-    List<Position> findByUserIdAndAccountId(Long userId, String accountId);
+    List<Position> findByUserIdAndBrokerAccountIdAndBrokerNameOrderBySymbolAsc(
+            Long userId, Long brokerAccountId, String brokerName);
 
-    List<Position> findByUserIdAndAccountIdAndBrokerNameOrderBySymbolAsc(
-            Long userId, String accountId, String brokerName);
+    List<Position> findByUserIdAndBrokerAccountIdAndBrokerNameAndStatusInOrderByIdDesc(
+            Long userId,
+            Long brokerAccountId,
+            String brokerName,
+            List<PositionLifecycleStatus> statuses);
 
-    Optional<Position> findByUserIdAndAccountIdAndSymbolAndBrokerName(
-            Long userId, String accountId, String symbol, String brokerName);
-
-    List<Position> findByUserIdAndSymbolOrderBySymbolAsc(Long userId, String symbol);
-
-    List<Position> findByUserIdAndAccountIdAndSymbolOrderBySymbolAsc(Long userId, String accountId, String symbol);
-
-    List<Position> findByAccountId(String accountId);
-
-    long deleteByUserIdAndAccountIdAndBrokerName(Long userId, String accountId, String brokerName);
-
-    long deleteByUserIdAndAccountIdAndBrokerNameAndSymbolNotIn(
-            Long userId, String accountId, String brokerName, List<String> symbols);
+    List<Position> findByUserIdAndBrokerAccountIdAndSymbolAndBrokerNameAndStatusInOrderByIdDesc(
+            Long userId,
+            Long brokerAccountId,
+            String symbol,
+            String brokerName,
+            List<PositionLifecycleStatus> statuses);
 }

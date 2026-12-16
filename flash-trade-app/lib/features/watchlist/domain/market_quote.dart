@@ -23,3 +23,14 @@ class MarketQuote {
     );
   }
 }
+
+Set<String> marketSymbolsForSubscription({
+  required Iterable<String> watchlistSymbols,
+  required Iterable<String> positionSymbols,
+  required String selectedSymbol,
+}) {
+  return {...watchlistSymbols, ...positionSymbols, selectedSymbol}
+      .map((symbol) => symbol.trim().toUpperCase())
+      .where((symbol) => symbol.isNotEmpty)
+      .toSet();
+}

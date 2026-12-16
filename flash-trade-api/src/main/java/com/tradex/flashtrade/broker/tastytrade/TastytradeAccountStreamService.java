@@ -35,6 +35,7 @@ import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.config.BrokerSyncProperties;
 import com.tradex.flashtrade.config.BrokerSyncProperties.AccountMapping;
 import com.tradex.flashtrade.exception.BusinessException;
+import com.tradex.flashtrade.exception.BrokerApiException;
 import com.tradex.flashtrade.service.BrokerConfigService;
 import com.tradex.flashtrade.service.BrokerAccountService;
 import com.tradex.flashtrade.service.BrokerService;
@@ -50,6 +51,7 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(TastytradeAccountStreamService.class);
     private static final Duration REFRESH_DEBOUNCE = Duration.ofSeconds(1);
+    private static final Duration POSITION_REFRESH_DEBOUNCE = Duration.ofMillis(500);
     private static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(20);
 
     private final TastytradeTokenService tokenService;
@@ -65,6 +67,8 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
     private volatile List<String> accountNumbers = List.of();
     private final AtomicLong requestId = new AtomicLong();
     private final Map<String, ScheduledFuture<?>> pendingRefreshes = new ConcurrentHashMap<>();
+    private final Map<String, ScheduledFuture<?>> pendingPositionRefreshes =
+            new ConcurrentHashMap<>();
     private final ScheduledThreadPoolExecutor refreshExecutor = new ScheduledThreadPoolExecutor(1, runnable -> {
         Thread thread = new Thread(runnable, "tastytrade-account-refresh");
         thread.setDaemon(true);
@@ -82,6 +86,7 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
     private volatile boolean connected;
     private volatile Sinks.Many<String> outbound;
     private volatile BrokerMode streamMode;
+    private volatile String streamAccountNumber;
 
     @Autowired
     public TastytradeAccountStreamService(
@@ -135,7 +140,7 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
             brokerConfigService.requireAccountMode("TASTYTRADE", selectedMode);
             streamMode = selectedMode;
             return true;
-        } catch (BusinessException | DataAccessException exception) {
+        } catch (BusinessException | BrokerApiException | DataAccessException exception) {
             log.warn("Tastytrade account stream disabled because account environment is unavailable ({})",
                     exception.getClass().getSimpleName());
             return false;
@@ -199,9 +204,8 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
     private BrokerMode resolveStreamMode() {
         BrokerMode selectedMode = null;
         for (String accountNumber : accountNumbers) {
-            BrokerMode accountMode = accountService == null
-                    ? brokerConfigService.getEffectiveMode("TASTYTRADE")
-                    : accountService.getTastytradeModeForAccount(accountNumber);
+            if (accountService == null) return null;
+            BrokerMode accountMode = accountService.getTastytradeModeForAccount(accountNumber);
             if (accountMode == null || accountMode == BrokerMode.MOCK) {
                 return null;
             }
@@ -211,6 +215,11 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
             }
             selectedMode = accountMode;
         }
+        if (selectedMode == null || !tokenService.credentialsMatch(accountNumbers, selectedMode)) {
+            log.warn("Tastytrade account stream disabled because accounts do not share one validated OAuth grant");
+            return null;
+        }
+        streamAccountNumber = accountNumbers.get(0);
         return selectedMode;
     }
 
@@ -229,7 +238,7 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
             boolean acknowledged = false;
             try {
                 URI endpoint = accountStreamerEndpoint();
-                String token = tokenService.getSessionToken(streamMode);
+                String token = tokenService.getSessionToken(streamMode, streamAccountNumber);
                 webSocketClient.execute(endpoint, session -> handleSession(session, token)).block();
                 acknowledged = connected;
             } catch (Exception exception) {
@@ -277,7 +286,8 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
 
         Flux<String> heartbeats = Flux.interval(HEARTBEAT_INTERVAL)
                 .filter(ignored -> connected)
-                .flatMap(ignored -> Mono.fromCallable(() -> tokenService.getSessionToken(streamMode))
+                .flatMap(ignored -> Mono.fromCallable(
+                                () -> tokenService.getSessionToken(streamMode, streamAccountNumber))
                         .subscribeOn(Schedulers.boundedElastic())
                         .map(this::heartbeatMessage));
         Flux<WebSocketMessage> outboundMessages = Flux.merge(sink.asFlux(), heartbeats)
@@ -320,6 +330,8 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
                 && "ok".equalsIgnoreCase(frame.path("status").asText())) {
             validateConnectedAccounts(frame.path("value"));
             connected = true;
+            log.info("Tastytrade account stream connected environment={} accountCount={}",
+                    streamMode, accountNumbers.size());
             return;
         }
 
@@ -347,7 +359,53 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
         String accountNumber = data.path("account-number").asText();
         AccountMapping mapping = accountsByNumber.get(accountNumber);
         if (mapping != null) {
-            scheduleRefresh(accountNumber, mapping);
+            if (isPositionAffectingNotification(notificationType, data)) {
+                schedulePositionRefresh(accountNumber, mapping);
+            } else {
+                scheduleRefresh(accountNumber, mapping);
+            }
+        }
+    }
+
+    private boolean isPositionAffectingNotification(String notificationType, JsonNode data) {
+        if ("Position".equalsIgnoreCase(notificationType)) {
+            return true;
+        }
+        if (!"Order".equalsIgnoreCase(notificationType)) {
+            return false;
+        }
+        if ("Filled".equalsIgnoreCase(data.path("status").asText())) {
+            return true;
+        }
+        JsonNode legs = data.path("legs");
+        if (!legs.isArray()) {
+            return false;
+        }
+        for (JsonNode leg : legs) {
+            JsonNode fills = leg.path("fills");
+            if (fills.isArray() && !fills.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void schedulePositionRefresh(String accountNumber, AccountMapping mapping) {
+        AtomicReference<ScheduledFuture<?>> scheduledReference = new AtomicReference<>();
+        ScheduledFuture<?> scheduled = refreshExecutor.schedule(() -> {
+            pendingPositionRefreshes.remove(accountNumber, scheduledReference.get());
+            try {
+                brokerService.evictAccountCache("TASTYTRADE", accountNumber);
+                brokerSyncService.requestTastytradePositionRefresh(mapping);
+            } catch (Exception exception) {
+                log.warn("Tastytrade position refresh request failed ({})",
+                        exception.getClass().getSimpleName());
+            }
+        }, POSITION_REFRESH_DEBOUNCE.toMillis(), TimeUnit.MILLISECONDS);
+        scheduledReference.set(scheduled);
+        ScheduledFuture<?> previous = pendingPositionRefreshes.put(accountNumber, scheduled);
+        if (previous != null) {
+            previous.cancel(false);
         }
     }
 
@@ -392,6 +450,8 @@ public class TastytradeAccountStreamService implements SmartLifecycle {
         if (currentOutbound != null) currentOutbound.tryEmitComplete();
         pendingRefreshes.values().forEach(future -> future.cancel(false));
         pendingRefreshes.clear();
+        pendingPositionRefreshes.values().forEach(future -> future.cancel(false));
+        pendingPositionRefreshes.clear();
         connectionExecutor.shutdownNow();
         refreshExecutor.shutdownNow();
         connected = false;

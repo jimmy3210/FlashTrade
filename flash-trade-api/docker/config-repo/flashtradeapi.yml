@@ -9,6 +9,9 @@ spring:
     name: FlashTradeAPI
 
 app:
+  tastytrade:
+    order-dry-run-enabled: ${TASTYTRADE_ORDER_DRY_RUN_ENABLED:false}
+
   # WebSocket 持仓推送间隔（所有环境默认 30 秒）
   websocket:
     push-interval-ms: 30000

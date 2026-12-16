@@ -1,23 +1,32 @@
 package com.tradex.flashtrade.broker.tastytrade;
 
 import java.math.BigDecimal;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.UnknownHostException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.HashMap;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 
 import com.tradex.flashtrade.broker.BrokerClient;
 import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.broker.dto.BalanceSnapshotTimeOfDay;
 import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
+import com.tradex.flashtrade.broker.dto.BrokerOrderPreview;
+import com.tradex.flashtrade.broker.dto.BrokerResponseDetails;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
@@ -25,12 +34,14 @@ import com.tradex.flashtrade.broker.dto.OrderRequest;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.PositionEffect;
-import com.tradex.flashtrade.dto.admin.BrokerAccountCandidateDto;
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.exception.BusinessException;
+import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerResponseException;
 import com.tradex.flashtrade.service.BrokerConfigService;
 import com.tradex.flashtrade.service.BrokerAccountService;
+import com.tradex.flashtrade.service.UsEquityMarketHoursService;
 
 /**
  * Tastytrade BrokerClient 实现；MOCK 分支仅替代下游券商 API，不实现模拟交易撮合。
@@ -44,43 +55,24 @@ public class TastytradeBrokerClient implements BrokerClient {
     private final BrokerConfigService configService;
     private final BrokerAccountService accountService;
     private final FlashTradeMockClient mockClient;
+    private final UsEquityMarketHoursService marketHours;
 
     @Autowired
     public TastytradeBrokerClient(TastytradeProperties props, TastytradeRestClient restClient, TastytradeMapper mapper,
                                   BrokerConfigService configService, BrokerAccountService accountService,
-                                  FlashTradeMockClient mockClient) {
+                                  FlashTradeMockClient mockClient,
+                                  UsEquityMarketHoursService marketHours) {
         this.props = props;
         this.restClient = restClient;
         this.mapper = mapper;
         this.configService = configService;
         this.accountService = accountService;
         this.mockClient = mockClient;
-    }
-
-    public TastytradeBrokerClient(
-            TastytradeProperties props,
-            TastytradeRestClient restClient,
-            TastytradeMapper mapper,
-            BrokerConfigService configService,
-            FlashTradeMockClient mockClient) {
-        this(props, restClient, mapper, configService, null, mockClient);
+        this.marketHours = marketHours;
     }
 
     @Override
     public String getBrokerName() { return "TASTYTRADE"; }
-
-    public List<BrokerAccountCandidateDto> getCustomerAccounts() {
-        return getCustomerAccounts(configService.getEffectiveMode(getBrokerName()));
-    }
-
-    public List<BrokerAccountCandidateDto> getCustomerAccounts(BrokerMode mode) {
-        configService.requireAccountMode(getBrokerName(), mode);
-        if (mode == BrokerMode.MOCK) {
-            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
-                    "Tastytrade 账户发现仅在真实授权连接中可用");
-        }
-        return mapper.toAccountCandidates(restClient.getCustomerAccounts(mode));
-    }
 
     @Override
     public BrokerPortfolio getPortfolio(String accountId) {
@@ -192,14 +184,70 @@ public class TastytradeBrokerClient implements BrokerClient {
     public java.util.List<com.tradex.flashtrade.broker.dto.BrokerWatchlistItem> getWatchlist(String accountId) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) return mockClient.getWatchlist(getBrokerName());
-        var resp = restClient.getWatchlist(accountId, mode);
-        if (resp == null || resp.getData() == null) {
-            return Collections.emptyList();
-        }
-        return resp.getData().stream()
-                .map(item -> new com.tradex.flashtrade.broker.dto.BrokerWatchlistItem(
-                        getBrokerName(), item.getName(), item.getSymbol()))
+        return getWatchlists(accountId).stream()
+                .flatMap(watchlist -> watchlist.symbols().stream()
+                        .map(symbol -> new com.tradex.flashtrade.broker.dto.BrokerWatchlistItem(
+                                getBrokerName(), watchlist.name(), symbol)))
                 .toList();
+    }
+
+    @Override
+    public List<BrokerWatchlist> getWatchlists(String accountId) {
+        BrokerMode mode = modeForAccount(accountId);
+        if (mode == BrokerMode.MOCK) {
+            Map<String, List<String>> mockWatchlists = new java.util.LinkedHashMap<>();
+            for (var item : mockClient.getWatchlist(getBrokerName())) {
+                mockWatchlists.computeIfAbsent(item.getWatchlistName(), ignored -> new java.util.ArrayList<>())
+                        .add(item.getSymbol());
+            }
+            return mockWatchlists.entrySet().stream()
+                    .map(entry -> new BrokerWatchlist(entry.getKey(), entry.getValue()))
+                    .toList();
+        }
+        var response = restClient.getWatchlist(accountId, mode);
+        if (response == null || response.getData() == null) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "Tastytrade watchlist response is unavailable");
+        }
+        return response.getData().stream()
+                .map(item -> new BrokerWatchlist(item.getName(), item.getSymbols()))
+                .toList();
+    }
+
+    @Override
+    public boolean supportsWatchlistSync(String accountId) {
+        return modeForAccount(accountId) != BrokerMode.MOCK;
+    }
+
+    @Override
+    public BrokerWatchlist upsertWatchlist(String accountId, String name, List<String> symbols) {
+        BrokerMode mode = modeForAccount(accountId);
+        if (mode == BrokerMode.MOCK) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "Tastytrade watchlist synchronization is unavailable in MOCK mode");
+        }
+        var watchlists = restClient.getWatchlist(accountId, mode).getData();
+        var existing = watchlists.stream()
+                .filter(item -> item.getName().equalsIgnoreCase(name))
+                .findFirst();
+        if (existing.isPresent()) {
+            restClient.replaceWatchlist(accountId, name, symbols, existing.get(), mode);
+        } else {
+            restClient.createWatchlist(accountId, name, symbols, mode);
+        }
+        var saved = restClient.getWatchlist(accountId, mode).getData().stream()
+                .filter(item -> item.getName().equalsIgnoreCase(name))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                        "Tastytrade watchlist update was not confirmed"));
+        List<String> expectedSymbols = symbols.stream()
+                .map(symbol -> symbol.trim().toUpperCase(java.util.Locale.ROOT))
+                .toList();
+        if (!saved.getSymbols().equals(expectedSymbols)) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "Tastytrade watchlist update was not confirmed");
+        }
+        return new BrokerWatchlist(saved.getName(), saved.getSymbols());
     }
 
     @Override
@@ -214,15 +262,111 @@ public class TastytradeBrokerClient implements BrokerClient {
         if (mode == BrokerMode.MOCK) {
             return mockClient.placeOrder(getBrokerName(), accountId, request);
         }
-        var preview = restClient.previewOrder(accountId, request, mode);
-        if (!preview.isValid()) {
-            return PlaceOrderResult.builder()
-                    .success(false)
-                    .message(preview.getMessage())
-                    .build();
+        if (isOrderDryRunEnabled(mode)) {
+            BrokerOrderPreview preview;
+            try {
+                preview = restClient.previewOrder(accountId, request, mode);
+            } catch (BrokerApiException exception) {
+                String message;
+                if (exception.getStatusCode() >= 500) {
+                    message = "券商预检服务异常，订单未提交，请稍后重试";
+                } else if (exception.getStatusCode() == 422
+                        && exception.getMessage() != null
+                        && !exception.getMessage().isBlank()) {
+                    message = exception.getMessage();
+                } else {
+                    message = "券商拒绝订单，订单未提交；请检查订单参数和账户交易权限";
+                }
+                return orderNotSentResult(message, exception.getResponseDetails());
+            } catch (BusinessException exception) {
+                String message = exception.getErrorCode() == ErrorCode.BROKER_UNAVAILABLE
+                        ? "券商预检服务暂时不可用，订单未提交，请稍后重试"
+                        : exception.getMessage() + "；订单未提交";
+                BrokerResponseDetails responseDetails = exception instanceof BrokerResponseException responseException
+                        ? responseException.getResponseDetails()
+                        : null;
+                return orderNotSentResult(message, responseDetails);
+            } catch (WebClientRequestException exception) {
+                return orderNotSentResult("券商预检连接失败，订单未提交，请稍后重试");
+            }
+            if (!preview.isValid()) {
+                return PlaceOrderResult.builder()
+                        .success(false)
+                        .orderNotSubmitted(true)
+                        .message(preview.getMessage())
+                        .build();
+            }
         }
-        var resp = restClient.placeOrder(accountId, request, mode);
+        com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrder resp;
+        try {
+            resp = restClient.placeOrder(accountId, request, mode);
+        } catch (WebClientRequestException exception) {
+            if (isConnectionEstablishmentFailure(exception)) {
+                return orderNotSentResult("未能连接到券商，订单未发送，请稍后重试");
+            }
+            throw exception;
+        }
         return mapper.toPlaceOrderResult(resp);
+    }
+
+    @Override
+    public String resolveAutomaticTimeInForce(String accountId, OrderRequest request) {
+        BrokerMode mode = modeForAccount(accountId);
+        if (mode == BrokerMode.MOCK) {
+            return "DAY";
+        }
+
+        OrderValidityWindow window = marketHours.resolveCurrentWindowForOrder();
+        return switch (window) {
+            case PRE_MARKET, POST_MARKET -> "EXT";
+            case OVERNIGHT -> "EXT OVERNIGHT";
+            case REGULAR -> "DAY";
+            case DAY, UNAVAILABLE -> "DAY";
+        };
+    }
+
+    @Override
+    public OrderValidityWindow getOrderValidityWindow(String accountId) {
+        BrokerMode mode = modeForAccount(accountId);
+        if (mode == BrokerMode.MOCK) {
+            return OrderValidityWindow.DAY;
+        }
+
+        return getCurrentWindow(accountId, mode);
+    }
+
+    private OrderValidityWindow getCurrentWindow(String accountId, BrokerMode mode) {
+        return marketHours.resolve(restClient.getCurrentEquitiesSession(accountId, mode));
+    }
+
+    private BusinessException orderNotSentException(String message) {
+        return new BusinessException(ErrorCode.ORDER_NOT_SENT, message);
+    }
+
+    private PlaceOrderResult orderNotSentResult(String message) {
+        return orderNotSentResult(message, null);
+    }
+
+    private PlaceOrderResult orderNotSentResult(
+            String message, BrokerResponseDetails responseDetails) {
+        return PlaceOrderResult.builder()
+                .success(false)
+                .orderStatus(com.tradex.flashtrade.entity.OrderStatus.REJECTED)
+                .orderNotSubmitted(true)
+                .responseDetails(responseDetails)
+                .message(message)
+                .build();
+    }
+
+    private boolean isConnectionEstablishmentFailure(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConnectException
+                    || cause instanceof NoRouteToHostException
+                    || cause instanceof UnknownHostException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -256,15 +400,21 @@ public class TastytradeBrokerClient implements BrokerClient {
         if (mode == BrokerMode.MOCK) {
             return mockClient.placeComplexOrder(getBrokerName(), accountId, request);
         }
-        var preview = restClient.previewComplexOrder(accountId, request, mode);
-        if (!preview.isValid()) {
-            return PlaceOrderResult.builder()
-                    .success(false)
-                    .message(preview.getMessage())
-                    .build();
+        if (isOrderDryRunEnabled(mode)) {
+            var preview = restClient.previewComplexOrder(accountId, request, mode);
+            if (!preview.isValid()) {
+                return PlaceOrderResult.builder()
+                        .success(false)
+                        .message(preview.getMessage())
+                        .build();
+            }
         }
         var resp = restClient.placeComplexOrder(accountId, request, mode);
         return mapper.toPlaceOrderResult(resp);
+    }
+
+    private boolean isOrderDryRunEnabled(BrokerMode mode) {
+        return mode == BrokerMode.SANDBOX || props.isOrderDryRunEnabled();
     }
 
     @Override
@@ -319,16 +469,18 @@ public class TastytradeBrokerClient implements BrokerClient {
                         .lastPrice(price)
                         .bidPrice(price.subtract(BigDecimal.valueOf(0.01)))
                         .askPrice(price.add(BigDecimal.valueOf(0.01)))
+                        .source("MOCK")
+                        .environment(mode.name())
                         .build());
             }
             return result;
         }
-        return restClient.getBatchMarketData(symbols, mode);
+        return restClient.getBatchMarketData(accountId, symbols, mode);
     }
 
     private BrokerMode modeForAccount(String accountId) {
         BrokerMode mode = accountService == null
-                ? configService.getEffectiveMode(getBrokerName())
+                ? BrokerMode.MOCK
                 : accountService.getTastytradeModeForAccount(accountId);
         configService.requireAccountMode(getBrokerName(), mode);
         return mode;

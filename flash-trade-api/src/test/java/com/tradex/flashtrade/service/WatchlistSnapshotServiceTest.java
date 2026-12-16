@@ -28,7 +28,7 @@ class WatchlistSnapshotServiceTest {
     private WatchlistSnapshotService snapshotService;
 
     @Test
-    void replacesBrokerSnapshotAndRetainsManualEntryWithSameSymbolAsBrokerItem() {
+    void replacesTheEntireLocalSnapshotWithBrokerSymbols() {
         Long userId = 12L;
         String brokerName = "TASTYTRADE";
         LocalDateTime syncedAt = LocalDateTime.of(2026, 11, 27, 11, 30);
@@ -43,8 +43,8 @@ class WatchlistSnapshotServiceTest {
         snapshotService.replaceBrokerSnapshot(
                 userId, brokerName, List.of("AAPL", "QQQ"), syncedAt);
 
-        verify(watchlistRepository).deleteByUserIdAndBrokerNameAndSymbolNotIn(
-                userId, brokerName, List.of("AAPL", "QQQ"));
+        verify(watchlistRepository).deleteByUserIdAndSymbolNotIn(
+                userId, List.of("AAPL", "QQQ"));
         ArgumentCaptor<Watchlist> saved = ArgumentCaptor.forClass(Watchlist.class);
         verify(watchlistRepository, times(2)).save(saved.capture());
         assertThat(saved.getAllValues()).allSatisfy(item -> {
@@ -60,9 +60,9 @@ class WatchlistSnapshotServiceTest {
         snapshotService.replaceBrokerSnapshot(
                 12L, "TASTYTRADE", List.of(), LocalDateTime.now());
 
-        verify(watchlistRepository).deleteByUserIdAndBrokerName(12L, "TASTYTRADE");
+        verify(watchlistRepository).deleteByUserId(12L);
         verify(watchlistRepository, never()).save(any(Watchlist.class));
         verify(watchlistRepository, never())
-                .deleteByUserIdAndBrokerNameAndSymbolNotIn(eq(12L), eq("TASTYTRADE"), any());
+                .deleteByUserIdAndSymbolNotIn(eq(12L), any());
     }
 }

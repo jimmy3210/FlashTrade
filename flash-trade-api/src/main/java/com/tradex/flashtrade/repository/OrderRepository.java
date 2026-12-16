@@ -35,6 +35,9 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     List<Order> findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
             Long userId, String accountId, String brokerName, List<OrderStatus> statuses);
 
+    Optional<Order> findFirstByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, List<OrderStatus> statuses);
+
     /** 不分页：指定状态获取全部委托 */
     List<Order> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, OrderStatus status);
 
@@ -46,6 +49,9 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
 
     Optional<Order> findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
             Long userId, String accountId, String brokerName, String clientOrderId);
+
+    Optional<Order> findFirstByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName);
 
     /** 聚合用：按用户 + 账户 + 状态列表查询委托 */
     List<Order> findByUserIdAndAccountIdAndStatusInOrderByCreatedAtDesc(

@@ -10,8 +10,8 @@ import java.util.List;
  * 券商账户映射配置
  * <p>
  * 在 application-*.yml 的 {@code app.broker-sync} 节中进行配置。
- * BrokerSyncService 定时执行时读取此配置，
- * 将各券商获取的数据同步到本地数据库。
+ * BrokerSyncService 定时执行时读取此配置；每条配置必须与用户当前绑定的券商、
+ * 账户号以及（如配置）数据库账户主键一致，否则同步在调用券商前失败。
  *
  * <pre>{@code
  * app:
@@ -34,6 +34,8 @@ public class BrokerSyncProperties {
     /** 同步间隔（毫秒），与 application.yml 中的 fixedDelay 对应 */
     private long intervalMs = 300_000;
 
+    private long accountBalancePollIntervalMs = 30_000;
+
     /** 用户 ↔ 券商账户映射列表 */
     private List<AccountMapping> accounts = new ArrayList<>();
 
@@ -42,6 +44,11 @@ public class BrokerSyncProperties {
 
     public long getIntervalMs()              { return intervalMs; }
     public void setIntervalMs(long v)        { this.intervalMs = v; }
+
+    public long getAccountBalancePollIntervalMs() { return accountBalancePollIntervalMs; }
+    public void setAccountBalancePollIntervalMs(long v) {
+        this.accountBalancePollIntervalMs = v;
+    }
 
     public List<AccountMapping> getAccounts()             { return accounts; }
     public void setAccounts(List<AccountMapping> accounts){ this.accounts = accounts; }
@@ -55,6 +62,8 @@ public class BrokerSyncProperties {
         private String accountId;
         /** 本系统券商账户主键（账户由数据库绑定时设置） */
         private Long brokerAccountId;
+        /** 账户 API 环境 */
+        private String apiEnvironment;
 
         public Long getUserId()              { return userId; }
         public void setUserId(Long userId)   { this.userId = userId; }
@@ -67,5 +76,8 @@ public class BrokerSyncProperties {
 
         public Long getBrokerAccountId() { return brokerAccountId; }
         public void setBrokerAccountId(Long brokerAccountId) { this.brokerAccountId = brokerAccountId; }
+
+        public String getApiEnvironment() { return apiEnvironment; }
+        public void setApiEnvironment(String apiEnvironment) { this.apiEnvironment = apiEnvironment; }
     }
 }

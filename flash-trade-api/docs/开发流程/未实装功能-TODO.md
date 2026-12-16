@@ -26,8 +26,7 @@
 ### ✅ TODO-01：资产视图聚合引擎（PositionAggregator）— 已实装
 
 **背景**（参考：事前讨论 第8850~9300行）  
-系统的核心价值所在。原始数据（持仓表 + 订单表 + 成交表 + 实时行情）经过聚合计算，产出"资产视图（AssetView）"。  
-现有代码仅返回原始 `Position` 表数据，没有聚合计算。
+此聚合只提供独立的资产分析视图，不是当前持仓的权威来源。当前持仓清单及券商回报的持仓字段只能来自券商持仓 API；订单、成交和行情聚合不得推断、覆盖或增删持仓。
 
 **需要实装的内容：**
 
@@ -72,6 +71,8 @@ public class PositionView {
 
 > **重要边界**：隔夜持仓不重复计算浮动盈亏（unrealizedPnl 每次按当前市价实时计算，不累加历史）。
 
+上述订单/成交聚合字段只属于分析视图，不得用于持仓列表、持仓数量或持仓同步状态。
+
 #### 1-3. PositionAggregator Service
 
 ```
@@ -83,18 +84,18 @@ public class PositionView {
 - Redis Key：`position:view:{accountId}:{symbol}`，TTL 1~2 秒
 - 若 Redis 中已有数据且未过期，直接返回缓存
 
-#### 1-4. WebSocket 推送
+#### 1-4. 持仓快照推送
 
-- 路径：`/ws/portfolio`（或 `/topic/portfolio`）
-- 消息类型：`PORTFOLIO_UPDATE`
-- 推送内容：当前账户所有 symbol 的 `PositionView` 完整数组
-- 触发时机：BrokerSyncService 同步完成后、行情更新后
+- 私有目的地：`/user/queue/positions`
+- 消息类型：`POSITION_UPDATE`
+- 推送内容：券商持仓 API 返回并通过校验的持仓快照；不包含订单或成交聚合结果
+- 触发时机：持仓 API 刷新成功后
 
 **实装状态：**
 - [x] `PositionView` DTO 完整定义 → `dto/portfolio/PositionView.java`
 - [x] `PositionAggregatorService.aggregate()` 实装完成（WAC算法）
-- [x] REST API `GET /api/v1/portfolio/asset-view` 返回 `List<PositionView>`
-- [x] WebSocket 推送 `PositionView` 数组（`/topic/portfolio`）
+- [x] REST API `GET /api/v1/portfolio/asset-view` 返回独立分析视图，不作为持仓数据源
+- [x] 持仓 WSS 只推送券商持仓快照；不推送 `PositionView`
 
 ---
 

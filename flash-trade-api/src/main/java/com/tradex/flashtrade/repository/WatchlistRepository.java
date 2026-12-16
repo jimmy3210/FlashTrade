@@ -18,6 +18,10 @@ public interface WatchlistRepository extends JpaRepository<Watchlist, Long> {
 
     void deleteByUserIdAndSymbol(Long userId, String symbol);
 
+    void deleteByUserId(Long userId);
+
+    void deleteByUserIdAndSymbolNotIn(Long userId, Collection<String> symbols);
+
     void deleteByUserIdAndBrokerName(Long userId, String brokerName);
 
     void deleteByUserIdAndBrokerNameAndSymbolNotIn(

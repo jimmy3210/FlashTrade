@@ -28,7 +28,7 @@ spring:
   flyway:
     enabled: true
     encoding: UTF-8
-    locations: classpath:db/migration,classpath:db/seed
+    locations: classpath:db/migration
     clean-on-validation-error: true
 
 app:

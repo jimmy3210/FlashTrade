@@ -66,7 +66,7 @@ public class Order {
      * IOC: 立即或取消
      * FOK: 全部或取消
      */
-    @Column(name = "time_in_force", length = 10, columnDefinition = "VARCHAR(10) DEFAULT 'DAY'")
+    @Column(name = "time_in_force", length = 20, columnDefinition = "VARCHAR(20) DEFAULT 'DAY'")
     private String timeInForce = "DAY";
 
     /**
@@ -102,8 +102,8 @@ public class Order {
     @Column(name = "limit_price", precision = 15, scale = 2)
     private BigDecimal limitPrice;
 
-    @Column(name = "filled_quantity", precision = 15, scale = 4)
-    private BigDecimal filledQuantity;
+    @Column(name = "filled_quantity", nullable = false, precision = 15, scale = 4)
+    private BigDecimal filledQuantity = BigDecimal.ZERO;
 
     @Column(name = "average_price", precision = 15, scale = 2)
     private BigDecimal averagePrice;
@@ -116,6 +116,9 @@ public class Order {
 
     @Column(name = "admin_note", length = 500)
     private String adminNote;
+
+    @Column(name = "failure_reason", length = 64)
+    private String failureReason;
 
     @Column(name = "risk_flag", length = 20, columnDefinition = "VARCHAR(20) DEFAULT 'NORMAL'")
     private String riskFlag = "NORMAL";
@@ -221,6 +224,9 @@ public class Order {
 
     public String getAdminNote() { return adminNote; }
     public void setAdminNote(String adminNote) { this.adminNote = adminNote; }
+
+    public String getFailureReason() { return failureReason; }
+    public void setFailureReason(String failureReason) { this.failureReason = failureReason; }
 
     public String getRiskFlag() { return riskFlag; }
     public void setRiskFlag(String riskFlag) { this.riskFlag = riskFlag; }

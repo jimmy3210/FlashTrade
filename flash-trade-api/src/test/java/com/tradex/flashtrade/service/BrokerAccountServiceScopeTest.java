@@ -46,7 +46,7 @@ class BrokerAccountServiceScopeTest {
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(42L)))
                 .thenReturn(List.of());
 
-        service.listAccounts();
+        assertThat(service.listAccounts()).isEmpty();
 
         verify(jdbc).query(
                 contains("WHERE a.company_id = ?"),
@@ -58,6 +58,10 @@ class BrokerAccountServiceScopeTest {
                 eq(42L));
         verify(jdbc).query(
                 contains("u_bind.id AS current_binding_user_id"),
+                ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(),
+                eq(42L));
+        verify(jdbc).query(
+                contains("u_bind.user_name AS current_binding_user"),
                 ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(),
                 eq(42L));
         verify(jdbc).query(
@@ -106,7 +110,7 @@ class BrokerAccountServiceScopeTest {
         request.setBrokerName("SCHWAB");
         request.setAccountType("CASH");
         request.setStatus("ACTIVE");
-        request.setApiEnvironment("SANDBOX");
+        request.setApiEnvironment("MOCK");
         request.setCompanyId(42L);
         when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(91L)))
@@ -132,7 +136,7 @@ class BrokerAccountServiceScopeTest {
         request.setBrokerName("SCHWAB");
         request.setAccountType("CASH");
         request.setStatus("ACTIVE");
-        request.setApiEnvironment("SANDBOX");
+        request.setApiEnvironment("MOCK");
         request.setCompanyId(42L);
         when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(91L)))
@@ -148,6 +152,20 @@ class BrokerAccountServiceScopeTest {
         ArgumentCaptor<Object[]> updateArguments = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(contains("UPDATE t_broker_account SET broker_id = ?"), updateArguments.capture());
         assertThat(updateArguments.getValue()[1]).isEqualTo(accountNo);
+    }
+
+    @Test
+    void nonTastytradeAccountRejectsUnimplementedExternalEnvironment() {
+        BrokerAccountService service = new BrokerAccountService(jdbc, tenantScopeService);
+        BrokerAccountRequest request = new BrokerAccountRequest();
+        request.setBrokerName("SCHWAB");
+        request.setApiEnvironment("LIVE");
+
+        assertThatThrownBy(() -> service.createAccount(request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("其他券商尚未接入");
+
+        verifyNoInteractions(jdbc);
     }
 
     @Test
@@ -319,7 +337,6 @@ class BrokerAccountServiceScopeTest {
         request.setCompanyId(42L);
         request.setAccountType("CASH");
         request.setStatus("ACTIVE");
-        request.setApiEnvironment("SANDBOX");
         when(jdbc.queryForList(contains("FROM t_broker WHERE"),
                 eq("schwab"), eq("schwab")))
                 .thenReturn(List.of(Map.of("id", 3L)));
@@ -336,7 +353,9 @@ class BrokerAccountServiceScopeTest {
 
         service.createAccount(request);
 
-        verify(jdbc).update(contains("(company_id, broker_id, account_no"), any(Object[].class));
+        ArgumentCaptor<Object[]> insertArguments = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).update(contains("(company_id, broker_id, account_no"), insertArguments.capture());
+        assertThat(insertArguments.getValue()[6]).isEqualTo("MOCK");
         verify(jdbc, org.mockito.Mockito.never())
                 .update(contains("INSERT INTO t_user_broker_account_binding"), any(Object[].class));
     }
@@ -351,7 +370,7 @@ class BrokerAccountServiceScopeTest {
         request.setAccountNo(BrokerAccountDto.maskAccountNo("old-account"));
         request.setAccountType("CASH");
         request.setStatus("ACTIVE");
-        request.setApiEnvironment("SANDBOX");
+        request.setApiEnvironment("MOCK");
         request.setCompanyId(43L);
         when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(91L)))
@@ -373,7 +392,7 @@ class BrokerAccountServiceScopeTest {
         request.setCompanyId(42L);
         request.setAccountType("CASH");
         request.setStatus("ACTIVE");
-        request.setApiEnvironment("SANDBOX");
+        request.setApiEnvironment("MOCK");
         when(jdbc.queryForList(contains("FROM t_broker WHERE"),
                 eq("schwab"), eq("schwab")))
                 .thenReturn(List.of(Map.of("id", 3L)));

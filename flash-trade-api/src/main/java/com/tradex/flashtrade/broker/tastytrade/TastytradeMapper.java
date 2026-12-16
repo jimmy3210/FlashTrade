@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.broker.tastytrade;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.util.Collections;
@@ -20,8 +21,6 @@ import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeBalanceSnapshot;
-import com.tradex.flashtrade.dto.admin.BrokerAccountCandidateDto;
-import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeCustomerAccountItem;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrder;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrdersResponse;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradePosition;
@@ -48,24 +47,6 @@ public class TastytradeMapper {
                         snapshot.getEquityBuyingPower(),
                         snapshot.getDerivativeBuyingPower(),
                         snapshot.getAvailableTradingFunds()))
-                .toList();
-    }
-
-    public List<BrokerAccountCandidateDto> toAccountCandidates(
-            List<TastytradeCustomerAccountItem> items) {
-        if (items == null) return Collections.emptyList();
-        return items.stream()
-                .filter(Objects::nonNull)
-                .map(item -> {
-                    var account = item.getAccount();
-                    String accountType = account.getMarginOrCash() == null
-                            ? null : account.getMarginOrCash().trim().toUpperCase(Locale.ROOT);
-                    return new BrokerAccountCandidateDto(
-                            account.getAccountNumber(),
-                            account.getNickname(),
-                            accountType,
-                            item.getAuthorityLevel());
-                })
                 .toList();
     }
 
@@ -141,7 +122,8 @@ public class TastytradeMapper {
                     .message("empty response")
                     .build();
         }
-        String status = normalizeStatus(o.getStatus());
+        BrokerOrder brokerOrder = toOrder(o);
+        String status = brokerOrder.getStatus();
         boolean success = "FILLED".equals(status) || "PENDING".equals(status) || "PARTIALLY_FILLED".equals(status);
         OrderStatus orderStatus;
         try {
@@ -154,29 +136,86 @@ public class TastytradeMapper {
             .externalOrderId(o.getId())
             .outcomeUnknown(!success && orderStatus == OrderStatus.UNKNOWN)
             .orderStatus(orderStatus)
+            .filledQuantity(brokerOrder.getFilledQuantity())
+            .averageFillPrice(brokerOrder.getAverageFillPrice())
+            .filledAt(brokerOrder.getFilledAt())
             .message(status + (o.getStatus() != null && !o.getStatus().equalsIgnoreCase(status) ? "(" + o.getStatus() + ")" : ""))
+            .responseDetails(o.getResponseDetails())
             .build();
     }
 
     public BrokerOrder toOrder(TastytradeOrder o) {
         if (o == null) return null;
-        TastytradeOrder.TastytradeOrderLeg firstLeg = o.getLegs().stream()
+        List<TastytradeOrder.TastytradeOrderLeg> legs = o.getLegs().stream()
                 .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
+                .toList();
+        TastytradeOrder.TastytradeOrderLeg firstLeg = legs.isEmpty() ? null : legs.get(0);
+        List<TastytradeOrder.TastytradeFill> fills = orderFills(o);
+        BigDecimal filledQuantity = fills.stream()
+                .map(TastytradeOrder.TastytradeFill::getQuantity)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal filledNotional = fills.stream()
+                .filter(fill -> fill.getQuantity() != null && fill.getPrice() != null)
+                .map(fill -> fill.getQuantity().multiply(fill.getPrice()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal quantityWithPrice = fills.stream()
+                .filter(fill -> fill.getQuantity() != null && fill.getPrice() != null)
+                .map(TastytradeOrder.TastytradeFill::getQuantity)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal quantity = o.getQuantity() != null ? o.getQuantity()
+                : firstLeg == null ? null : firstLeg.getQuantity();
+        String status = normalizeStatus(o.getStatus());
+        if (legs.size() == 1 && quantity != null && quantity.signum() > 0) {
+            if ("FILLED".equals(status)) {
+                filledQuantity = quantity;
+            } else if ("PENDING".equals(status) || "PARTIALLY_FILLED".equals(status)) {
+                if (filledQuantity.compareTo(quantity) >= 0) {
+                    status = "FILLED";
+                } else if (filledQuantity.signum() > 0) {
+                    status = "PARTIALLY_FILLED";
+                }
+            }
+        }
         return BrokerOrder.builder()
                 .externalOrderId(o.getId())
+                .clientOrderId(o.getExternalIdentifier())
                 .symbol(firstNonBlank(o.getSymbol(), firstLeg == null ? null : firstLeg.getSymbol()))
                 .side(firstNonBlank(o.getSide(), firstLeg == null ? null : normalizeTradeSide(firstLeg.getAction())))
                 .positionEffect(firstLeg == null ? null : normalizePositionEffect(firstLeg.getAction()))
-                .quantity(o.getQuantity() != null ? o.getQuantity()
-                        : firstLeg == null ? null : firstLeg.getQuantity())
+                .quantity(quantity)
+                .filledQuantity(fills.stream().anyMatch(fill -> fill.getQuantity() != null)
+                        ? filledQuantity
+                        : "FILLED".equals(status) && legs.size() == 1 ? quantity : null)
+                .averageFillPrice(quantityWithPrice.signum() == 0 ? null
+                        : filledNotional.divide(quantityWithPrice, 8, RoundingMode.HALF_UP))
                 .price(o.getPrice())
                 .orderType(normalizeOrderType(o.getOrderType()))
                 .timeInForce(o.getTimeInForce())
-                .status(normalizeStatus(o.getStatus()))
+                .status(status)
                 .createdAt(parseIso(o.getReceivedAt()))
+                .filledAt(fills.stream()
+                        .map(fill -> parseIso(firstNonBlank(fill.getFilled_at(), o.getReceivedAt())))
+                        .filter(Objects::nonNull)
+                        .max(LocalDateTime::compareTo)
+                        .orElse(null))
                 .build();
+    }
+
+    private List<TastytradeOrder.TastytradeFill> orderFills(TastytradeOrder order) {
+        List<TastytradeOrder.TastytradeOrderLeg> legs = order.getLegs().stream()
+                .filter(Objects::nonNull)
+                .toList();
+        boolean hasLegFills = legs.stream().anyMatch(leg -> !leg.getFills().isEmpty());
+        if (hasLegFills) {
+            return legs.stream()
+                    .flatMap(leg -> leg.getFills().stream())
+                    .filter(Objects::nonNull)
+                    .toList();
+        }
+        return order.getFills().stream()
+                .filter(Objects::nonNull)
+                .toList();
     }
 
     private String normalizeOrderType(String orderType) {
@@ -201,7 +240,8 @@ public class TastytradeMapper {
             case "partially_filled", "partially-filled", "partially filled" -> "PARTIALLY_FILLED";
             case "cancelled", "canceled" -> "CANCELLED";
             case "expired" -> "EXPIRED";
-            case "submitted", "accepted", "pending", "received", "routed", "live", "working" -> "PENDING";
+            case "submitted", "accepted", "pending", "received", "routed", "in flight",
+                    "contingent", "live", "working", "cancel requested", "replace requested" -> "PENDING";
             case "rejected", "failed" -> "REJECTED";
             default -> tastyStatus.toUpperCase();
         };

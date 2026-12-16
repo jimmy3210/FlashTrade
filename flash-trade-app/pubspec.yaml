@@ -13,6 +13,7 @@ dependencies:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
+  data_table_2: ^2.8.0
 
   # 状態管理
   flutter_riverpod: ^2.5.1
@@ -40,6 +41,7 @@ dependencies:
   # ウィンドウ管理
   window_manager: ^0.5.1
   web_socket_channel: ^3.0.3
+  connectivity_plus: ^7.3.2
 
 dev_dependencies:
   flutter_test:

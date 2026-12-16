@@ -4,6 +4,7 @@ import 'package:flash_trade_app/features/orders/providers/orders_provider.dart';
 import 'package:flash_trade_app/features/portfolio/domain/models.dart';
 import 'package:flash_trade_app/features/portfolio/providers/portfolio_provider.dart';
 import 'package:flash_trade_app/features/trade/presentation/quick_trade_screen.dart';
+import 'package:flash_trade_app/features/trade/providers/trade_provider.dart';
 import 'package:flash_trade_app/features/watchlist/domain/watchlist_item.dart';
 import 'package:flash_trade_app/features/watchlist/providers/watchlist_provider.dart';
 import 'package:flutter/material.dart';
@@ -20,18 +21,6 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            assetViewProvider.overrideWith(
-              (ref) async => const [
-                AssetViewResponse(
-                  symbol: 'AAPL',
-                  marketValue: 19530,
-                  unrealizedPnl: 530,
-                  currentPrice: 195.30,
-                  quantity: 100,
-                  costValue: 19000,
-                ),
-              ],
-            ),
             positionsProvider.overrideWith(
               (ref) async => const [
                 PositionResponse(
@@ -114,9 +103,9 @@ void main() {
       expect(find.text('平均成本价'), findsOneWidget);
       expect(find.text('现价'), findsWidgets);
       expect(find.text('持仓盈亏'), findsOneWidget);
-      expect(find.text('已实现盈亏'), findsOneWidget);
-      expect(find.text('总净利'), findsOneWidget);
-      expect(find.text('总股数'), findsOneWidget);
+      expect(find.text('已实现盈亏'), findsNothing);
+      expect(find.text('总净利'), findsNothing);
+      expect(find.text('总股数'), findsNothing);
       expect(find.text('订单一览'), findsOneWidget);
       expect(find.text('操作'), findsOneWidget);
       expect(find.text('代码'), findsOneWidget);
@@ -126,9 +115,50 @@ void main() {
       expect(find.text('状态'), findsWidgets);
       expect(find.byTooltip('改单'), findsOneWidget);
       expect(find.byTooltip('取消订单'), findsOneWidget);
-      expect(find.byTooltip('核对状态'), findsOneWidget);
+      expect(find.byTooltip('订单确认中'), findsOneWidget);
       expect(find.text('实时交易面板'), findsNothing);
       expect(find.text('账户摘要'), findsNothing);
     },
   );
+
+  testWidgets('empty data panels show only their title rows', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentAccountBoundProvider.overrideWith((ref) async => true),
+          positionsProvider.overrideWith((ref) async => const []),
+          watchlistProvider.overrideWith((ref) async => const []),
+          ordersProvider.overrideWith((ref) async => const []),
+          portfolioSyncStatusProvider.overrideWith(
+            (ref) async => const PortfolioSyncStatusResponse(
+              brokerName: 'TASTYTRADE',
+              orders: PortfolioSyncState(status: 'NOT_SYNCED'),
+              positions: PortfolioSyncState(status: 'NOT_SYNCED'),
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            backgroundColor: AppColors.primaryBg,
+            body: QuickTradeScreen(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('自选股'), findsOneWidget);
+    expect(find.text('持仓一览'), findsOneWidget);
+    expect(find.text('订单一览'), findsOneWidget);
+    expect(find.text('暂无自选股'), findsNothing);
+    expect(find.text('暂无在仓持仓'), findsNothing);
+    expect(find.text('暂无订单'), findsNothing);
+    expect(find.text('在仓数据加载失败'), findsNothing);
+    expect(find.text('订单数据加载失败'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

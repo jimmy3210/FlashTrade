@@ -22,19 +22,24 @@ public class StompAuthenticationInterceptor implements ChannelInterceptor {
     private static final String AUTHORIZATION_HEADER = "Authorization";
     private static final List<String> USER_DESTINATIONS = List.of(
             "/user/queue/positions",
-            "/user/queue/portfolio");
+            "/user/queue/orders",
+            "/user/queue/account-summary");
+    private static final String USER_MARKET_DESTINATION_PREFIX = "/user/queue/market/";
 
     private final JwtTokenProvider jwtTokenProvider;
     private final TokenBlacklistService tokenBlacklistService;
     private final UserDetailsServiceImpl userDetailsService;
+    private final ActiveWebSocketSessionRegistry sessionRegistry;
 
     public StompAuthenticationInterceptor(
             JwtTokenProvider jwtTokenProvider,
             TokenBlacklistService tokenBlacklistService,
-            UserDetailsServiceImpl userDetailsService) {
+            UserDetailsServiceImpl userDetailsService,
+            ActiveWebSocketSessionRegistry sessionRegistry) {
         this.jwtTokenProvider = jwtTokenProvider;
         this.tokenBlacklistService = tokenBlacklistService;
         this.userDetailsService = userDetailsService;
+        this.sessionRegistry = sessionRegistry;
     }
 
     @Override
@@ -81,6 +86,10 @@ public class StompAuthenticationInterceptor implements ChannelInterceptor {
 
         UserDetails userDetails = userDetailsService.loadUserByUsername(
                 jwtTokenProvider.getUsernameFromToken(token));
+        if (userDetails instanceof JwtUserDetails jwtUserDetails
+                && jwtTokenProvider.getAuthVersion(token) != jwtUserDetails.getAuthVersion()) {
+            throw new MessageDeliveryException("STOMP authentication failed");
+        }
         if (!userDetails.isEnabled()
                 || !userDetails.isAccountNonExpired()
                 || !userDetails.isAccountNonLocked()
@@ -93,6 +102,13 @@ public class StompAuthenticationInterceptor implements ChannelInterceptor {
         Authentication authentication = new UsernamePasswordAuthenticationToken(
                 userDetails, null, userDetails.getAuthorities());
         accessor.setUser(authentication);
+        sessionRegistry.registerUsername(accessor.getSessionId(), userDetails.getUsername());
+        UserDetails latestUserDetails = userDetailsService.loadUserByUsername(userDetails.getUsername());
+        if (latestUserDetails instanceof JwtUserDetails latestJwtUserDetails
+                && jwtTokenProvider.getAuthVersion(token) != latestJwtUserDetails.getAuthVersion()) {
+            sessionRegistry.disconnectSession(accessor.getSessionId());
+            throw new MessageDeliveryException("STOMP authentication failed");
+        }
     }
 
     private void requireAuthenticated(StompHeaderAccessor accessor) {
@@ -106,8 +122,8 @@ public class StompAuthenticationInterceptor implements ChannelInterceptor {
         if (destination == null) {
             throw new MessageDeliveryException("STOMP subscription destination is required");
         }
-        boolean marketSubscription = destination.startsWith("/topic/market/")
-                && destination.substring("/topic/market/".length())
+        boolean marketSubscription = destination.startsWith(USER_MARKET_DESTINATION_PREFIX)
+                && destination.substring(USER_MARKET_DESTINATION_PREFIX.length())
                         .matches("[A-Za-z0-9._-]+");
         if (!marketSubscription && !USER_DESTINATIONS.contains(destination)) {
             throw new MessageDeliveryException("STOMP subscription destination is not allowed");

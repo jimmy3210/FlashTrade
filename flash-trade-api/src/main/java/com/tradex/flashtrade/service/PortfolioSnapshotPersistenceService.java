@@ -7,7 +7,6 @@ import com.tradex.flashtrade.entity.*;
 import com.tradex.flashtrade.exception.BrokerApiException;
 import com.tradex.flashtrade.repository.BrokerSyncStateRepository;
 import com.tradex.flashtrade.repository.OrderRepository;
-import com.tradex.flashtrade.repository.PositionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +16,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.Optional;
 
@@ -24,16 +24,16 @@ import java.util.Optional;
 public class PortfolioSnapshotPersistenceService {
 
     private final OrderRepository orderRepository;
-    private final PositionRepository positionRepository;
     private final BrokerSyncStateRepository syncStateRepository;
+    private final PositionLifecycleService positionLifecycleService;
 
     public PortfolioSnapshotPersistenceService(
             OrderRepository orderRepository,
-            PositionRepository positionRepository,
-            BrokerSyncStateRepository syncStateRepository) {
+            BrokerSyncStateRepository syncStateRepository,
+            PositionLifecycleService positionLifecycleService) {
         this.orderRepository = orderRepository;
-        this.positionRepository = positionRepository;
         this.syncStateRepository = syncStateRepository;
+        this.positionLifecycleService = positionLifecycleService;
     }
 
     @Transactional
@@ -62,7 +62,17 @@ public class PortfolioSnapshotPersistenceService {
     }
 
     @Transactional
-    public void saveTastytradeOrders(
+    public void markSuccess(Long brokerAccountId, BrokerSyncType type) {
+        markSuccessful(brokerAccountId, type);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<BrokerSyncState> getSyncState(Long brokerAccountId, BrokerSyncType type) {
+        return syncStateRepository.findByBrokerAccountIdAndDataType(brokerAccountId, type);
+    }
+
+    @Transactional
+    public boolean saveTastytradeOrders(
             User user,
             String accountId,
             Long brokerAccountId,
@@ -72,28 +82,51 @@ public class PortfolioSnapshotPersistenceService {
         }
 
         List<BrokerOrder> validatedOrders = validateOrders(brokerOrders);
+        boolean snapshotChanged = false;
         for (BrokerOrder brokerOrder : validatedOrders) {
-            Order order = orderRepository
+            Optional<Order> existingOrder = orderRepository
                     .findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
-                            user.getId(), accountId, "TASTYTRADE", brokerOrder.getExternalOrderId())
-                    .orElseGet(() -> newBrokerOrder(user, accountId, brokerAccountId, brokerOrder));
+                            user.getId(), accountId, "TASTYTRADE", brokerOrder.getExternalOrderId());
+            if (existingOrder.isEmpty() && brokerOrder.getClientOrderId() != null
+                    && !brokerOrder.getClientOrderId().isBlank()) {
+                existingOrder = orderRepository
+                        .findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
+                                user.getId(), accountId, "TASTYTRADE", brokerOrder.getClientOrderId());
+            }
+            Order order = existingOrder.orElseGet(
+                    () -> newBrokerOrder(user, accountId, brokerAccountId, brokerOrder));
             if (order.getBrokerAccountId() != null
                     && !order.getBrokerAccountId().equals(brokerAccountId)) {
                 throw invalidBrokerResponse("Tastytrade order is associated with a different account");
             }
+            if (order.getClientOrderId() != null && brokerOrder.getClientOrderId() != null
+                    && !order.getClientOrderId().equals(brokerOrder.getClientOrderId())) {
+                throw invalidBrokerResponse("Tastytrade order client ID does not match the stored order");
+            }
 
+            if (!hasOrderSnapshotChanged(order, brokerOrder, brokerAccountId)) {
+                continue;
+            }
             order.setBrokerAccountId(brokerAccountId);
+            order.setExternalOrderId(brokerOrder.getExternalOrderId());
+            if (brokerOrder.getClientOrderId() != null) {
+                order.setClientOrderId(brokerOrder.getClientOrderId());
+            }
             order.setSymbol(brokerOrder.getSymbol());
             order.setSide(parseSide(brokerOrder.getSide()));
             order.setPositionEffect(brokerOrder.getPositionEffect());
             order.setQuantity(brokerOrder.getQuantity());
             order.setPrice(brokerOrder.getPrice());
             order.setLimitPrice(brokerOrder.getPrice());
+            order.setAveragePrice(brokerOrder.getAverageFillPrice());
             order.setOrderType(brokerOrder.getOrderType() == null
                     ? "UNKNOWN" : brokerOrder.getOrderType());
             order.setTimeInForce(brokerOrder.getTimeInForce());
             order.setStopPrice(brokerOrder.getStopPrice());
             order.setStatus(parseStatus(brokerOrder.getStatus()));
+            if (brokerOrder.getFilledQuantity() != null) {
+                order.setFilledQuantity(brokerOrder.getFilledQuantity());
+            }
             if (brokerOrder.getCreatedAt() != null && order.getId() == null) {
                 order.setCreatedAt(brokerOrder.getCreatedAt());
             }
@@ -101,8 +134,44 @@ public class PortfolioSnapshotPersistenceService {
                 order.setFilledAt(brokerOrder.getFilledAt());
             }
             orderRepository.save(order);
+            snapshotChanged = true;
         }
         markSuccessful(brokerAccountId, BrokerSyncType.ORDERS);
+        return snapshotChanged;
+    }
+
+    private boolean hasOrderSnapshotChanged(
+            Order order,
+            BrokerOrder brokerOrder,
+            Long brokerAccountId) {
+        return order.getId() == null
+                || !Objects.equals(order.getBrokerAccountId(), brokerAccountId)
+                || !Objects.equals(order.getExternalOrderId(), brokerOrder.getExternalOrderId())
+                || (brokerOrder.getClientOrderId() != null
+                        && !Objects.equals(order.getClientOrderId(), brokerOrder.getClientOrderId()))
+                || !Objects.equals(order.getSymbol(), brokerOrder.getSymbol())
+                || !Objects.equals(order.getSide(), parseSide(brokerOrder.getSide()))
+                || !Objects.equals(order.getPositionEffect(), brokerOrder.getPositionEffect())
+                || !decimalEquals(order.getQuantity(), brokerOrder.getQuantity())
+                || !decimalEquals(order.getPrice(), brokerOrder.getPrice())
+                || !decimalEquals(order.getLimitPrice(), brokerOrder.getPrice())
+                || !decimalEquals(order.getAveragePrice(), brokerOrder.getAverageFillPrice())
+                || !Objects.equals(
+                        order.getOrderType(),
+                        brokerOrder.getOrderType() == null ? "UNKNOWN" : brokerOrder.getOrderType())
+                || !Objects.equals(order.getTimeInForce(), brokerOrder.getTimeInForce())
+                || !decimalEquals(order.getStopPrice(), brokerOrder.getStopPrice())
+                || !Objects.equals(order.getStatus(), parseStatus(brokerOrder.getStatus()))
+                || (brokerOrder.getFilledQuantity() != null
+                        && !decimalEquals(order.getFilledQuantity(), brokerOrder.getFilledQuantity()))
+                || (brokerOrder.getFilledAt() != null
+                        && !Objects.equals(order.getFilledAt(), brokerOrder.getFilledAt()));
+    }
+
+    private boolean decimalEquals(BigDecimal current, BigDecimal incoming) {
+        return current == null || incoming == null
+                ? current == incoming
+                : current.compareTo(incoming) == 0;
     }
 
     @Transactional
@@ -116,42 +185,8 @@ public class PortfolioSnapshotPersistenceService {
         }
 
         List<BrokerPosition> positions = validatePositions(portfolio.getPositions());
-        Set<String> symbols = new HashSet<>();
-        List<Position> snapshots = new ArrayList<>();
-        for (BrokerPosition brokerPosition : positions) {
-            if (brokerPosition.getQuantity().signum() == 0) {
-                continue;
-            }
-            String symbol = brokerPosition.getSymbol().trim().toUpperCase(Locale.ROOT);
-            if (!symbols.add(symbol)) {
-                throw invalidBrokerResponse("Tastytrade position response contains duplicate symbols");
-            }
-
-            Position position = positionRepository
-                    .findByUserIdAndAccountIdAndSymbolAndBrokerName(
-                            user.getId(), accountId, symbol, "TASTYTRADE")
-                    .orElseGet(Position::new);
-            position.setUser(user);
-            position.setAccountId(accountId);
-            position.setSymbol(symbol);
-            position.setBrokerName("TASTYTRADE");
-            position.setQuantity(brokerPosition.getQuantity());
-            position.setAverageCost(brokerPosition.getAverageCost() == null
-                    ? BigDecimal.ZERO : brokerPosition.getAverageCost());
-            position.setCurrentPrice(brokerPosition.getCurrentPrice());
-            position.setMarketValue(brokerPosition.getMarketValue());
-            position.setUnrealizedPnl(brokerPosition.getUnrealizedPnl());
-            snapshots.add(position);
-        }
-
-        positionRepository.saveAll(snapshots);
-        if (symbols.isEmpty()) {
-            positionRepository.deleteByUserIdAndAccountIdAndBrokerName(
-                    user.getId(), accountId, "TASTYTRADE");
-        } else {
-            positionRepository.deleteByUserIdAndAccountIdAndBrokerNameAndSymbolNotIn(
-                    user.getId(), accountId, "TASTYTRADE", List.copyOf(symbols));
-        }
+        positionLifecycleService.reconcileSnapshot(
+                user, accountId, brokerAccountId, "TASTYTRADE", positions);
         markSuccessful(brokerAccountId, BrokerSyncType.POSITIONS);
     }
 
@@ -199,6 +234,7 @@ public class PortfolioSnapshotPersistenceService {
         order.setAccountId(accountId);
         order.setBrokerName("TASTYTRADE");
         order.setExternalOrderId(brokerOrder.getExternalOrderId());
+        order.setClientOrderId(brokerOrder.getClientOrderId());
         order.setBrokerAccountId(brokerAccountId);
         order.setOrderSource(OrderSource.BROKER);
         return order;

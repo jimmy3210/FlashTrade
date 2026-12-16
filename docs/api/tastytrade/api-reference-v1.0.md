@@ -1,6 +1,6 @@
 # Tastytrade Open API 全量摘要
 
-> **文档版本：**内部版 1.0 | **官方资料读取日期：**2026-11-23（America/New_York） | **整理范围：**官方 API Reference 索引中的 16 个服务、96 个 operation。
+> **文档版本：**内部版 1.0 | **官方资料读取日期：**2026-12-11（America/New_York） | **整理范围：**官方 API Reference 索引中的 16 个服务、97 个 operation；同时核对 127 个 Markdown 页面、16 份 OpenAPI 3.1 规范及 AsyncAPI 流规范。
 > **用途边界：**这是中文功能摘要，不替代官方 OpenAPI 的字段、参数、枚举和响应 Schema，也不表示 FlashTrade 已实现这些接口。
 
 官方 API Reference 会更新。实施前应重新核对对应操作的 Markdown 页面、OpenAPI 3.1 规范及 Release Notes；不要只依据本文提交交易请求。
@@ -23,9 +23,9 @@
 | Quote Alerts | 3 | 报价提醒查询、创建和删除 |
 | Risk Parameters | 4 | 价格区间、有效保证金要求和仓位限制 |
 | Symbol Search | 1 | 符号搜索 |
-| Transactions | 3 | 账户流水和费用汇总 |
+| Transactions | 4 | 账户流水、费用汇总和交易量促销 |
 | Watchlists | 9 | 用户、公开及配对观察列表 |
-| **合计** | **96** | **16 个服务** |
+| **合计** | **97** | **16 个服务** |
 
 ## 2. 通用契约与操作注意事项
 
@@ -40,6 +40,7 @@
 ### 2.2 API 版本与 Schema
 
 - Tastytrade 的 API 版本使用日期格式 `YYYYMMDD`，通过 `Accept-Version` 请求头指定。
+- `20261012` Release 只影响 Order API：订单搜索要求 `start-date` 或 `start-at`，客户级 live orders 增加分页；未显式指定版本的 Order API 当前仍使用旧版 `20250813`。FlashTrade REST Builder 当前显式发送 `Accept-Version: 20261012`，订单分页实现按新契约处理；本项目没有调用客户级 live orders。
 - 已弃用版本至少有 6 个月迁移窗口；请求不再支持的旧版本会得到 HTTP 406。
 - Reference 页面没有版本选择器，页面内容本身不能证明特定版本当前仍受支持。应同时查看 OpenAPI 规范中的 `deprecated` 标记和 Release Notes。
 - 字段名、请求体结构和每个操作的参数以对应 OpenAPI Schema 为准；以下摘要不复制完整字段表。
@@ -47,15 +48,16 @@
 ### 2.3 分页、错误与限流
 
 - 分页、排序和过滤参数因接口而异，按各操作的 Schema 和分页指南实现；大集合不可假设单次响应完整。
-- 错误响应包含 `error.code` 与 `error.message`；下单预检错误还可能包含 `error.errors[]`，成功响应可包含不阻断操作的 `data.warnings[]`。按错误码分支，不要依赖错误文本作为唯一判断。
+- 错误响应包含 `error.code` 与 `error.message`；下单预检错误还可能包含 `error.errors[]`。`warnings` 含义依操作而定：普通 Dry Run 文档明确说明出现 warning 即表示实际提交会被拒绝；不能从其他操作的 warning 语义推断订单预检可继续。
 - REST 限流没有公开的逐端点数值配额，也没有供客户端依赖的限流响应头。遇到 429、5xx 或网络错误时采用带 jitter 的指数退避并限制次数；不要紧密循环。
 - 反复登录失败可能导致来源 IP 被临时阻断（官方指南称约 8 小时），表现可能是连接超时，而非 429。
 
 ### 2.4 订单提交、幂等与未知结果
 
 - 提交订单前先调用对应的 Dry Run，并检查错误、警告、购买力和保证金影响。
+- 普通订单提交成功的 `201` 响应按该操作读取 `data.order.id`/`status`；复杂订单读取 `data.complex-order.id` 和组件订单结果。`201` 表示订单已被接受/路由，不等于交易所已确认挂单或已成交。后续状态及成交明细通过对应单笔 GET 操作读取，不能把提交响应结构直接套用于详情响应。
 - Tastytrade 不提供通用 `Idempotency-Key` 请求头，也不会对重复提交去重。`external-identifier` 是客户端关联字段，不是服务端幂等键。
-- 下单响应超时、网络中断或 5xx 时，结果属于未知：先查询订单（包括 `external-identifier`、订单状态和提交日期范围），确认订单不存在后才能考虑重试；不能盲目重复 POST。
+- 下单响应超时、网络中断、5xx 或成功响应解析失败时，结果属于未知：先按实际订单类型调用官方详情/列表端点；普通订单搜索至少提供 `start-date` 或 `start-at` 并遍历全部分页，在回包中核对 `external-identifier`、状态和提交时间。复杂订单用对应复杂订单查询端点及其分页。只有完整核实订单不存在并遵守本地幂等约束后，才可考虑重试；不能盲目重复 POST。
 - 撤单、改单和替换前先读取订单当前状态；已成交、已取消或已拒绝的终态订单不能按原状态再次操作。
 
 ### 2.5 行情、实时流和 Sandbox
@@ -66,7 +68,7 @@
 - Sandbox 使用模拟资金，订单不会进入真实市场；状态约每 24 小时重置。
 - 官方 Sandbox 文档说明 REST `/market-data`、`/market-metrics` 返回 502，净清算价值历史为 Production-only。Sandbox 的模拟成交不能证明真实市场撮合表现。
 
-## 3. 96 个 API 操作摘要
+## 3. 97 个 API 操作摘要
 
 以下路径均相对于对应环境的 REST Base URL。操作标题链接到官方服务索引；请求参数、响应结构和示例以该索引中的单项文档及 OpenAPI 规范为准。
 
@@ -224,13 +226,14 @@
 
 - `GET /symbols/search/{symbol}` — 搜索符号及匹配标的。
 
-### 3.15 Transactions（3）
+### 3.15 Transactions（4）
 
 官方：[服务索引](https://developer.tastytrade.com/reference/transactions.md) · [OpenAPI](https://developer.tastytrade.com/openapi/transactions.json)
 
 - `GET /accounts/{account_number}/transactions` — 列出账户交易流水。
 - `GET /accounts/{account_number}/transactions/{id}` — 查询单笔交易流水。
 - `GET /accounts/{account_number}/transactions/total-fees` — 查询当日费用汇总。
+- `GET /accounts/{account_number}/trade-volume-promotions/{promo_code}` — 查询账户指定交易量促销的使用情况。
 
 ### 3.16 Watchlists（9）
 
@@ -246,7 +249,58 @@
 - `PUT /watchlists/{watchlist_name}` — 替换/更新指定观察列表。
 - `DELETE /watchlists/{watchlist_name}` — 删除指定观察列表。
 
-## 4. 官方资料与复核入口
+## 4. FlashTrade 实际接入核对（2026-12-13）
+
+下表按本地调用点核对官方操作、请求/响应边界及当前可达状态。它用于区分“官方存在”与“系统实际使用”，不是 97 个官方操作的本地支持声明。
+
+| 本地能力/调用点 | 官方操作与请求 | 响应读取与状态语义 | 当前边界 |
+|---|---|---|---|
+| 账户凭证验证 | `POST /oauth/token`；随后 `GET /customers/me/accounts` | OAuth token envelope 与 `data.items` 分别解析；仅验证授权可见账户 | personal Grant；不提供第三方 OAuth consent 流程 |
+| 余额/账户状态 | `GET /accounts/{account}/balances`、`/balance-snapshots`、`/trading-status` | 分别解析 `data`、快照分页/字段、状态 DTO；格式无效时应失败而非伪造默认值 | 余额写入本地快照后供摘要读取；无当前环境的初始快照时由后端先同步并成功落库再返回；失败不覆盖旧快照 |
+| 市场时段/自动订单有效期 | `GET /market-time/equities/sessions/current` | 解析 `data` 中当前/前一/下一 session 的 ISO-8601 时刻；盘前/盘中/盘后按 API 的 `start-at`、`open-at`、`close-at`、`close-at-ext` 分类；夜盘按 20:00–04:00 窗口并要求 API 返回次日有效 session | 市场卡片读后端数据库快照，由后端初始化并定时刷新；下单时 TIF 仍即时查询券商，不依赖展示快照；不使用本地假日/提前收盘表；`state` 在 OpenAPI 中未定义枚举，因此不猜测其字符串值；MOCK 保持模拟 DAY。该 equities 端点不是按个股交易所分别查询 |
+| 持仓/流水 | `GET /accounts/{account}/positions?include-marks=true`、`/transactions` | 持仓按 `data.items` 解析；流水按日期与 `page-offset` 完整分页 | 只同步本地需要的持仓和 Trade 流水，不覆盖所有交易流水端点 |
+| 普通订单读取 | `GET /accounts/{account}/orders`、`GET /accounts/{account}/orders/{id}` | 列表使用时间过滤和分页；详情从 `data` 订单对象解析，检查 ID、legs/fills | 不调用 `/orders/live`；列表与详情不是同一 envelope |
+| 普通订单写入 | `POST /accounts/{account}/orders/dry-run`、`POST /accounts/{account}/orders`、`PUT/DELETE /accounts/{account}/orders/{id}` | Dry Run 的任一 warning 按该操作文档视为阻断；POST 使用 `data.order`，201 后用 ID 单次 GET 回读；PUT 使用操作自己的订单回包；DELETE 读取 `data` 订单并核对 ID/状态 | 下单前预检由配置控制；DELETE 200 是 `Cancel Requested` 阶段的受理回执，不表示最终 `Cancelled`；网络/5xx 结果未知时不重放 |
+| Watchlist 同步 | `GET/POST /watchlists`、`PUT /watchlists/{name}` | 读取 `data.items`；PUT 是全量替换，需保留 `group-name`、`order-index` 及完整 entries | 仅同步用户 watchlist；不接入 public/pairs watchlists |
+| 行情快照/行情流 | `GET /api-quote-tokens`、`GET /market-data/by-type`；DXLink WebSocket | quote token 解析 token/stream URL；REST 快照按最多 100 symbols 批量；DXLink 按 COMPACT 消息解析 | Sandbox 行情快照不可用；流受配置及账户/会话配额约束 |
+| 账户事件流 | Account Streamer WebSocket | 只处理通知并触发后端 REST 同步，不以事件消息直接覆盖数据库订单/持仓 | 默认关闭；需要相同授权环境/Grant 的账户 |
+| 复杂订单 | Adapter 有 POST、Dry Run 和 DELETE 方法；TradeExecutionService 对 Tastytrade 复杂订单提交执行安全门禁并在发送前拒绝。DELETE 路径仍可达 | DELETE 读取复合响应并核对整体 ID；当前没有完整复杂订单 GET/聚合响应模型，组件状态未映射/持久化 | 不得描述为 Quick Trade 或完整复杂订单已接入；逐腿行情校验和组件状态闭环未完成 |
+
+**账户余额摘要读模型：**`GET /api/v1/trade/current-account/summary` 返回本地数据库中与当前账户环境匹配的余额快照。首次没有有效快照时，后端完成券商读取、字段校验和持久化后才返回；后续由后端异步刷新。现金或购买力字段缺失时同步失败，不写入伪造值；刷新失败时保留同环境的上次成功快照。客户端不呈现内部同步状态；没有可读快照时使用中性占位符。
+
+### 4.1 股票市场时段接入（2026-12-13）
+
+- **展示与同步：**客户端调用授权 API；`TradeExecutionService` 校验绑定账户后，
+  `BrokerAccountMarketStatusSyncService` 读取按账户和环境隔离的数据库快照。首次没有匹配快照时，
+  后端同步券商数据、写入数据库后才返回；后续由后端为活跃订阅账户轮询更新，UI 不负责券商同步。
+  自动订单 TIF 不读取该展示快照，仍在下单路径即时请求券商并按最新结果校验。
+- **调用环境：**`TastytradeBrokerClient` 通过
+  `TastytradeRestClient.getCurrentEquitiesSession` 请求当前 session。MOCK 环境不请求券商 API；
+  SANDBOX/Production 使用绑定账户对应环境的 OAuth token 和 Base URL。
+- **官方操作：**`GET /market-time/equities/sessions/current`。所有请求仍需 OAuth access token 和
+  `User-Agent`；该操作不要求额外 OAuth scope。响应的 `data` 对象包含 `instrument-collection`、
+  当前 session 时段，以及可选的 `previous-session`、`next-session`。时刻按 ISO-8601 offset
+  解析为绝对时间，不能假设固定 UTC offset。
+- **状态计算：**当前 session 的 `start-at` 至 `open-at` 映射盘前，`open-at` 至 `close-at`
+  映射盘中，`close-at` 至 `close-at-ext` 映射盘后。夜盘按纽约时间 20:00–04:00 判断，并要求
+  API 返回次日 04:00 的有效 session；休市日和提前收盘不再从本地假日表推算。顶部市场状态和
+  自动订单 TIF 共用该解析结果。
+- **失败语义：**401 时按现有 OAuth 流程刷新 token 并重试一次；API 错误、无效响应或缺失时段
+  字段会显式失败，不回退到本地日历。首次同步失败时不会创建成功形状的快照；已有快照刷新失败
+  时保留最后一次成功值。数据库中的 `UNAVAILABLE` 表示有效的休市结果；请求失败不会伪装成休市，
+  客户端仅以中性占位符表示暂时没有可展示数据。MOCK 仍返回模拟 `DAY`。
+- **持久化与边界：**数据库每个绑定账户仅保留当前展示状态及来源环境/更新时间，不保存历史 session。
+  独立的 `/market-time/equities/holidays` 尚未调用。此端点提供通用 equities 日历，不是按
+  Nasdaq/NYSE 或个股分别查询，也不代表个股没有停牌。OpenAPI 中的 `state` 只有 `string` 类型、
+  没有定义枚举，所以本地不猜测其字符串取值。
+- **验证记录：**使用本地 HTTP mock 覆盖授权请求、session 时间解析、格式错误失败及市场时段
+  边界；`mvn -q test` 通过。未连接 Sandbox 或 Production 账户实测。
+
+除上表外，独立假期列表 `/market-time/equities/holidays`、其他 Market Sessions 操作、Backtesting、Instrument/Option Chain、Margin、Market Metrics、NLV、Quote Alerts、Risk Parameters、Symbol Search、客户级订单、订单 PATCH/Live、复杂订单列表/详情/PATCH 等官方操作未接入 FlashTrade 当前 Tastytrade 调用路径。新增这些功能前仍须按官方操作逐项完成契约核对。
+
+**此前不完整的原因：**只按局部功能和内部摘要核对，未把 Reference 全部操作、引用 schema、认证/流/错误/版本文档与本地真实调用点放进同一清单；同时把“Adapter 有方法”与“服务可达”混为一谈，并复用普通订单的成功/详情假设。后续按仓库后端规则维护双清单及每个操作独立的请求—响应—后续查询测试。
+
+## 5. 官方资料与复核入口
 
 - [API Reference 总索引](https://developer.tastytrade.com/reference/)
 - [Agent/LLM 文档索引（含全部 API 路径和 OpenAPI 下载）](https://developer.tastytrade.com/llms.txt)
@@ -258,3 +312,6 @@
 - [实时流说明](https://developer.tastytrade.com/docs/concepts/streaming.md)
 - [错误参考](https://developer.tastytrade.com/reference/errors.md)
 - [Release Notes](https://developer.tastytrade.com/docs/release-notes.md)
+- [当前股票交易时段 API](https://developer.tastytrade.com/reference/market-sessions/getMarketTimeEquitiesSessionsCurrent.md)
+- [股票假期 API（尚未接入）](https://developer.tastytrade.com/reference/market-sessions/getMarketTimeEquitiesHolidays.md)
+- [Market Sessions OpenAPI](https://developer.tastytrade.com/openapi/market-sessions.json)

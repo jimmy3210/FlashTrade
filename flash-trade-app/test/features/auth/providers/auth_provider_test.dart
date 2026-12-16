@@ -7,6 +7,13 @@ import 'package:flash_trade_app/core/storage/secure_storage.dart';
 import 'package:flash_trade_app/features/auth/data/auth_repository.dart';
 import 'package:flash_trade_app/features/auth/domain/auth_state.dart';
 import 'package:flash_trade_app/features/auth/providers/auth_provider.dart';
+import 'package:flash_trade_app/features/auth/providers/user_session_provider.dart';
+import 'package:flash_trade_app/features/orders/data/orders_repository.dart';
+import 'package:flash_trade_app/features/orders/domain/models.dart';
+import 'package:flash_trade_app/features/orders/providers/orders_provider.dart';
+import 'package:flash_trade_app/features/portfolio/data/portfolio_repository.dart';
+import 'package:flash_trade_app/features/portfolio/domain/models.dart';
+import 'package:flash_trade_app/features/portfolio/providers/portfolio_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,33 +70,6 @@ void main() {
       expect(await SecureStorageService.getRememberedUsername(), isNull);
     });
 
-    test(
-      'pending order markers are isolated per user and survive logout',
-      () async {
-        await SecureStorageService.saveActiveUsername('trader');
-        await SecureStorageService.savePendingOrderId(
-          username: 'trader',
-          clientOrderId: 'client-order-1',
-        );
-
-        expect(
-          await SecureStorageService.getPendingOrderId('trader'),
-          'client-order-1',
-        );
-        expect(
-          await SecureStorageService.getPendingOrderId('another-trader'),
-          isNull,
-        );
-
-        await SecureStorageService.clearActiveUsername();
-
-        expect(
-          await SecureStorageService.getPendingOrderId('trader'),
-          'client-order-1',
-        );
-      },
-    );
-
     test('login, refresh, and logout use the rotated token pair', () async {
       storedTokens.clear();
       final adapter = _SessionFlowAdapter();
@@ -120,7 +100,11 @@ void main() {
         'Bearer initial-access',
         'Bearer rotated-access',
       ]);
-      expect(adapter.refreshRequestBody, {'refreshToken': 'initial-refresh'});
+      expect(adapter.refreshRequestBody, {'refresh_token': 'initial-refresh'});
+      expect(adapter.loginRequestBody, {
+        'user_id': 'trader',
+        'password': 'password',
+      });
       expect(storedTokens['flash_trade_access_token'], 'rotated-access');
       expect(storedTokens['flash_trade_refresh_token'], 'rotated-refresh');
 
@@ -128,7 +112,7 @@ void main() {
 
       expect(logoutResult, LogoutResult.completed);
       expect(adapter.logoutAuthorization, 'Bearer rotated-access');
-      expect(adapter.logoutRequestBody, {'refreshToken': 'rotated-refresh'});
+      expect(adapter.logoutRequestBody, {'refresh_token': 'rotated-refresh'});
       expect(adapter.loginRequestCount, 1);
       expect(adapter.refreshRequestCount, 1);
       expect(adapter.positionsRequestCount, 2);
@@ -155,7 +139,99 @@ void main() {
       expect(storedTokens['flash_trade_access_token'], 'new-access-token');
       expect(storedTokens['flash_trade_refresh_token'], 'new-refresh-token');
       expect(storedTokens['flash_trade_active_username'], 'trader');
+      expect(container.read(activeUsernameProvider), 'trader');
       expect(container.read(authProvider).value, isA<AuthAuthenticated>());
+    });
+
+    test(
+      'password change saves rotated tokens and refreshes user-scoped data',
+      () async {
+        final repository = _FakeAuthRepository(
+          passwordChangeResult: const LoginResponse(
+            accessToken: 'changed-access-token',
+            refreshToken: 'changed-refresh-token',
+          ),
+        );
+        final container = ProviderContainer(
+          overrides: [authRepositoryProvider.overrideWithValue(repository)],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(authProvider.future);
+        final previousGeneration = container.read(
+          userSessionGenerationProvider,
+        );
+        await container
+            .read(authProvider.notifier)
+            .changePassword(
+              currentPassword: 'old-password',
+              newPassword: 'new-password',
+            );
+
+        expect(
+          storedTokens['flash_trade_access_token'],
+          'changed-access-token',
+        );
+        expect(
+          storedTokens['flash_trade_refresh_token'],
+          'changed-refresh-token',
+        );
+        expect(container.read(authProvider).value, isA<AuthAuthenticated>());
+        expect(
+          (container.read(authProvider).value! as AuthAuthenticated)
+              .accessToken,
+          'changed-access-token',
+        );
+        expect(
+          container.read(userSessionGenerationProvider),
+          previousGeneration + 1,
+        );
+        expect(repository.passwordChangeCalls, 1);
+        expect(repository.lastCurrentPassword, 'old-password');
+        expect(repository.lastNewPassword, 'new-password');
+      },
+    );
+
+    test('login invalidates user-scoped order and portfolio caches', () async {
+      final ordersRepository = _CountingOrdersRepository();
+      final portfolioRepository = _CountingPortfolioRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(
+            _FakeAuthRepository(
+              loginResult: const LoginResponse(
+                accessToken: 'next-user-access',
+                refreshToken: 'next-user-refresh',
+              ),
+            ),
+          ),
+          ordersRepositoryProvider.overrideWithValue(ordersRepository),
+          portfolioRepositoryProvider.overrideWithValue(portfolioRepository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final ordersSubscription = container.listen(ordersProvider, (_, _) {});
+      final positionsSubscription = container.listen(
+        positionsProvider,
+        (_, _) {},
+      );
+      addTearDown(ordersSubscription.close);
+      addTearDown(positionsSubscription.close);
+
+      await container.read(authProvider.future);
+      await container.read(ordersProvider.future);
+      await container.read(positionsProvider.future);
+      expect(ordersRepository.getOrdersCallCount, 1);
+      expect(portfolioRepository.getPositionsCallCount, 1);
+
+      await container
+          .read(authProvider.notifier)
+          .login('next-user', 'password');
+      await container.read(ordersProvider.future);
+      await container.read(positionsProvider.future);
+
+      expect(ordersRepository.getOrdersCallCount, 2);
+      expect(portfolioRepository.getPositionsCallCount, 2);
     });
 
     test('restores active username for an existing token session', () async {
@@ -171,6 +247,7 @@ void main() {
       await container.read(authProvider.future);
 
       expect(storedTokens['flash_trade_active_username'], 'legacy-trader');
+      expect(container.read(activeUsernameProvider), 'legacy-trader');
     });
 
     test('clears local tokens after confirmed server revocation', () async {
@@ -187,6 +264,7 @@ void main() {
       expect(repository.logoutCalls, 1);
       expect(repository.lastRefreshToken, 'refresh-token');
       expect(storedTokens, isEmpty);
+      expect(container.read(activeUsernameProvider), isNull);
       expect(container.read(authProvider).value, isA<AuthUnauthenticated>());
     });
 
@@ -221,15 +299,23 @@ class _FakeAuthRepository extends AuthRepository {
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
     ),
+    this.passwordChangeResult = const LoginResponse(
+      accessToken: 'changed-access-token',
+      refreshToken: 'changed-refresh-token',
+    ),
   }) : super(Dio());
 
   final DioException? failure;
   final LoginResponse loginResult;
+  final LoginResponse passwordChangeResult;
   int logoutCalls = 0;
+  int passwordChangeCalls = 0;
   String? lastRefreshToken;
+  String? lastCurrentPassword;
+  String? lastNewPassword;
 
   @override
-  Future<LoginResponse> login(String username, String password) async {
+  Future<LoginResponse> login(String userId, String password) async {
     return loginResult;
   }
 
@@ -240,6 +326,17 @@ class _FakeAuthRepository extends AuthRepository {
     final error = failure;
     if (error != null) throw error;
   }
+
+  @override
+  Future<LoginResponse> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    passwordChangeCalls++;
+    lastCurrentPassword = currentPassword;
+    lastNewPassword = newPassword;
+    return passwordChangeResult;
+  }
 }
 
 class _SessionFlowAdapter implements HttpClientAdapter {
@@ -249,6 +346,7 @@ class _SessionFlowAdapter implements HttpClientAdapter {
   int logoutRequestCount = 0;
   final List<String?> positionsAuthorizationHeaders = [];
   String? logoutAuthorization;
+  Map<String, dynamic>? loginRequestBody;
   Map<String, dynamic>? refreshRequestBody;
   Map<String, dynamic>? logoutRequestBody;
 
@@ -262,6 +360,7 @@ class _SessionFlowAdapter implements HttpClientAdapter {
     switch (options.uri.path) {
       case ApiConstants.login:
         loginRequestCount++;
+        loginRequestBody = requestBody;
         return _successResponse({
           'accessToken': 'initial-access',
           'refreshToken': 'initial-refresh',
@@ -285,6 +384,7 @@ class _SessionFlowAdapter implements HttpClientAdapter {
             'data': {'fieldErrors': [], 'traceId': 'trace-session-refresh'},
           }, statusCode: 401);
         }
+
         return _successResponse({'positions': []});
       case ApiConstants.logout:
         logoutRequestCount++;
@@ -331,4 +431,28 @@ class _SessionFlowAdapter implements HttpClientAdapter {
       Headers.contentTypeHeader: ['application/json; charset=utf-8'],
     },
   );
+}
+
+class _CountingOrdersRepository extends OrdersRepository {
+  _CountingOrdersRepository() : super(Dio());
+
+  int getOrdersCallCount = 0;
+
+  @override
+  Future<List<OrderResponse>> getOrders() async {
+    getOrdersCallCount++;
+    return [];
+  }
+}
+
+class _CountingPortfolioRepository extends PortfolioRepository {
+  _CountingPortfolioRepository() : super(Dio());
+
+  int getPositionsCallCount = 0;
+
+  @override
+  Future<List<PositionResponse>> getPositions() async {
+    getPositionsCallCount++;
+    return [];
+  }
 }

@@ -1,7 +1,7 @@
 package com.tradex.flashtrade.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tradex.flashtrade.dto.auth.LoginRequest;
+import com.tradex.flashtrade.dto.auth.TraderLoginRequest;
 import com.tradex.flashtrade.dto.auth.LoginResponse;
 import com.tradex.flashtrade.dto.auth.LogoutRequest;
 import com.tradex.flashtrade.dto.auth.TokenRefreshRequest;
@@ -10,12 +10,14 @@ import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.exception.GlobalExceptionHandler;
 import com.tradex.flashtrade.config.SecurityConfig;
+import com.tradex.flashtrade.config.ApiJsonConfig;
 import com.tradex.flashtrade.service.AuthService;
 import com.tradex.flashtrade.security.ClientIpResolver;
 import com.tradex.flashtrade.security.JwtAuthenticationFilter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -42,13 +44,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         classes = {SecurityConfig.class, JwtAuthenticationFilter.class}
     )
 )
-@Import(GlobalExceptionHandler.class)
+@Import({GlobalExceptionHandler.class, ApiJsonConfig.class})
 class AuthControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @Autowired
+    @Qualifier("apiObjectMapper")
     private ObjectMapper objectMapper;
 
     @MockitoBean(name = "appAuthService")
@@ -87,7 +90,7 @@ class AuthControllerTest {
     @Test
     @DisplayName("POST /api/auth/login - 登录成功返回 200 和 Token")
     void login_success() throws Exception {
-        LoginRequest request = new LoginRequest("trader01", "password123");
+        TraderLoginRequest request = new TraderLoginRequest("trader01", "password123");
         LoginResponse response = LoginResponse.builder()
                 .accessToken("access-token")
                 .refreshToken("refresh-token")
@@ -102,16 +105,16 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
-                .andExpect(jsonPath("$.data.accessToken").value("access-token"))
-                .andExpect(jsonPath("$.data.refreshToken").value("refresh-token"))
-                .andExpect(jsonPath("$.data.tokenType").value("Bearer"))
-                .andExpect(jsonPath("$.data.expiresIn").value(3600));
+                .andExpect(jsonPath("$.data.access_token").value("access-token"))
+                .andExpect(jsonPath("$.data.refresh_token").value("refresh-token"))
+                .andExpect(jsonPath("$.data.token_type").value("Bearer"))
+                .andExpect(jsonPath("$.data.expires_in").value(3600));
     }
 
     @Test
     @DisplayName("POST /api/auth/login - 凭证错误返回 401")
     void login_invalidCredentials() throws Exception {
-        LoginRequest request = new LoginRequest("trader01", "wrong-password");
+        TraderLoginRequest request = new TraderLoginRequest("trader01", "wrong-password");
         when(authService.login(any(), any()))
                 .thenThrow(new BusinessException(ErrorCode.INVALID_CREDENTIALS));
 
@@ -120,8 +123,8 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
-                .andExpect(jsonPath("$.data.fieldErrors").isArray())
-                .andExpect(jsonPath("$.data.traceId").isNotEmpty());
+                .andExpect(jsonPath("$.data.field_errors").isArray())
+                .andExpect(jsonPath("$.data.trace_id").isNotEmpty());
     }
 
     @Test
@@ -129,11 +132,11 @@ class AuthControllerTest {
     void login_validationError() throws Exception {
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"\",\"password\":\"\"}"))
+                        .content("{\"userId\":\"\",\"password\":\"\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.data.fieldErrors[0].code").value("REQUIRED"))
-                .andExpect(jsonPath("$.data.traceId").isNotEmpty());
+                .andExpect(jsonPath("$.data.field_errors[0].code").value("REQUIRED"))
+                .andExpect(jsonPath("$.data.trace_id").isNotEmpty());
     }
 
     @Test
@@ -145,7 +148,7 @@ class AuthControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_ARGUMENT"))
                 .andExpect(jsonPath("$.message").value("请求体格式无效"))
-                .andExpect(jsonPath("$.data.traceId").isNotEmpty());
+                .andExpect(jsonPath("$.data.trace_id").isNotEmpty());
 
         verifyNoInteractions(authService);
     }
@@ -172,8 +175,8 @@ class AuthControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))
-                .andExpect(jsonPath("$.data.accessToken").value("new-access-token"))
-                .andExpect(jsonPath("$.data.refreshToken").value("new-refresh-token"));
+                .andExpect(jsonPath("$.data.access_token").value("new-access-token"))
+                .andExpect(jsonPath("$.data.refresh_token").value("new-refresh-token"));
     }
 
     @Test

@@ -54,6 +54,7 @@ class TastytradeMapperTest {
                   "data": {
                     "items": [{
                       "id": "order-1",
+                    "external-identifier": "client-order-1",
                       "status": "Filled",
                       "received-at": "2026-11-22T12:00:00Z",
                       "legs": [{
@@ -81,9 +82,13 @@ class TastytradeMapperTest {
 
         var order = mapper.toOrders(response).get(0);
         assertEquals("AAPL", order.getSymbol());
+        assertEquals("client-order-1", order.getClientOrderId());
         assertEquals("BUY", order.getSide());
         assertEquals(com.tradex.flashtrade.entity.PositionEffect.OPEN, order.getPositionEffect());
         assertEquals(0, order.getQuantity().compareTo(new java.math.BigDecimal("2")));
+        assertEquals(0, order.getFilledQuantity().compareTo(new java.math.BigDecimal("2")));
+        assertEquals(0, order.getAverageFillPrice().compareTo(new java.math.BigDecimal("190.25")));
+        assertEquals(java.time.LocalDateTime.of(2026, 11, 22, 12, 0, 1), order.getFilledAt());
 
         var trades = mapper.toTrades(response);
         assertEquals(1, trades.size());
@@ -95,11 +100,103 @@ class TastytradeMapperTest {
     }
 
     @Test
+    void mapsOfficialNestedFillPriceAndTimestampFields() throws Exception {
+        String json = """
+                {"data":{"items":[{
+                  "id":"order-1",
+                  "status":"Filled",
+                  "received-at":"2026-12-11T15:09:30Z",
+                  "legs":[{
+                    "instrument-type":"Equity",
+                    "symbol":"AAPL",
+                    "action":"Buy to Open",
+                    "quantity":"1",
+                    "remaining-quantity":"0",
+                    "fills":[{
+                      "fill-id":"fill-1",
+                      "quantity":"1",
+                      "fill-price":"341.07",
+                      "filled-at":"2026-12-11T15:09:34Z",
+                      "destination-venue":"TEST"
+                    }]
+                  }]
+                }]}}
+                """;
+        var client = new TastytradeRestClient(null, new TastytradeProperties(), null);
+        var parseOrders = TastytradeRestClient.class.getDeclaredMethod(
+                "parseOrders", com.fasterxml.jackson.databind.JsonNode.class);
+        parseOrders.setAccessible(true);
+        var response = (com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrdersResponse)
+                parseOrders.invoke(client, new ObjectMapper().readTree(json));
+
+        var order = mapper.toOrders(response).get(0);
+
+        assertEquals(0, order.getFilledQuantity().compareTo(new java.math.BigDecimal("1")));
+        assertEquals(0, order.getAverageFillPrice().compareTo(new java.math.BigDecimal("341.07")));
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 11, 15, 9, 34), order.getFilledAt());
+    }
+
+    @Test
     void normalizesProviderOrderStatusForUnifiedSync() {
         TastytradeOrder routed = new TastytradeOrder();
         routed.setStatus("Routed");
 
         assertEquals("PENDING", mapper.toOrder(routed).getStatus());
+    }
+
+    @Test
+    void mapsAllOfficialNonterminalOrderLifecycleStatusesToPending() {
+        for (String providerStatus : java.util.List.of(
+                "Received", "Routed", "In Flight", "Contingent", "Live",
+                "Cancel Requested", "Replace Requested")) {
+            TastytradeOrder order = new TastytradeOrder();
+            order.setId("order-1");
+            order.setStatus(providerStatus);
+
+            assertEquals("PENDING", mapper.toOrder(order).getStatus(), providerStatus);
+            assertTrue(mapper.toPlaceOrderResult(order).isSuccess(), providerStatus);
+        }
+    }
+
+    @Test
+    void reconcilesSingleLegOrderStatusWithReportedFills() {
+        TastytradeOrder fullyFilled = singleLegOrder("Live", "5", "5");
+        var fullOrder = mapper.toOrder(fullyFilled);
+        assertEquals("FILLED", fullOrder.getStatus());
+        assertEquals(0, fullOrder.getFilledQuantity().compareTo(new java.math.BigDecimal("5")));
+        assertEquals(com.tradex.flashtrade.entity.OrderStatus.FILLED,
+                mapper.toPlaceOrderResult(fullyFilled).getOrderStatus());
+
+        TastytradeOrder partiallyFilled = singleLegOrder("Routed", "5", "2");
+        var partialOrder = mapper.toOrder(partiallyFilled);
+        assertEquals("PARTIALLY_FILLED", partialOrder.getStatus());
+        assertEquals(0, partialOrder.getFilledQuantity().compareTo(new java.math.BigDecimal("2")));
+    }
+
+    @Test
+    void usesFilledStatusForSingleLegQuantityWhileFillDetailsAreDelayed() {
+        TastytradeOrder order = singleLegOrder("Filled", "5", null);
+
+        var mapped = mapper.toOrder(order);
+
+        assertEquals("FILLED", mapped.getStatus());
+        assertEquals(0, mapped.getFilledQuantity().compareTo(new java.math.BigDecimal("5")));
+    }
+
+    private TastytradeOrder singleLegOrder(String status, String quantity, String filledQuantity) {
+        TastytradeOrder order = new TastytradeOrder();
+        order.setId("order-1");
+        order.setStatus(status);
+        TastytradeOrder.TastytradeOrderLeg leg = new TastytradeOrder.TastytradeOrderLeg();
+        leg.setSymbol("AAPL");
+        leg.setQuantity(new java.math.BigDecimal(quantity));
+        if (filledQuantity != null) {
+            TastytradeOrder.TastytradeFill fill = new TastytradeOrder.TastytradeFill();
+            fill.setQuantity(new java.math.BigDecimal(filledQuantity));
+            leg.setFills(java.util.List.of(fill));
+        }
+        order.setLegs(java.util.List.of(leg));
+        return order;
     }
 
     @Test
@@ -261,32 +358,6 @@ class TastytradeMapperTest {
         assertEquals(0, trades.get(0).getQuantity().compareTo(new java.math.BigDecimal("2")));
         assertEquals(0, trades.get(0).getCommission().compareTo(new java.math.BigDecimal("-1.30")));
         assertEquals(java.time.LocalDateTime.of(2026, 1, 2, 15, 4, 5), trades.get(0).getTradedAt());
-    }
-
-    @Test
-    void mapsCustomerAccountCandidatesWithoutBalanceFields() throws Exception {
-        String json = """
-                [{
-                  "account": {
-                    "account-number": "5WT00001",
-                    "nickname": "Individual",
-                    "margin-or-cash": "Margin",
-                    "net-liquidating-value": "999999"
-                  },
-                  "authority-level": "owner"
-                }]
-                """;
-        var accounts = new ObjectMapper().readValue(json,
-                new com.fasterxml.jackson.core.type.TypeReference<
-                        java.util.List<com.tradex.flashtrade.broker.tastytrade.dto.TastytradeCustomerAccountItem>>() {});
-
-        var candidates = mapper.toAccountCandidates(accounts);
-
-        assertEquals(1, candidates.size());
-        assertEquals("5WT00001", candidates.get(0).accountNo());
-        assertEquals("Individual", candidates.get(0).nickname());
-        assertEquals("MARGIN", candidates.get(0).accountType());
-        assertEquals("owner", candidates.get(0).authorityLevel());
     }
 
     @Test

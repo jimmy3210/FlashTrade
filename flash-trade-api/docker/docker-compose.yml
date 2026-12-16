@@ -171,7 +171,7 @@ services:
       FLYWAY_URL: jdbc:mysql://mysql:3306/flash_trade_dev?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       FLYWAY_USER: flashtrade
       FLYWAY_PASSWORD: flashtrade123
-      FLYWAY_LOCATIONS: filesystem:/flyway/sql/migration,filesystem:/flyway/sql/seed
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql/migration
     depends_on:
       mysql:
         condition: service_healthy
@@ -188,6 +188,9 @@ services:
     restart: unless-stopped
     environment:
       SERVER_PORT: 8090
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/flash_trade_dev?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: flashtrade
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-flashtrade123}
     ports:
       - "8090:8090"
     healthcheck:
@@ -196,6 +199,11 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    depends_on:
+      mysql:
+        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
     networks:
       - flashtrade-network
 

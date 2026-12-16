@@ -45,14 +45,24 @@ spring:
     out-of-order: false          # 强制按顺序执行迁移脚本
     validate-on-migrate: true
 
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 app:
   broker:
     # External account environments require an explicit deployment-time opt-in.
     allowed-modes: ${APP_BROKER_ALLOWED_MODES:MOCK}
-    production-brokers: TASTYTRADE
+    production-brokers: ${APP_BROKER_PRODUCTION_BROKERS:TASTYTRADE}
   security:
     web-auth:
       refresh-cookie-secure: true
+    bootstrap-super-admin:
+      enabled: ${BOOTSTRAP_SUPER_ADMIN_ENABLED:false}
+      username: ${BOOTSTRAP_SUPER_ADMIN_USERNAME:}
+      password-file: ${BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE:}
   jwt:
     secret: ${JWT_SECRET}
     expiration-ms: ${JWT_EXPIRATION_MS:3600000}

@@ -26,7 +26,7 @@ void main() {
         'items': [1, 2],
       };
 
-      expect(ApiInterceptor.unwrapApiResponse(body), same(body));
+      expect(ApiInterceptor.unwrapApiResponse(body), body);
     });
 
     test('continues to unwrap legacy successful responses during rollout', () {
@@ -39,6 +39,46 @@ void main() {
       );
     });
 
+    test(
+      'converts snake-case API keys while preserving display-name aliasing',
+      () {
+        expect(
+          ApiInterceptor.toApiCase({
+            'userId': 'trader-1',
+            'username': 'Alice',
+            'operatorUsername': 'admin',
+            'positions': {
+              'AAPL': {'marketValue': 10},
+            },
+          }),
+          {
+            'user_id': 'trader-1',
+            'user_name': 'Alice',
+            'operator_user_name': 'admin',
+            'positions': {
+              'AAPL': {'market_value': 10},
+            },
+          },
+        );
+        expect(
+          ApiInterceptor.unwrapApiResponse({
+            'code': 'SUCCESS',
+            'message': 'ok',
+            'data': {
+              'user_id': 'trader-1',
+              'user_name': 'Alice',
+              'operator_user_name': 'admin',
+            },
+          }),
+          {
+            'userId': 'trader-1',
+            'username': 'Alice',
+            'operatorUsername': 'admin',
+          },
+        );
+      },
+    );
+
     test('does not unwrap error envelopes', () {
       final body = {
         'code': 'ACCESS_DENIED',
@@ -46,11 +86,28 @@ void main() {
         'data': {'traceId': 'trace-123', 'fieldErrors': []},
       };
 
-      expect(ApiInterceptor.unwrapApiResponse(body), same(body));
+      expect(ApiInterceptor.unwrapApiResponse(body), body);
     });
   });
 
   group('ApiError.tryParse', () {
+    test('parses snake-case API error fields and field names', () {
+      final error = ApiError.tryParse({
+        'code': 'VALIDATION_ERROR',
+        'message': 'invalid',
+        'data': {
+          'field_errors': [
+            {'field': 'user_name', 'code': 'REQUIRED', 'message': 'required'},
+          ],
+          'trace_id': 'trace-snake',
+        },
+      });
+
+      expect(error, isNotNull);
+      expect(error!.traceId, 'trace-snake');
+      expect(error.fieldErrors.single.field, 'username');
+    });
+
     test('parses stable code, field errors, and trace ID', () {
       final error = ApiError.tryParse({
         'code': 'VALIDATION_ERROR',
@@ -459,8 +516,8 @@ void main() {
           'Bearer new-access-token',
         ]);
         expect(requestBodies, [
-          {'refreshToken': 'valid-refresh-token'},
-          {'refreshToken': 'new-refresh-token'},
+          {'refresh_token': 'valid-refresh-token'},
+          {'refresh_token': 'new-refresh-token'},
         ]);
       },
     );

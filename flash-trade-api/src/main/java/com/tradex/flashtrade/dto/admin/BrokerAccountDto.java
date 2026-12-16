@@ -35,7 +35,7 @@ public class BrokerAccountDto {
     @Schema(description = "开发者账号 ID")
     private Long devAccountId;
 
-    @Schema(description = "API 环境，LIVE 或 SANDBOX")
+    @Schema(description = "账户 API 环境；Tastytrade 支持 MOCK/SANDBOX/LIVE，其他券商当前仅支持 MOCK")
     private String apiEnvironment;
 
     @Schema(description = "当前绑定的用户名")
