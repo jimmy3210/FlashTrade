@@ -735,6 +735,41 @@ void main() {
   });
 
   testWidgets(
+    'shows unavailable server status without fabricated market data',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentAccountBoundProvider.overrideWith((ref) async {
+              throw StateError('offline');
+            }),
+            watchlistProvider.overrideWith((ref) async => []),
+          ],
+          child: MaterialApp(
+            home: const DesktopDashboard(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('zh'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('指数行情暂无数据'), findsOneWidget);
+      expect(find.text('仍无法连接服务器，请检查网络或联系管理员。'), findsOneWidget);
+      expect(find.text('已连接'), findsNothing);
+      expect(find.text('34,620'), findsNothing);
+      expect(find.text('4,215'), findsNothing);
+      expect(find.text('13,888'), findsNothing);
+      expect(find.textContaining('数据更新时间'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'close-all requires review confirmation before submitting orders',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 800));

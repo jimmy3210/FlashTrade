@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/network/read_retry.dart';
 import '../../features/orders/domain/models.dart';
 import '../../features/orders/providers/orders_provider.dart';
 import '../../features/portfolio/domain/models.dart';
@@ -1756,12 +1757,30 @@ class _AccountMetric extends StatelessWidget {
   }
 }
 
-class _BottomStatusBar extends StatelessWidget {
+class _BottomStatusBar extends ConsumerWidget {
   const _BottomStatusBar();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
+    final accountStatus = ref.watch(currentAccountBoundProvider);
+    final connectionNotice = ref.watch(connectionNoticeProvider);
+    final isOffline = connectionNotice == ConnectionNotice.networkUnavailable;
+    final isServerUnavailable =
+        connectionNotice == ConnectionNotice.serverUnavailable ||
+        accountStatus.hasError;
+    final statusMessage = isOffline
+        ? l10n.networkUnavailable
+        : isServerUnavailable
+        ? l10n.serverConnectionFailed
+        : accountStatus.isLoading
+        ? l10n.serverConnecting
+        : l10n.desktopConnected;
+    final statusColor = isOffline || isServerUnavailable
+        ? AppColors.loss
+        : accountStatus.isLoading
+        ? AppColors.warning
+        : AppColors.gain;
     return Container(
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -1773,134 +1792,46 @@ class _BottomStatusBar extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Flexible(
-            flex: 1,
-            fit: FlexFit.tight,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  const _StatusItem(
-                    label: 'DOW',
-                    value: '34,620',
-                    diff: '+0.45%',
-                  ),
-                  const _StatusDivider(),
-                  const _StatusItem(
-                    label: 'S&P 500',
-                    value: '4,215',
-                    diff: '+0.32%',
-                  ),
-                  const _StatusDivider(),
-                  const _StatusItem(
-                    label: 'NASDAQ',
-                    value: '13,888',
-                    diff: '+0.78%',
-                  ),
-                  const _StatusDivider(),
-                  const _StatusItem(
-                    label: 'VIX',
-                    value: '18.04',
-                    diff: '-1.20%',
-                  ),
-                ],
+          Expanded(
+            child: Text(
+              l10n.desktopIndexDataUnavailable,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
               ),
             ),
           ),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                l10n.desktopDataAsOf('09:53'),
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12,
-                ),
+              Icon(
+                isOffline || isServerUnavailable
+                    ? Icons.link_off
+                    : accountStatus.isLoading
+                    ? Icons.sync
+                    : Icons.link,
+                color: statusColor,
+                size: 18,
               ),
-              const SizedBox(width: 5),
-              const Icon(Icons.link, color: AppColors.textSecondary, size: 18),
               const SizedBox(width: 8),
-              Text(
-                l10n.desktopConnected,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.accent, fontSize: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 280),
+                child: Tooltip(
+                  message: statusMessage,
+                  child: Text(
+                    statusMessage,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: statusColor, fontSize: 12),
+                  ),
+                ),
               ),
             ],
           ),
         ],
       ),
-    );
-  }
-}
-
-class _StatusItem extends StatelessWidget {
-  const _StatusItem({
-    required this.label,
-    required this.value,
-    required this.diff,
-  });
-
-  final String label;
-  final String value;
-  final String diff;
-
-  @override
-  Widget build(BuildContext context) {
-    final isPositive = diff.startsWith('+');
-    return Padding(
-      padding: const EdgeInsets.only(right: 22),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            diff,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: isPositive ? AppColors.gain : AppColors.loss,
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatusDivider extends StatelessWidget {
-  const _StatusDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 34,
-      width: 1,
-      color: AppColors.border,
-      margin: const EdgeInsets.symmetric(horizontal: 12),
     );
   }
 }

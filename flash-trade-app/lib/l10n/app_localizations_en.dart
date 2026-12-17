@@ -100,6 +100,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'The server is still unreachable. Check your network or contact your administrator.';
 
   @override
+  String get serverConnecting => 'Connecting to server…';
+
+  @override
   String get marketStreamReconnecting =>
       'The live market feed is disconnected and reconnecting; other features remain available.';
 
@@ -666,6 +669,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get desktopConnected => 'Connected';
+
+  @override
+  String get desktopIndexDataUnavailable => 'No index market data';
 
   @override
   String get errorLoadFailed => 'Failed to load data';

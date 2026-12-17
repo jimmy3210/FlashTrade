@@ -275,6 +275,12 @@ abstract class AppLocalizations {
   /// **'仍无法连接服务器，请检查网络或联系管理员。'**
   String get serverConnectionFailed;
 
+  /// No description provided for @serverConnecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接服务器…'**
+  String get serverConnecting;
+
   /// No description provided for @marketStreamReconnecting.
   ///
   /// In zh, this message translates to:
@@ -1336,6 +1342,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'已连接'**
   String get desktopConnected;
+
+  /// No description provided for @desktopIndexDataUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'指数行情暂无数据'**
+  String get desktopIndexDataUnavailable;
 
   /// No description provided for @errorLoadFailed.
   ///

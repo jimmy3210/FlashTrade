@@ -99,6 +99,9 @@ class AppLocalizationsJa extends AppLocalizations {
       'サーバーに接続できません。ネットワークを確認するか、管理者にお問い合わせください。';
 
   @override
+  String get serverConnecting => 'サーバーに接続中…';
+
+  @override
   String get marketStreamReconnecting =>
       'リアルタイム相場の接続が切れました。再接続中ですが、他の機能は引き続き利用できます。';
 
@@ -653,6 +656,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get desktopConnected => '接続済';
+
+  @override
+  String get desktopIndexDataUnavailable => '指数データはありません';
 
   @override
   String get errorLoadFailed => 'データを取得できませんでした';

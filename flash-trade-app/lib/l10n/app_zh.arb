@@ -34,6 +34,7 @@
   "homeRefresh": "刷新",
   "networkUnavailable": "未检测到网络连接，请连接网络后重试。",
   "serverConnectionFailed": "仍无法连接服务器，请检查网络或联系管理员。",
+  "serverConnecting": "正在连接服务器…",
   "marketStreamReconnecting": "实时行情连接中断，正在尝试重连；其他功能仍可继续使用。",
   "settingsTitle": "设置",
   "settingsClose": "关闭设置",
@@ -222,6 +223,7 @@
   "desktopDataAsOf": "数据更新时间：{time}",
   "@desktopDataAsOf": { "placeholders": { "time": { "type": "String" } } },
   "desktopConnected": "已连接",
+  "desktopIndexDataUnavailable": "指数行情暂无数据",
 
   "errorLoadFailed": "数据加载失败",
   "portfolioSnapshotSyncRunning": "后台同步中；当前显示最近一次保存的快照",

@@ -97,6 +97,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serverConnectionFailed => '仍无法连接服务器，请检查网络或联系管理员。';
 
   @override
+  String get serverConnecting => '正在连接服务器…';
+
+  @override
   String get marketStreamReconnecting => '实时行情连接中断，正在尝试重连；其他功能仍可继续使用。';
 
   @override
@@ -649,6 +652,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get desktopConnected => '已连接';
 
   @override
+  String get desktopIndexDataUnavailable => '指数行情暂无数据';
+
+  @override
   String get errorLoadFailed => '数据加载失败';
 
   @override
@@ -771,6 +777,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get serverConnectionFailed => '仍無法連線伺服器，請檢查網路或聯絡管理員。';
+
+  @override
+  String get serverConnecting => '正在連線伺服器…';
 
   @override
   String get marketStreamReconnecting => '即時行情連線中斷，正在嘗試重新連線；其他功能仍可繼續使用。';
@@ -1317,6 +1326,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get desktopConnected => '已連接';
+
+  @override
+  String get desktopIndexDataUnavailable => '指數行情暫無資料';
 
   @override
   String get errorLoadFailed => '資料載入失敗';

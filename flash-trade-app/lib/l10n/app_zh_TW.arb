@@ -32,6 +32,7 @@
   "homeRefresh": "重新整理",
   "networkUnavailable": "未偵測到網路連線，請連線後重試。",
   "serverConnectionFailed": "仍無法連線伺服器，請檢查網路或聯絡管理員。",
+  "serverConnecting": "正在連線伺服器…",
   "marketStreamReconnecting": "即時行情連線中斷，正在嘗試重新連線；其他功能仍可繼續使用。",
   "settingsTitle": "設定",
   "settingsClose": "關閉設定",
@@ -218,6 +219,7 @@
   "desktopDataAsOf": "資料更新時間：{time}",
   "@desktopDataAsOf": { "placeholders": { "time": { "type": "String" } } },
   "desktopConnected": "已連接",
+  "desktopIndexDataUnavailable": "指數行情暫無資料",
 
   "errorLoadFailed": "資料載入失敗",
   "portfolioSnapshotSyncRunning": "背景同步中；目前顯示最近一次儲存的快照",

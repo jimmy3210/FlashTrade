@@ -66,6 +66,10 @@ Future<T> readWithConnectionRetry<T>(
       ref.read(_readRetryAttemptsProvider(key).notifier).state = 0;
       throw const NetworkUnavailableException();
     }
+    if (!disposed && _isConnectionFailure(exception)) {
+      ref.read(connectionNoticeProvider.notifier).state =
+          ConnectionNotice.serverUnavailable;
+    }
     if (!disposed && _isTransientReadError(exception)) {
       final attempts = ref.read(_readRetryAttemptsProvider(key));
       if (attempts >= _retryDelays.length) {

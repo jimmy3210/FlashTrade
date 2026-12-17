@@ -32,6 +32,7 @@
   "homeRefresh": "Refresh",
   "networkUnavailable": "No network connection. Connect to a network and try again.",
   "serverConnectionFailed": "The server is still unreachable. Check your network or contact your administrator.",
+  "serverConnecting": "Connecting to server…",
   "marketStreamReconnecting": "The live market feed is disconnected and reconnecting; other features remain available.",
   "settingsTitle": "Settings",
   "settingsClose": "Close settings",
@@ -220,6 +221,7 @@
   "desktopDataAsOf": "Data as of {time}",
   "@desktopDataAsOf": { "placeholders": { "time": { "type": "String" } } },
   "desktopConnected": "Connected",
+  "desktopIndexDataUnavailable": "No index market data",
 
   "errorLoadFailed": "Failed to load data",
   "portfolioSnapshotSyncRunning": "Syncing in the background; showing the latest saved snapshot",

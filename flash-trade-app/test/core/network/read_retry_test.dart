@@ -42,6 +42,10 @@ void main() {
       throwsA(isA<DioException>()),
     );
     expect(requestCount, 1);
+    expect(
+      container.read(connectionNoticeProvider),
+      ConnectionNotice.serverUnavailable,
+    );
 
     await tester.pump(const Duration(milliseconds: 1499));
     expect(requestCount, 1);
