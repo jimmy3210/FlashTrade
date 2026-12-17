@@ -32,6 +32,10 @@ FlashTrade 的 Tastytrade 预检由 `app.tastytrade.order-dry-run-enabled` 控�
 
 官方 OpenAPI 将 `price` 和 `legs[].quantity` 定义为 JSON 字符串；官方[股票下单指南](https://developer.tastytrade.com/docs/guides/place-an-equity-order.md)的示例也将 `price` 写为字符串，但将 `quantity` 写为 JSON 数字。FlashTrade 按操作级 schema 序列化数量；数量格式仍需通过 Sandbox Dry Run 验证。两笔历史 500 没有保存原始 wire body，不能据此认定是字段类型导致。
 
+订单失败日志会记录实际 API host、`apiVersion`、响应 Content-Type/Server、`payloadFieldTypes`、订单类型/TIF/方向等 `payloadSemantics`、券商响应中名称包含 request/correlation/trace ID 的安全字符值，以及 Support Identifier；不会记录完整请求体、账户号或 `external-identifier`。HTTP 时延日志中的 `client_request_sequence` 是本地序号，不是券商请求 ID。
+
+临时调查 5xx 时，Tastytrade 订单客户端仅在 DEBUG 级别附加脱敏 URL（账户号遮蔽）、query 参数名、完整序列化请求 JSON（`external-identifier` 脱敏）和供应商错误 JSON 白名单字段。不开启 DEBUG 时不输出这些详细字段；错误 JSON 中未知字段及凭证/账户标识会被省略或脱敏，Support Identifier 保留供供应商调查。
+
 - FlashTrade 的 `clientOrderId` 映射为 Tastytrade 请求字段 `external-identifier`。它用于关联和查询订单，不是券商端幂等键；重复使用它不会阻止券商创建重复订单。
 - 不发送 `ext-client-order-id`：官方幂等指南将其说明为响应中的只读字段，订单请求 schema 没有该字段。Submit Order 页面导语对该字段的说法与请求 schema/幂等指南不一致。
 - 普通订单提交/预检响应按普通订单对象解析：`data.order`；复杂订单提交/预检响应按复杂订单对象解析：`data.complex-order`。解析依据是本次实际调用的 API 路由，不按响应中字段的先后顺序选择；两类订单的 ID 不可互换。
@@ -100,6 +104,66 @@ Sandbox 下的普通和复杂订单始终先调用券商 Dry Run；预检拒绝�
 只读核对本地 Sandbox 提交记录发现，同一 Tastytrade 账户、同一 AAPL 标的共记录 8 次 HTTP 500：覆盖 `Market`/`Limit`、`DAY`/`EXT`/`EXT OVERNIGHT` 以及买入/卖出；其中 7 次历史结果仍为 `UNKNOWN`，1 次是本节记录的 Dry Run `NOT_SUBMITTED`。这 7 次的 support identifier 为 `edeb099e-f670-4714-b0e1-ce075e6d07aa`、`fda8b462-47e3-4590-9d5d-f7a1d5bc837e`、`31a184dd-69b9-4d4b-b6e0-29b08fe09f2f`、`ad6b136f-8dd1-4bd0-a8d1-b87542c46c9d`、`eb11e15c-8ceb-47e0-a04b-7246a6d2c135`、`d6015206-7dcd-4edb-995e-75059e0872b1`、`def316df-b666-4f76-a1ed-dbca703ba1b8`。8 次 500 的 provider errors/warnings 均为空；同一账户也有 4 次 HTTP 201 的 `DAY` 市价/限价受理记录。因此不是该账户或所有 AAPL 订单必然失败，也没有证据表明单一 TIF/订单类型能解释全部 500。
 
 本地订单表中的 7 次历史 `UNKNOWN` 均无券商订单号且本地成交量为 0；这不能证明券商没有接受订单。必须先按时间范围完整查询券商订单历史并核对，不能把这些订单当作已拒绝或直接重提。
+
+### 后续复查（2026-12-17 06:44 ET）
+
+按用户截图时间检查当前 API 容器日志（容器 UTC 时间 11:44，ET 为 UTC-5）。运行中的镜像已包含失败诊断日志字段；两笔最新请求均为 Sandbox `POST orders/dry-run`（日志 operation=`orders.preview`），未见对应 trace 发起 `orders.submit`：
+
+| 时间（ET） | 订单 | 券商响应 | 结论 |
+| --- | --- | --- | --- |
+| 06:44:47 | AAPL 买入开仓 Limit，5 股，限价 328.29，`Ext` | HTTP 500 `internal_server_error`；`application/json`，`nginx/1.31.9`；Support Identifier：`432d3239-b236-460a-9304-cfffcc18faa6`；trace `6b23cb2ef69d3f7024f4b2dc0fc31d1b` | 实际 host 为 `api.cert.tastyworks.com`，API 版本 `20261012`。诊断字段显示 `price`、`price-effect=Debit`、`time-in-force=Ext`、单腿 `Equity/AAPL/Buy_to_Open` 和 `quantity` 均按字符串发送；响应没有 provider errors/warnings，也没有 request/correlation ID。此次复查没有发现可由日志证明的字段/类型不匹配；500 根因仍需 Tastytrade 按 Support Identifier 查服务端记录。 |
+| 06:44:58 | AAPL 买入开仓 Market，6 股，`Ext` | HTTP 422 `preflight_check_failure`，错误码 `tif_limit_orders_only`；无 Support Identifier；trace `6b23cb362364ebc0ed4a2456b8f939da` | Tastytrade 明确拒绝 `Market + Ext`：`Ext` 必须搭配 Limit 或 Stop Limit。这是券商预检拒绝，不是字段序列化问题；未提交订单。 |
+
+这解释了截图中至少两种不同失败原因：市价单 `Ext` 是确定的参数组合限制；限价单 `Ext` 仍收到券商内部 500。对后者不要再重复源码/schema 核对或连续重发同一请求；下一步应先用上述 Support Identifier 联系 Tastytrade，取得其服务端诊断。若仍需验证数量类型差异，应在 Sandbox Dry Run 中设计一次只改变 `quantity` JSON 类型的受控对照，并保存两次请求的安全字段摘要和各自 Support Identifier；不得提交真实订单。当前日志不保存原始请求体，因此不能事后恢复原始 wire body。
+
+### 后续复查（2026-12-17 07:36 ET）
+
+截图时间为 07:37 ET；API 容器日志中的两笔最新 AAPL 请求均为 `orders.preview`，没有相应 `orders.submit`：
+
+| 时间（ET） | 订单 | 请求与响应 | 结论 |
+| --- | --- | --- | --- |
+| 07:36:44 | 买入开仓 Limit，11 股，限价 328.64，`Ext` | `POST https://api.cert.tastyworks.com/accounts/[账户号已脱敏]/orders/dry-run`，无 query 参数。日志字段摘要：`orderType=Limit`、`timeInForce=Ext`、`priceEffect=Debit`、`Equity/AAPL/Buy_to_Open`、数量 11。HTTP 500 `internal_server_error`，provider errors/warnings 为空。Support Identifier：`9e837ce2-cc56-4bd2-8057-a639779d5ae5`。 | 字段类型摘要与之前一致；没有证据显示请求参数不符合 schema。券商仍返回内部错误，需以 Support Identifier 追查服务端。 |
+| 07:36:56 | 买入开仓 Market，12 股，`Ext` | `POST .../orders/dry-run`。HTTP 422 `preflight_check_failure`，错误 `tif_limit_orders_only`：`Ext` 必须搭配 Limit 或 Stop Limit。 | 明确是 Tastytrade 对 `Market + Ext` 的预检拒绝，不是 HTTP 500 或序列化失败；没有提交订单。 |
+
+该时刻容器已运行包含临时 DEBUG 诊断的镜像，但 DEBUG 响应 JSON 中 UUID 被通用长串脱敏规则遮掉；Support Identifier 仍在独立日志字段中可见。随后调整为在 DEBUG 诊断 JSON 中保留 Support Identifier，同时继续遮蔽账户号、客户端订单 ID 和凭证。完整序列化请求体改为仅在 DEBUG 输出；本次失败发生时尚未部署该更新，因此不能从这次日志宣称已取得原始 wire body。
+
+### 后续复查（2026-12-17 07:51–07:52 ET）
+
+复查两张用户截图对应时段的 API 容器日志：
+
+| 时间（ET） | 订单 | 结果 | 结论 |
+| --- | --- | --- | --- |
+| 07:51:52 | AAPL 买入开仓 Market，13 股，`Ext` | `orders.preview` HTTP 422，`tif_limit_orders_only`；对应 trace 下没有 `orders.submit` | Tastytrade 拒绝盘前 `Market + Ext`，该订单没有提交。 |
+| 07:51:59 | AAPL 买入开仓 Limit，14 股，328.57，`Ext`（数量和价格以截图为准） | `orders.preview` HTTP 201，随后 `orders.submit` HTTP 201；首次提交后详情 GET 连续 3 次 HTTP 500，第四次 GET HTTP 200。服务层记录下单成功；截图先显示未成交，后显示 14/14 已成交。 | 限价订单已被 Sandbox 接受，后续详情读取的临时 500 已恢复；GET 重试没有重复 POST 下单。 |
+| 07:52:30 | AAPL 买入开仓 Market，15 股，`Ext` | `orders.preview` HTTP 422，`tif_limit_orders_only`；对应 trace 下没有 `orders.submit` | 再次确认市价单失败是 `Ext` 组合限制，不是通用服务故障。 |
+| 07:52:41 | 后续另一笔限价单 | `orders.preview` HTTP 201、`orders.submit` HTTP 201、详情 GET HTTP 200，服务层记录下单成功 | 该时间段另有一笔订单被接受；若非预期操作，应在订单列表核对。 |
+
+因此目前可以确认：Sandbox 盘前的 `Limit + Ext` 可以预检并提交；`Market + Ext` 会被券商明确拒绝。后端对自动 TIF 仍按盘前映射为 `Ext`，不会把市价单静默改成限价单。若产品要求支持盘前市价单，需要先按 Tastytrade 对不同 TIF 的正式规则确定可用组合，再明确设计行为；不应把订单自动改成可能改变成交风险的类型。此前订单成功日志会输出原始账户标识，已移除该字段以减少敏感账户数据进入日志。
+
+### TIF 组合逐项 Sandbox Dry Run（2026-12-17 08:47 ET）
+
+按顺序对每个组合只调用本系统 `POST /api/v1/trade/order/preview`：AAPL 买入开仓 1 股；Limit 使用 328.57，Market 不传价格。运行前核对当前绑定账户为 Tastytrade `SANDBOX`，每次预览固定使用该账户 ID。只测试 `Day`、`Ext`、`Ext Overnight`、`GTC`、`GTC Ext`、`GTC Ext Overnight`、`IOC`；GTD 因本系统未提供 `gtc-date` 而排除。
+
+本系统预览接口对通过项返回 HTTP 200、`valid=true`、`status=Received`、`Preview accepted`；失败项在客户端显示 HTTP 503 `BROKER_UNAVAILABLE`。该 503 是本系统错误映射，表中另列日志确认的 Tastytrade 原始 HTTP 状态和错误。成功响应没有把券商 HTTP 状态透传给客户端，故不据此推断券商成功状态码。日志核对到 14 个独立 trace，均有 `orders.preview`，没有任何对应的 `orders.submit`；本轮没有提交订单。
+
+| 组合 | 本系统预览响应 | Tastytrade Dry Run 结果 | Trace / Support Identifier |
+| --- | --- | --- | --- |
+| Market + Day | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 422 `preflight_check_failure`；error `tif_no_after_hours_opening_market_orders`：`Opening market orders not allowed when market closed.`；warnings 为空 | `6b23e7d83e9f0d201c5b036742b64edf` |
+| Market + Ext | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 500 `internal_server_error`；errors/warnings 为空；响应为通用内部错误 | trace `6b23e7d9e9402994b041b5ad1f892891`；Support Identifier `dab97461-51b7-4c25-b620-2a2ab0df641f` |
+| Market + Ext Overnight | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 422 `preflight_check_failure`；error `tif_limit_orders_only`：`Orders with a time in force of Ext Overnight must be Limit or Stop Limit orders.`；warnings 为空 | `6b23e7dacb93b151751bed2ff6d443c2` |
+| Market + GTC | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 500 `internal_server_error`；errors/warnings 为空；响应为通用内部错误 | trace `6b23e7da0b192bf1b9b7450f87fafda6`；Support Identifier `168b6c29-5b4b-41ff-b42e-148e38d5752e` |
+| Market + GTC Ext | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 422 `preflight_check_failure`；error `tif_limit_orders_only`：`Orders with a time in force of GTC Ext must be Limit or Stop Limit orders.`；warnings 为空 | `6b23e7dabfe0da049e7938d31743c90f` |
+| Market + GTC Ext Overnight | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 500 `internal_server_error`；errors/warnings 为空；响应为通用内部错误 | trace `6b23e7db8d9e8ceaba78fb671b7e431a`；Support Identifier `29d7002b-fb2f-4874-9926-16b0a16bc310` |
+| Market + IOC | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 422 `preflight_check_failure`；error `tif_no_after_hours_opening_market_orders`：`Opening market orders not allowed when market closed.`；warnings 为空 | `6b23e7dbad94dcdedca16e53b100c981` |
+| Limit + Day | HTTP 200；`valid=true`、`status=Received`、`Preview accepted` | 预检通过；成功响应未透传券商 HTTP 状态 | `6b23e7dcbc15243c8338ea779f7272b7` |
+| Limit + Ext | HTTP 200；`valid=true`、`status=Received`、`Preview accepted` | 预检通过；成功响应未透传券商 HTTP 状态 | `6b23e7dd8f5800556ba57706c2ee0333` |
+| Limit + Ext Overnight | HTTP 200；`valid=true`、`status=Received`、`Preview accepted` | 预检通过；成功响应未透传券商 HTTP 状态 | `6b23e7de634f3033a79770595a8524c0` |
+| Limit + GTC | HTTP 200；`valid=true`、`status=Received`、`Preview accepted` | 预检通过；成功响应未透传券商 HTTP 状态 | `6b23e7deb7ec381f9db08b5b15756437` |
+| Limit + GTC Ext | HTTP 200；`valid=true`、`status=Received`、`Preview accepted` | 预检通过；成功响应未透传券商 HTTP 状态 | `6b23e7dfb9d146fff723139e278e54c3` |
+| Limit + GTC Ext Overnight | HTTP 503 `BROKER_UNAVAILABLE` | HTTP 500 `internal_server_error`；errors/warnings 为空；响应为通用内部错误 | trace `6b23e7e0fbd6c8b362ead383e0018328`；Support Identifier `e9eb26ff-332f-44d9-a7f6-9413a9f32c74` |
+| Limit + IOC | HTTP 200；`valid=true`、`status=Received`、`Preview accepted` | 预检通过；成功响应未透传券商 HTTP 状态 | `6b23e7e1b2949e6fb62ea1471032a77e` |
+
+结论仅限本次 Sandbox 预检：六种 Limit 组合通过，`Limit + GTC Ext Overnight` 返回券商 500；七种 Market 组合均未通过，其中四种返回 Tastytrade 422 业务拒绝，另外三种返回 500。`Market + Day` 与 `Market + IOC` 的 provider 错误明确为市场关闭时不允许开仓市价单；`Ext Overnight`、`GTC Ext` 市价单明确要求改为 Limit 或 Stop Limit。`Market + Ext`、`Market + GTC`、`Market + GTC Ext Overnight` 以及 `Limit + GTC Ext Overnight` 的 500 各有 Support Identifier，不能把它们解释为已确认的 TIF 规则，应凭 ID 向 Tastytrade 查询。之前单次 `Market + Ext` 得到 422；本轮得到 500，说明该组合的响应并不稳定，不能只依据一次结果定规则。本轮只验证 Sandbox Dry Run，不等于真实提交、成交或其他时段/账户下的可用性。
 
 ### 请求示例
 

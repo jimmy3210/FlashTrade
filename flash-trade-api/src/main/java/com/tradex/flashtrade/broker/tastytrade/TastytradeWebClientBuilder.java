@@ -13,15 +13,15 @@ import reactor.netty.http.client.HttpClient;
 final class TastytradeWebClientBuilder {
 
     private static final Logger log = LoggerFactory.getLogger(TastytradeWebClientBuilder.class);
-    private static final AtomicLong REQUEST_SEQUENCE = new AtomicLong();
+    private static final AtomicLong CLIENT_REQUEST_SEQUENCE_COUNTER = new AtomicLong();
     private static final AttributeKey<Long> CHANNEL_INITIALIZED_AT =
             AttributeKey.valueOf("flashtrade.tastytrade.channelInitializedAt");
     private static final AttributeKey<Boolean> FIRST_REQUEST =
             AttributeKey.valueOf("flashtrade.tastytrade.firstRequest");
     private static final AttributeKey<Long> REQUEST_STARTED_AT =
             AttributeKey.valueOf("flashtrade.tastytrade.requestStartedAt");
-    private static final AttributeKey<Long> REQUEST_ID =
-            AttributeKey.valueOf("flashtrade.tastytrade.requestId");
+    private static final AttributeKey<Long> CLIENT_REQUEST_SEQUENCE =
+            AttributeKey.valueOf("flashtrade.tastytrade.clientRequestSequence");
     private static final AttributeKey<String> REQUEST_METHOD =
             AttributeKey.valueOf("flashtrade.tastytrade.requestMethod");
 
@@ -35,31 +35,32 @@ final class TastytradeWebClientBuilder {
                     channel.attr(FIRST_REQUEST).set(true);
                 })
                 .doOnRequest((request, connection) -> {
-                    long requestId = REQUEST_SEQUENCE.incrementAndGet();
+                    long clientRequestSequence = CLIENT_REQUEST_SEQUENCE_COUNTER.incrementAndGet();
                     var channel = connection.channel();
                     Long channelInitializedAt = channel.attr(CHANNEL_INITIALIZED_AT).get();
                     if (Boolean.TRUE.equals(channel.attr(FIRST_REQUEST).get())
                             && channelInitializedAt != null) {
                         channel.attr(FIRST_REQUEST).set(false);
                         log.debug(
-                                "Tastytrade HTTP connection ready request_id={} method={} channel_to_request_ms={}",
-                                requestId,
+                                "Tastytrade HTTP connection ready client_request_sequence={} method={} channel_to_request_ms={}",
+                                clientRequestSequence,
                                 request.method().name(),
                                 elapsedMillis(channelInitializedAt));
                     }
-                    channel.attr(REQUEST_ID).set(requestId);
+                    channel.attr(CLIENT_REQUEST_SEQUENCE).set(clientRequestSequence);
                     channel.attr(REQUEST_METHOD).set(request.method().name());
                     channel.attr(REQUEST_STARTED_AT).set(System.nanoTime());
                 })
                 .doOnResponse((response, connection) -> {
                     var channel = connection.channel();
                     Long requestStartedAt = channel.attr(REQUEST_STARTED_AT).getAndSet(null);
-                    Long requestId = channel.attr(REQUEST_ID).getAndSet(null);
+                    Long clientRequestSequence =
+                            channel.attr(CLIENT_REQUEST_SEQUENCE).getAndSet(null);
                     String method = channel.attr(REQUEST_METHOD).getAndSet(null);
-                    if (requestStartedAt == null || requestId == null) return;
+                    if (requestStartedAt == null || clientRequestSequence == null) return;
                     log.debug(
-                            "Tastytrade HTTP response headers request_id={} method={} status={} request_to_headers_ms={}",
-                            requestId,
+                            "Tastytrade HTTP response headers client_request_sequence={} method={} status={} request_to_headers_ms={}",
+                            clientRequestSequence,
                             method,
                             response.status().code(),
                             elapsedMillis(requestStartedAt));

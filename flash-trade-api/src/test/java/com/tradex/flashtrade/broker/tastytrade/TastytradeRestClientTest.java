@@ -417,12 +417,22 @@ class TastytradeRestClientTest {
     }
 
     @Test
-    void previewFailureDebugLogIncludesOrderContextWithoutAccountOrClientIdentifiers() throws Exception {
+    void previewFailureLogIncludesRequestTypesAndProviderIdsWithoutSensitiveIdentifiers() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        AtomicReference<String> userAgent = new AtomicReference<>();
+        AtomicReference<String> apiVersion = new AtomicReference<>();
+        AtomicReference<String> contentType = new AtomicReference<>();
         server.createContext("/accounts/private-account/orders/dry-run", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+            requestBody.set(new String(
+                    exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            userAgent.set(exchange.getRequestHeaders().getFirst("User-Agent"));
+            apiVersion.set(exchange.getRequestHeaders().getFirst("Accept-Version"));
+            contentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            exchange.getResponseHeaders().set("X-TT-Request-Id", "tt-request-500");
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
             byte[] body = """
-                    {"error":{"code":"internal_server_error","message":"Internal server error"}}
+                    {"error":{"code":"internal_server_error","message":"Internal server error. Unique customer support identifier: 9e837ce2-cc56-4bd2-8057-a639779d5ae5; account_number=private-account; access_token=secret-value","errors":[{"code":"payload_error","field":"legs[0].quantity","message":"quantity must be a string"}]},"debug":"private-response-data"}
                     """.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(500, body.length);
             try (var output = exchange.getResponseBody()) {
@@ -451,9 +461,10 @@ class TastytradeRestClientTest {
             request.setSymbol("AAPL");
             request.setSide(OrderSide.BUY);
             request.setPositionEffect(PositionEffect.OPEN);
-            request.setOrderType(OrderRequest.OrderType.MARKET);
-            request.setQuantity(500);
-            request.setTimeInForce("DAY");
+            request.setOrderType(OrderRequest.OrderType.LIMIT);
+            request.setQuantity(5);
+            request.setLimitPrice(new java.math.BigDecimal("328.29"));
+            request.setTimeInForce("EXT");
             request.setClientOrderId("private-client-order-id");
 
             assertThrows(BusinessException.class,
@@ -462,15 +473,76 @@ class TastytradeRestClientTest {
             String messages = appender.list.stream()
                     .map(ILoggingEvent::getFormattedMessage)
                     .collect(java.util.stream.Collectors.joining("\n"));
+            var detailedEvents = appender.list.stream()
+                    .filter(event -> event.getFormattedMessage()
+                            .startsWith("Tastytrade 5xx order request debug"))
+                    .toList();
+            assertEquals(1, detailedEvents.size());
+            assertEquals(Level.DEBUG, detailedEvents.get(0).getLevel());
             assertTrue(messages.contains("operation=orders.preview"));
             assertTrue(messages.contains("mode=SANDBOX"));
             assertTrue(messages.contains("status=500"));
             assertTrue(messages.contains("symbol=AAPL"));
-            assertTrue(messages.contains("quantity=500"));
-            assertTrue(messages.contains("timeInForce=Day"));
+            assertTrue(messages.contains("quantity=5"));
+            assertTrue(messages.contains("timeInForce=Ext"));
+            assertTrue(messages.contains("limitPrice=328.29"));
+            assertTrue(messages.contains("apiHost=127.0.0.1"));
+            assertTrue(messages.contains("apiVersion=20261012"));
+            assertTrue(messages.contains("payloadFieldTypes=time-in-force=string;order-type=string;"
+                    + "price=string;price-effect=string;external-identifier=string;source=string;"
+                    + "legs[0].instrument-type=string;legs[0].symbol=string;"
+                    + "legs[0].quantity=string;legs[0].action=string"));
+            assertTrue(messages.contains("payloadSemantics=orderType=Limit;timeInForce=Ext;"
+                    + "priceEffect=Debit;legCount=1;instrumentType=Equity;action=Buy_to_Open"));
+            assertTrue(messages.contains("providerRequestId=tt-request-500"));
+            assertTrue(messages.contains(
+                    "providerCorrelationHeaders=x-tt-request-id=tt-request-500"));
+            assertTrue(messages.contains("responseContentType=application/json"));
+            assertTrue(messages.contains(
+                    "providerSupportIdentifier=9e837ce2-cc56-4bd2-8057-a639779d5ae5"));
+            assertTrue(messages.contains("requestMethod=POST requestUrl=http://127.0.0.1:"
+                    + server.getAddress().getPort()
+                    + "/accounts/[REDACTED]/orders/dry-run"));
+            assertTrue(messages.contains("queryParameterNames=none"));
+            String debugMessage = detailedEvents.get(0).getFormattedMessage();
+            int bodyStart = debugMessage.indexOf("requestBodyJson=")
+                    + "requestBodyJson=".length();
+            int bodyEnd = debugMessage.indexOf(" providerResponseJson=");
+            var loggedRequestBody = new ObjectMapper().readTree(
+                    debugMessage.substring(bodyStart, bodyEnd));
+            assertEquals("Ext", loggedRequestBody.path("time-in-force").asText());
+            assertEquals("Limit", loggedRequestBody.path("order-type").asText());
+            assertEquals("328.29", loggedRequestBody.path("price").asText());
+            assertEquals("Debit", loggedRequestBody.path("price-effect").asText());
+            assertEquals("[REDACTED]", loggedRequestBody.path("external-identifier").asText());
+            assertEquals("FlashTrade", loggedRequestBody.path("source").asText());
+            assertEquals("AAPL", loggedRequestBody.path("legs").get(0).path("symbol").asText());
+            assertEquals("5", loggedRequestBody.path("legs").get(0).path("quantity").asText());
+            assertEquals("Buy to Open", loggedRequestBody.path("legs").get(0).path("action").asText());
+            assertTrue(messages.contains("providerResponseJson={\"error\":{\"code\":\"internal_server_error\""));
+            assertTrue(messages.contains(
+                    "Unique customer support identifier: 9e837ce2-cc56-4bd2-8057-a639779d5ae5"));
+            assertTrue(messages.contains("account_number=[REDACTED]"));
             assertFalse(messages.contains("private-account"));
             assertFalse(messages.contains("private-client-order-id"));
             assertFalse(messages.contains("fake-token"));
+            assertFalse(messages.contains("secret-value"));
+            assertFalse(messages.contains("private-response-data"));
+
+            var sentBody = new ObjectMapper().readTree(requestBody.get());
+            assertTrue(sentBody.path("legs").get(0).path("quantity").isTextual());
+            assertEquals("5", sentBody.path("legs").get(0).path("quantity").asText());
+            assertEquals("Buy to Open", sentBody.path("legs").get(0).path("action").asText());
+            assertTrue(sentBody.path("price").isTextual());
+            assertEquals("328.29", sentBody.path("price").asText());
+            assertEquals("Debit", sentBody.path("price-effect").asText());
+            assertEquals("Ext", sentBody.path("time-in-force").asText());
+            assertTrue(sentBody.path("time-in-force").isTextual());
+            assertEquals("FlashTrade/1.0", userAgent.get());
+            assertEquals("20261012", apiVersion.get());
+            assertTrue(contentType.get().startsWith("application/json"));
+            assertEquals("Limit", sentBody.path("order-type").asText());
+            assertEquals("FlashTrade", sentBody.path("source").asText());
         } finally {
             logger.detachAppender(appender);
             logger.setLevel(previousLevel);

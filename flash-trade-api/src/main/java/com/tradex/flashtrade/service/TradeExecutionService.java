@@ -917,8 +917,8 @@ public class TradeExecutionService {
             }
             orderRepository.save(order);
             brokerService.evictAccountCache(mapping.brokerName(), mapping.accountId());
-            log.info("下单成功 broker={} account={} symbol={} externalOrderId={}",
-                    mapping.brokerName(), mapping.accountId(),
+            log.info("下单成功 broker={} symbol={} externalOrderId={}",
+                    mapping.brokerName(),
                     request.getSymbol(), result.getExternalOrderId());
         } else if (!result.isOutcomeUnknown()) {
             if (order == null) {

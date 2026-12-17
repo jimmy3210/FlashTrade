@@ -16,6 +16,7 @@ import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrder;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeOrdersResponse;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradePositionsResponse;
+import com.tradex.flashtrade.broker.tastytrade.dto.TastytradePlaceOrderRequest;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeWatchlistResponse;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeWatchlist;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeBalances;
@@ -38,7 +39,10 @@ import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.service.BrokerConfigService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.net.URI;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -75,6 +79,13 @@ public class TastytradeRestClient {
     private static final int MAX_PROVIDER_ERROR_DETAIL_ENTRIES = 16;
     private static final int MAX_PROVIDER_ERROR_DETAIL_LENGTH = 256;
     private static final int MAX_PROVIDER_REQUEST_ID_LENGTH = 128;
+    private static final int MAX_PROVIDER_CORRELATION_HEADERS = 8;
+    private static final Pattern PROVIDER_CORRELATION_HEADER_PATTERN = Pattern.compile(
+            "(?i).*(?:request|correlation|trace)[_-]?id.*");
+    private static final Pattern SAFE_PROVIDER_CORRELATION_VALUE_PATTERN = Pattern.compile(
+            "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}");
+    private static final Pattern ACCOUNT_PATH_SEGMENT_PATTERN = Pattern.compile(
+            "(?i)(/accounts/)[^/]+");
     private static final Pattern UNSAFE_ORDER_SYMBOL_CHARACTERS = Pattern.compile("[^A-Za-z0-9._-]");
     private static final ObjectMapper ERROR_RESPONSE_MAPPER = new ObjectMapper();
     private static final Pattern SENSITIVE_ASSIGNMENT_PATTERN = Pattern.compile(
@@ -90,6 +101,7 @@ public class TastytradeRestClient {
     private static final Pattern PROVIDER_SUPPORT_IDENTIFIER_PATTERN = Pattern.compile(
             "(?i)unique\\s+customer\\s+support\\s+identifier\\s*:\\s*"
                     + "([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?![A-Za-z0-9_.-])");
+    private static final String PROTECTED_SUPPORT_IDENTIFIER_TOKEN = "TT_SUPPORT_ID";
     private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]*>");
 
     private final TastytradeTokenService tokenService;
@@ -145,6 +157,8 @@ public class TastytradeRestClient {
     private record WebClientConfiguration(String baseUrl, String apiVersion) {}
 
     private record CachedWebClient(WebClientConfiguration configuration, WebClient client) {}
+
+    private record SafeOrderRequestTarget(String url, String queryParameterNames) {}
 
     public TastytradePositionsResponse getPositions(String accountNumber) {
         return getPositions(accountNumber, BrokerMode.MOCK);
@@ -395,14 +409,14 @@ public class TastytradeRestClient {
                     return readOrderAfterSubmission(
                             accountNumber, parseSubmittedOrderResponse(response, "order"), mode);
                 } catch (WebClientResponseException retry) {
-                    logOrderRequestFailure("orders.submit", req, mode, retry);
+                    logOrderRequestFailure("orders.submit", path, req, payload, mode, retry);
                     throw toBrokerException(retry);
                 }
             }
-            logOrderRequestFailure("orders.submit", req, mode, ex);
+            logOrderRequestFailure("orders.submit", path, req, payload, mode, ex);
             throw toBrokerException(ex);
         } catch (WebClientRequestException ex) {
-            logOrderRequestFailure("orders.submit", req, mode, ex);
+            logOrderRequestFailure("orders.submit", path, req, payload, mode, ex);
             throw ex;
         }
     }
@@ -772,14 +786,14 @@ public class TastytradeRestClient {
                             .block();
                     return parseOrderPreview(response);
                 } catch (WebClientResponseException retry) {
-                    logOrderRequestFailure("orders.preview", req, mode, retry);
+                    logOrderRequestFailure("orders.preview", path, req, payload, mode, retry);
                     throw toBrokerException(retry);
                 }
             }
-            logOrderRequestFailure("orders.preview", req, mode, ex);
+            logOrderRequestFailure("orders.preview", path, req, payload, mode, ex);
             throw toBrokerException(ex);
         } catch (WebClientRequestException ex) {
-            logOrderRequestFailure("orders.preview", req, mode, ex);
+            logOrderRequestFailure("orders.preview", path, req, payload, mode, ex);
             throw ex;
         }
     }
@@ -1809,24 +1823,50 @@ public class TastytradeRestClient {
 
     private void logOrderRequestFailure(
             String operation,
+            String path,
             com.tradex.flashtrade.broker.dto.OrderRequest request,
+            TastytradePlaceOrderRequest payload,
             BrokerMode mode,
             Throwable failure) {
-        if (!log.isDebugEnabled()) {
-            return;
-        }
-
         String status = "unavailable";
         String providerCode = "unavailable";
         String requestId = "unavailable";
         String supportIdentifier = "unavailable";
+        HttpHeaders responseHeaders = HttpHeaders.EMPTY;
+        String responseBody = null;
         if (failure instanceof WebClientResponseException responseException) {
             status = Integer.toString(responseException.getRawStatusCode());
-            String responseBody = responseException.getResponseBodyAsString();
+            responseBody = responseException.getResponseBodyAsString();
             ProviderErrorDetails details = extractProviderErrorDetails(responseBody);
             providerCode = details.code();
-            requestId = providerRequestId(responseException.getHeaders());
+            responseHeaders = responseException.getHeaders();
+            requestId = providerRequestId(responseHeaders);
             supportIdentifier = providerSupportIdentifier(responseBody);
+        }
+
+        log.warn("Tastytrade order request diagnostics operation={} mode={} apiHost={} apiVersion={} "
+                        + "status={} providerCode={} responseContentType={} responseServer={} "
+                        + "payloadFieldTypes={} payloadSemantics={} providerRequestId={} providerCorrelationHeaders={} "
+                        + "providerSupportIdentifier={}",
+                operation, mode, effectiveApiHost(mode), props.getApiVersion(), status, providerCode,
+                safeResponseHeader(responseHeaders, HttpHeaders.CONTENT_TYPE),
+                safeResponseHeader(responseHeaders, "Server"),
+                orderPayloadFieldTypes(payload), orderPayloadSemantics(payload), requestId,
+                providerCorrelationHeaders(responseHeaders), supportIdentifier);
+
+        if (!log.isDebugEnabled()) {
+            return;
+        }
+
+        if (failure instanceof WebClientResponseException responseException
+                && responseException.getRawStatusCode() >= 500) {
+            SafeOrderRequestTarget target = safeOrderRequestTarget(mode, path);
+            log.debug("Tastytrade 5xx order request debug operation={} mode={} requestMethod=POST "
+                            + "requestUrl={} queryParameterNames={} requestBodyJson={} "
+                            + "providerResponseJson={}",
+                    operation, mode, target.url(), target.queryParameterNames(),
+                    safeOrderRequestBodyJson(payload),
+                    safeProviderResponseJson(responseBody));
         }
 
         String symbol = request.getSymbol() == null
@@ -1850,6 +1890,253 @@ public class TastytradeRestClient {
                 request.getSide(), request.getPositionEffect(), request.getOrderType(),
                 request.getQuantity(), normalizeTimeInForce(request.getTimeInForce()),
                 limitPrice, providerCode, requestId, supportIdentifier);
+    }
+
+    private SafeOrderRequestTarget safeOrderRequestTarget(BrokerMode mode, String path) {
+        CachedWebClient cached = webClients.get(mode);
+        if (cached == null) {
+            return new SafeOrderRequestTarget("unavailable", "unavailable");
+        }
+        try {
+            URI baseUri = URI.create(cached.configuration().baseUrl());
+            URI requestUri = baseUri.resolve(path);
+            String scheme = requestUri.getScheme();
+            String host = requestUri.getHost();
+            if (scheme == null || host == null
+                    || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return new SafeOrderRequestTarget("invalid", "unavailable");
+            }
+            String authority = host + (requestUri.getPort() < 0 ? "" : ":" + requestUri.getPort());
+            String requestPath = ACCOUNT_PATH_SEGMENT_PATTERN.matcher(
+                    requestUri.getRawPath() == null ? "" : requestUri.getRawPath())
+                    .replaceFirst("$1[REDACTED]");
+            return new SafeOrderRequestTarget(
+                    scheme.toLowerCase(Locale.ROOT) + "://" + authority + requestPath,
+                    safeQueryParameterNames(requestUri.getRawQuery()));
+        } catch (IllegalArgumentException exception) {
+            return new SafeOrderRequestTarget("invalid", "unavailable");
+        }
+    }
+
+    private String safeQueryParameterNames(String rawQuery) {
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return "none";
+        }
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        for (String parameter : rawQuery.split("&")) {
+            if (names.size() >= 8) {
+                names.add("additional_omitted");
+                break;
+            }
+            String name = parameter.split("=", 2)[0];
+            names.add(name.matches("[A-Za-z0-9_.-]{1,64}") ? name : "redacted");
+        }
+        return names.isEmpty() ? "none" : String.join(",", names);
+    }
+
+    private String safeOrderRequestBodyJson(TastytradePlaceOrderRequest payload) {
+        ObjectNode safePayload = ERROR_RESPONSE_MAPPER.valueToTree(payload);
+        if (safePayload.has("external-identifier")) {
+            safePayload.put("external-identifier", "[REDACTED]");
+        }
+        return safePayload.toString();
+    }
+
+    private String safeProviderResponseJson(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return "unavailable";
+        }
+        String boundedBody = responseBody.substring(
+                0, Math.min(responseBody.length(), MAX_PROVIDER_ERROR_BODY_LENGTH));
+        JsonNode root;
+        try {
+            root = ERROR_RESPONSE_MAPPER.readTree(boundedBody);
+        } catch (JsonProcessingException exception) {
+            return "{\"response\":\"non_json_or_invalid_json_omitted\"}";
+        }
+        if (root == null || !root.isObject()) {
+            return "{\"response\":\"non_object_json_omitted\"}";
+        }
+
+        ObjectNode safeRoot = ERROR_RESPONSE_MAPPER.createObjectNode();
+        copySafeProviderEnvelopeFields(root, safeRoot);
+        JsonNode error = root.get("error");
+        if (error != null) {
+            if (error.isObject()) {
+                ObjectNode safeError = ERROR_RESPONSE_MAPPER.createObjectNode();
+                copySafeProviderEnvelopeFields(error, safeError);
+                safeRoot.set("error", safeError);
+            } else if (error.isTextual()) {
+                safeRoot.put("error", sanitizeProviderCode(error.asText()));
+            }
+        }
+        JsonNode data = root.get("data");
+        if (data != null && data.isObject()) {
+            ObjectNode safeData = ERROR_RESPONSE_MAPPER.createObjectNode();
+            copySafeProviderEnvelopeFields(data, safeData);
+            if (!safeData.isEmpty()) {
+                safeRoot.set("data", safeData);
+            }
+        }
+        return safeRoot.isEmpty() ? "{}" : safeRoot.toString();
+    }
+
+    private void copySafeProviderEnvelopeFields(JsonNode source, ObjectNode target) {
+        for (String field : List.of("code", "message", "error_description")) {
+            JsonNode value = source.get(field);
+            if (value != null && value.isValueNode() && !value.isNull()) {
+                String text = value.asText();
+                target.put(field, "code".equals(field)
+                        ? sanitizeProviderCode(text) : sanitizeProviderDebugMessage(text));
+            }
+        }
+        for (String field : List.of("errors", "warnings")) {
+            JsonNode entries = source.get(field);
+            if (entries != null && entries.isArray()) {
+                target.set(field, safeProviderErrorEntriesJson(entries));
+            }
+        }
+    }
+
+    private ArrayNode safeProviderErrorEntriesJson(JsonNode entries) {
+        ArrayNode safeEntries = ERROR_RESPONSE_MAPPER.createArrayNode();
+        int count = 0;
+        for (JsonNode entry : entries) {
+            if (count++ >= MAX_PROVIDER_ERROR_DETAIL_ENTRIES) {
+                safeEntries.add("additional provider details omitted");
+                break;
+            }
+            if (!entry.isObject()) {
+                if (entry.isValueNode() && !entry.isNull()) {
+                    safeEntries.add(sanitizeProviderDebugMessage(
+                            entry.asText(), MAX_PROVIDER_ERROR_DETAIL_LENGTH));
+                }
+                continue;
+            }
+            ObjectNode safeEntry = safeEntries.addObject();
+            for (String field : List.of("code", "path", "field", "domain",
+                    "message", "detail", "description")) {
+                JsonNode value = entry.get(field);
+                if (value == null || !value.isValueNode() || value.isNull()) {
+                    continue;
+                }
+                String text = value.asText();
+                String sanitized = switch (field) {
+                    case "code", "domain" -> sanitizeProviderCode(text);
+                    case "path", "field" -> sanitizeProviderPath(text);
+                    default -> sanitizeProviderDebugMessage(
+                            text, MAX_PROVIDER_ERROR_DETAIL_LENGTH);
+                };
+                safeEntry.put(field, sanitized);
+            }
+        }
+        return safeEntries;
+    }
+
+    private String orderPayloadFieldTypes(TastytradePlaceOrderRequest payload) {
+        List<String> fieldTypes = new ArrayList<>();
+        fieldTypes.add("time-in-force=string");
+        fieldTypes.add("order-type=string");
+        fieldTypes.add(payload.getPrice() == null ? "price=omitted" : "price=string");
+        fieldTypes.add(payload.getPrice_effect() == null
+                ? "price-effect=omitted" : "price-effect=string");
+        fieldTypes.add(payload.getExternal_identifier() == null
+                ? "external-identifier=omitted" : "external-identifier=string");
+        fieldTypes.add(payload.getSource() == null ? "source=omitted" : "source=string");
+
+        if (payload.getLegs() == null || payload.getLegs().isEmpty()) {
+            fieldTypes.add("legs=missing");
+        } else {
+            var leg = payload.getLegs().get(0);
+            fieldTypes.add("legs[0].instrument-type=string");
+            fieldTypes.add(leg.getSymbol() == null
+                    ? "legs[0].symbol=omitted" : "legs[0].symbol=string");
+            fieldTypes.add(leg.getQuantity() == null
+                    ? "legs[0].quantity=omitted" : "legs[0].quantity=string");
+            fieldTypes.add(leg.getAction() == null
+                    ? "legs[0].action=omitted" : "legs[0].action=string");
+            if (payload.getLegs().size() > 1) {
+                fieldTypes.add("legCount=" + payload.getLegs().size());
+            }
+        }
+        return String.join(";", fieldTypes);
+    }
+
+    private String orderPayloadSemantics(TastytradePlaceOrderRequest payload) {
+        List<String> fields = new ArrayList<>();
+        fields.add("orderType=" + safeOrderDiagnosticValue(payload.getOrder_type()));
+        fields.add("timeInForce=" + safeOrderDiagnosticValue(payload.getTime_in_force()));
+        fields.add("priceEffect=" + safeOrderDiagnosticValue(payload.getPrice_effect()));
+        if (payload.getLegs() == null || payload.getLegs().isEmpty()) {
+            fields.add("legCount=0");
+        } else {
+            fields.add("legCount=" + payload.getLegs().size());
+            var leg = payload.getLegs().get(0);
+            fields.add("instrumentType=" + safeOrderDiagnosticValue(leg.getInstrument_type()));
+            fields.add("action=" + safeOrderDiagnosticValue(leg.getAction()));
+        }
+        return String.join(";", fields);
+    }
+
+    private String safeOrderDiagnosticValue(String value) {
+        if (value == null || value.isBlank()) {
+            return "omitted";
+        }
+        String normalized = value.trim();
+        return normalized.length() <= 64 && normalized.matches("[A-Za-z0-9 _-]+")
+                ? normalized.replace(' ', '_')
+                : "redacted";
+    }
+
+    private String providerCorrelationHeaders(HttpHeaders headers) {
+        List<String> correlationHeaders = new ArrayList<>();
+        for (Map.Entry<String, List<String>> header : headers.entrySet()) {
+            String name = header.getKey();
+            if (!PROVIDER_CORRELATION_HEADER_PATTERN.matcher(name).matches()
+                    || !name.matches("[A-Za-z0-9-]{1,64}")
+                    || header.getValue() == null) {
+                continue;
+            }
+            for (String value : header.getValue()) {
+                if (correlationHeaders.size() >= MAX_PROVIDER_CORRELATION_HEADERS) {
+                    return String.join(";", correlationHeaders);
+                }
+                String normalizedValue = value == null ? "" : value.trim();
+                if (!SAFE_PROVIDER_CORRELATION_VALUE_PATTERN.matcher(normalizedValue).matches()) {
+                    normalizedValue = "redacted";
+                }
+                correlationHeaders.add(
+                        name.toLowerCase(Locale.ROOT) + "=" + normalizedValue);
+            }
+        }
+        return correlationHeaders.isEmpty()
+                ? "unavailable"
+                : String.join(";", correlationHeaders);
+    }
+
+    private String effectiveApiHost(BrokerMode mode) {
+        CachedWebClient cached = webClients.get(mode);
+        if (cached == null) {
+            return "unavailable";
+        }
+        try {
+            String host = URI.create(cached.configuration().baseUrl()).getHost();
+            return host == null ? "invalid" : host.toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException exception) {
+            return "invalid";
+        }
+    }
+
+    private String safeResponseHeader(HttpHeaders headers, String name) {
+        String value = headers.getFirst(name);
+        if (value == null || value.isBlank()) {
+            return "unavailable";
+        }
+        String normalized = value.trim();
+        return normalized.length() <= 128
+                && normalized.matches("[A-Za-z0-9._/;= -]+")
+                ? normalized
+                : "redacted";
     }
 
     private String preflightRejectionMessage(ProviderErrorDetails details) {
@@ -2000,19 +2287,22 @@ public class TastytradeRestClient {
     }
 
     String providerRequestId(HttpHeaders headers) {
-        String requestId = headers.getFirst("X-Request-Id");
-        if (requestId == null || requestId.isBlank()) {
-            requestId = headers.getFirst("Request-Id");
+        boolean found = false;
+        for (Map.Entry<String, List<String>> header : headers.entrySet()) {
+            if (!PROVIDER_CORRELATION_HEADER_PATTERN.matcher(header.getKey()).matches()
+                    || header.getValue() == null
+                    || header.getValue().isEmpty()) {
+                continue;
+            }
+            found = true;
+            String normalized = header.getValue().get(0) == null
+                    ? "" : header.getValue().get(0).trim();
+            if (normalized.length() <= MAX_PROVIDER_REQUEST_ID_LENGTH
+                    && SAFE_PROVIDER_CORRELATION_VALUE_PATTERN.matcher(normalized).matches()) {
+                return normalized;
+            }
         }
-        if (requestId == null || requestId.isBlank()) {
-            return "unavailable";
-        }
-        String normalized = requestId.trim();
-        if (normalized.length() > MAX_PROVIDER_REQUEST_ID_LENGTH
-                || !normalized.matches("[A-Za-z0-9][A-Za-z0-9._:-]*")) {
-            return "redacted";
-        }
-        return normalized;
+        return found ? "redacted" : "unavailable";
     }
 
     String providerSupportIdentifier(String responseBody) {
@@ -2061,7 +2351,8 @@ public class TastytradeRestClient {
     }
 
     private String sanitizeProviderPath(String path) {
-        String normalized = path.trim();
+        String normalized = ACCOUNT_PATH_SEGMENT_PATTERN.matcher(path.trim())
+                .replaceAll("$1[REDACTED]");
         if (normalized.isEmpty()) {
             return "unavailable";
         }
@@ -2081,6 +2372,8 @@ public class TastytradeRestClient {
                 .replaceAll("[\\p{Cntrl}&&[^\\t]]", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
+        sanitized = ACCOUNT_PATH_SEGMENT_PATTERN.matcher(sanitized)
+                .replaceAll("$1[REDACTED]");
         sanitized = SENSITIVE_ASSIGNMENT_PATTERN.matcher(sanitized)
                 .replaceAll("$1$2[REDACTED]");
         sanitized = BEARER_TOKEN_PATTERN.matcher(sanitized)
@@ -2091,6 +2384,23 @@ public class TastytradeRestClient {
             sanitized = sanitized.substring(0, maxLength) + "...";
         }
         return sanitized;
+    }
+
+    private String sanitizeProviderDebugMessage(String message) {
+        return sanitizeProviderDebugMessage(message, MAX_PROVIDER_ERROR_MESSAGE_LENGTH);
+    }
+
+    private String sanitizeProviderDebugMessage(String message, int maxLength) {
+        String supportIdentifier = providerSupportIdentifier(message);
+        boolean preserveSupportIdentifier = !supportIdentifier.equals("unavailable")
+                && !supportIdentifier.equals("redacted");
+        String protectedMessage = preserveSupportIdentifier
+                ? message.replace(supportIdentifier, PROTECTED_SUPPORT_IDENTIFIER_TOKEN)
+                : message;
+        String sanitized = sanitizeProviderMessage(protectedMessage, maxLength);
+        return preserveSupportIdentifier
+                ? sanitized.replace(PROTECTED_SUPPORT_IDENTIFIER_TOKEN, supportIdentifier)
+                : sanitized;
     }
 
     record ProviderErrorDetails(String code, String message, List<String> errors, List<String> warnings) {}
