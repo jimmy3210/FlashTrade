@@ -140,11 +140,21 @@ class _QuickTradeWorkspaceScreenState
     final orders = _ordersState.valueOrNull ?? const <OrderResponse>[];
     final today = DateTime.now();
     return orders.where((order) {
-      final createdAt = DateTime.tryParse(order.createdAt)?.toLocal();
-      return createdAt != null &&
-          createdAt.year == today.year &&
+      final timestamp = order.createdAt.trim();
+      final createdAt = DateTime.tryParse(timestamp)?.toLocal();
+      if (createdAt == null) return false;
+      if (createdAt.year == today.year &&
           createdAt.month == today.month &&
-          createdAt.day == today.day;
+          createdAt.day == today.day) {
+        return true;
+      }
+
+      final hasTimezone = RegExp(
+        r'(?:Z|[+-]\d{2}:?\d{2})$',
+        caseSensitive: false,
+      ).hasMatch(timestamp);
+      return !hasTimezone &&
+          createdAt.difference(today).abs() <= const Duration(hours: 14);
     }).toList();
   }
 
@@ -1252,13 +1262,17 @@ class _QuickTradeWorkspaceScreenState
         tooltip: '订单操作说明',
         onPressed: _showOrderKeyboardShortcutHelp,
       ),
-      trailing: _todayOrders.isEmpty
-          ? null
-          : _orderPanelActions(accountBound: accountBound),
+      trailing: _orderPanelActions(accountBound: accountBound),
       child: Column(
         children: [
-          if (_visibleOrders.isNotEmpty)
-            Expanded(child: _buildOrdersTable(accountBound: accountBound)),
+          Expanded(
+            child: _buildOrdersTable(
+              accountBound: accountBound,
+              unavailableMessage: _ordersUnavailableMessage(
+                accountBound: accountBound,
+              ),
+            ),
+          ),
           if (_inlineNotices['orders'] case final notice?) ...[
             const SizedBox(height: 6),
             _inlineTradeNotice(notice, key: 'bulk-cancel-notice'),
@@ -1267,6 +1281,23 @@ class _QuickTradeWorkspaceScreenState
       ),
     ),
   );
+
+  bool _hasConfirmedOrderSnapshot({required bool accountBound}) =>
+      accountBound &&
+      _ordersState.hasValue &&
+      !_ordersState.isLoading &&
+      !_ordersState.hasError;
+
+  String? _ordersUnavailableMessage({required bool accountBound}) {
+    if (!accountBound) {
+      return _isAccountUnbound(ref.read(currentAccountBoundProvider))
+          ? '未绑定交易账户，订单数据不可用'
+          : '账户状态未确认，订单暂不可用';
+    }
+    if (_ordersState.isLoading) return '正在加载订单';
+    if (_ordersState.hasError) return '订单数据暂不可用，请检查连接后重试';
+    return null;
+  }
 
   Widget _orderTicketPanel({
     required bool orderEntryBlocked,
@@ -1325,7 +1356,7 @@ class _QuickTradeWorkspaceScreenState
         ),
         child: Column(
           children: [
-            Expanded(child: _buildPositionsTable()),
+            Expanded(child: _buildPositionsTable(accountBound: accountBound)),
             if (positionNotice case final notice?) ...[
               const SizedBox(height: 6),
               _inlineTradeNotice(notice, key: 'close-all-positions-notice'),
@@ -1374,7 +1405,10 @@ class _QuickTradeWorkspaceScreenState
       tooltip: '快速下单说明',
       onPressed: _showQuickOrderKeyboardShortcutHelp,
     ),
-    trailing: _accountTradeStatus(accountStatus),
+    trailing: _accountTradeStatus(
+      accountStatus,
+      connectionNotice: ref.watch(connectionNoticeProvider),
+    ),
     contentPadding: const EdgeInsets.fromLTRB(8, 14, 8, 0),
     child: _buildTicket(
       orderEntryBlocked: orderEntryBlocked,
@@ -1382,8 +1416,11 @@ class _QuickTradeWorkspaceScreenState
     ),
   );
 
-  Widget? _accountTradeStatus(AsyncValue<bool> accountStatus) {
-    if (_isAccountBound(accountStatus)) return null;
+  Widget? _accountTradeStatus(
+    AsyncValue<bool> accountStatus, {
+    required ConnectionNotice? connectionNotice,
+  }) {
+    if (connectionNotice != null || _isAccountBound(accountStatus)) return null;
 
     final isLoading = accountStatus.isLoading;
     final color = isLoading ? AppColors.warning : AppColors.loss;
@@ -1441,6 +1478,37 @@ class _QuickTradeWorkspaceScreenState
     final watchlistItems = _watchlistState.valueOrNull;
     return Column(
       children: [
+        if (_watchlistFilter.isEmpty)
+          Container(
+            key: const ValueKey('watchlist-list-header'),
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppColors.border)),
+            ),
+            child: const Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '股票代码',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Text(
+                  '现价',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: _watchlistFilter.isNotEmpty
               ? _buildStockSearchResults(searchResults)
@@ -1708,9 +1776,11 @@ class _QuickTradeWorkspaceScreenState
     );
   }
 
-  Widget _buildOrdersTable({required bool accountBound}) {
+  Widget _buildOrdersTable({
+    required bool accountBound,
+    required String? unavailableMessage,
+  }) {
     final orders = _visibleOrders;
-    if (orders.isEmpty) return const SizedBox.shrink();
     final table = DataTable2(
       key: const ValueKey('orders-table'),
       fixedTopRows: 1,
@@ -1856,7 +1926,22 @@ class _QuickTradeWorkspaceScreenState
         );
       }).toList(),
     );
-    return table;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        table,
+        if (orders.isEmpty && unavailableMessage != null)
+          Positioned.fill(
+            top: 40,
+            child: Center(
+              child: Text(
+                unavailableMessage,
+                style: const TextStyle(color: AppColors.textSecondary),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   DataCell _orderDataCell(
@@ -1895,6 +1980,9 @@ class _QuickTradeWorkspaceScreenState
 
   Widget _orderPanelActions({required bool accountBound}) {
     final orders = _todayOrders;
+    final hasOrderSnapshot = _hasConfirmedOrderSnapshot(
+      accountBound: accountBound,
+    );
     final hasCancellableOrders = orders.any(
       (order) =>
           _isCancellableOrder(order) &&
@@ -1907,8 +1995,8 @@ class _QuickTradeWorkspaceScreenState
       mainAxisSize: MainAxisSize.min,
       children: [
         OrderCountSummary(
-          orderCount: orders.length,
-          cancelledCount: cancelledCount,
+          orderCount: hasOrderSnapshot ? orders.length : null,
+          cancelledCount: hasOrderSnapshot ? cancelledCount : null,
         ),
         Container(
           key: const ValueKey('order-filter-divider'),
@@ -1941,17 +2029,28 @@ class _QuickTradeWorkspaceScreenState
               DropdownMenuItem(value: 'CANCELLED', child: Text('已撤销')),
               DropdownMenuItem(value: 'UNKNOWN', child: Text('等待确认')),
             ],
-            onChanged: (value) {
-              if (value != null) setState(() => _orderFilter = value);
-            },
+            onChanged: hasOrderSnapshot
+                ? (value) {
+                    if (value != null) setState(() => _orderFilter = value);
+                  }
+                : null,
           ),
         ),
         Tooltip(
-          message: '按 Esc 撤销列表中最上方的未完成订单；按 Shift+Esc 撤销当日全部未完成订单',
+          message: !accountBound
+              ? _isAccountUnbound(ref.read(currentAccountBoundProvider))
+                    ? '未绑定交易账户，暂不可撤单'
+                    : '账户状态未确认，暂不可撤单'
+              : !hasOrderSnapshot
+              ? '订单数据暂不可用，暂不可撤单'
+              : '按 Esc 撤销列表中最上方的未完成订单；按 Shift+Esc 撤销当日全部未完成订单',
           child: TextButton.icon(
             key: const ValueKey('cancel-all-orders-button'),
             onPressed:
-                _isCancellingAllOrders || !accountBound || !hasCancellableOrders
+                _isCancellingAllOrders ||
+                    !accountBound ||
+                    !hasOrderSnapshot ||
+                    !hasCancellableOrders
                 ? null
                 : _cancelAllOrders,
             icon: const Icon(Icons.cancel_outlined, size: 16),
@@ -2376,11 +2475,24 @@ class _QuickTradeWorkspaceScreenState
     );
   }
 
-  Widget _buildPositionsTable() {
+  Widget _buildPositionsTable({required bool accountBound}) {
     final positions = _positionRows;
-    final hasPositionSnapshot = _positionsState.valueOrNull != null;
-    final assetViews = _assetViewState.valueOrNull;
-    final holdingProfit = hasPositionSnapshot
+    final hasPositionSnapshot =
+        accountBound &&
+        _positionsState.hasValue &&
+        !_positionsState.isLoading &&
+        !_positionsState.hasError;
+    final hasAssetViewSnapshot =
+        accountBound &&
+        _assetViewState.hasValue &&
+        !_assetViewState.isLoading &&
+        !_assetViewState.hasError;
+    final assetViews = hasAssetViewSnapshot
+        ? _assetViewState.valueOrNull
+        : null;
+    final holdingProfit = accountBound && positions.isEmpty
+        ? 0.0
+        : hasPositionSnapshot
         ? positions.fold<double>(
             0,
             (total, position) => total + position.unrealizedPnl,
@@ -2422,7 +2534,9 @@ class _QuickTradeWorkspaceScreenState
             children: [
               SizedBox(height: 88, child: summary),
               const Divider(height: 8, color: AppColors.border),
-              Expanded(child: _buildPositionsDataTable()),
+              Expanded(
+                child: _buildPositionsDataTable(accountBound: accountBound),
+              ),
             ],
           );
         }
@@ -2432,7 +2546,7 @@ class _QuickTradeWorkspaceScreenState
             Expanded(
               child: SizedBox(
                 height: constraints.maxHeight,
-                child: _buildPositionsDataTable(),
+                child: _buildPositionsDataTable(accountBound: accountBound),
               ),
             ),
             const SizedBox(width: 10),
@@ -2454,8 +2568,23 @@ class _QuickTradeWorkspaceScreenState
     );
   }
 
-  Widget _buildPositionsDataTable() {
+  Widget _buildPositionsDataTable({required bool accountBound}) {
     final positions = _positionRows;
+    final hasPositionSnapshot =
+        accountBound &&
+        _positionsState.hasValue &&
+        !_positionsState.isLoading &&
+        !_positionsState.hasError;
+    final unavailableMessage = !accountBound
+        ? _isAccountUnbound(ref.read(currentAccountBoundProvider))
+              ? '未绑定交易账户，持仓数据不可用'
+              : '账户状态未确认，持仓数据不可用'
+        : _positionsState.isLoading
+        ? '正在加载持仓'
+        : _positionsState.hasError
+        ? '持仓数据暂不可用'
+        : null;
+    final emptyMessage = hasPositionSnapshot ? '暂无持仓' : unavailableMessage;
     final table = DataTable2(
       key: const ValueKey('positions-table'),
       fixedTopRows: 1,
@@ -2514,12 +2643,12 @@ class _QuickTradeWorkspaceScreenState
       fit: StackFit.expand,
       children: [
         table,
-        if (_positionsState.valueOrNull != null && positions.isEmpty)
+        if (positions.isEmpty && emptyMessage != null)
           Positioned.fill(
             top: 40,
             child: Center(
               child: Text(
-                '暂无持仓',
+                emptyMessage,
                 style: const TextStyle(color: AppColors.textSecondary),
               ),
             ),
@@ -2795,8 +2924,8 @@ class OrderCountSummary extends StatelessWidget {
     required this.cancelledCount,
   });
 
-  final int orderCount;
-  final int cancelledCount;
+  final int? orderCount;
+  final int? cancelledCount;
 
   static const _countWidth = 42.0;
   static const _countStyle = TextStyle(
@@ -2815,55 +2944,59 @@ class OrderCountSummary extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Container(
-    key: const ValueKey('order-count-summary'),
-    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-    decoration: BoxDecoration(
-      color: AppColors.secondaryBg,
-      borderRadius: BorderRadius.circular(4),
-      border: Border.all(color: AppColors.accent.withValues(alpha: 0.35)),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Text(
-          '订单',
-          style: TextStyle(color: AppColors.accent, fontSize: 13),
-        ),
-        const SizedBox(width: 4),
-        SizedBox(
-          width: _widthForCount(context, '$orderCount'),
-          child: Text(
-            '$orderCount',
-            key: const ValueKey('order-count-value'),
-            textAlign: TextAlign.right,
-            style: _countStyle.copyWith(color: AppColors.accent),
+  Widget build(BuildContext context) {
+    final orderCountText = orderCount?.toString() ?? '—';
+    final cancelledCountText = cancelledCount?.toString() ?? '—';
+    return Container(
+      key: const ValueKey('order-count-summary'),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.secondaryBg,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            '订单',
+            style: TextStyle(color: AppColors.accent, fontSize: 13),
           ),
-        ),
-        Container(
-          key: const ValueKey('order-count-divider'),
-          width: 1,
-          height: 14,
-          margin: const EdgeInsets.symmetric(horizontal: 7),
-          color: AppColors.border,
-        ),
-        const Text(
-          '撤单',
-          style: TextStyle(color: AppColors.warning, fontSize: 13),
-        ),
-        const SizedBox(width: 4),
-        SizedBox(
-          width: _widthForCount(context, '$cancelledCount'),
-          child: Text(
-            '$cancelledCount',
-            key: const ValueKey('cancelled-order-count-value'),
-            textAlign: TextAlign.right,
-            style: _countStyle.copyWith(color: AppColors.warning),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: _widthForCount(context, orderCountText),
+            child: Text(
+              orderCountText,
+              key: const ValueKey('order-count-value'),
+              textAlign: TextAlign.right,
+              style: _countStyle.copyWith(color: AppColors.accent),
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+          Container(
+            key: const ValueKey('order-count-divider'),
+            width: 1,
+            height: 14,
+            margin: const EdgeInsets.symmetric(horizontal: 7),
+            color: AppColors.border,
+          ),
+          const Text(
+            '撤单',
+            style: TextStyle(color: AppColors.warning, fontSize: 13),
+          ),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: _widthForCount(context, cancelledCountText),
+            child: Text(
+              cancelledCountText,
+              key: const ValueKey('cancelled-order-count-value'),
+              textAlign: TextAlign.right,
+              style: _countStyle.copyWith(color: AppColors.warning),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _PositionRow {

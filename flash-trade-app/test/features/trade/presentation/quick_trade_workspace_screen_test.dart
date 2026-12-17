@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flash_trade_app/core/constants/app_colors.dart';
 import 'package:flash_trade_app/core/constants/api_constants.dart';
+import 'package:flash_trade_app/core/network/read_retry.dart';
 import 'package:flash_trade_app/features/orders/data/orders_repository.dart';
 import 'package:flash_trade_app/features/orders/domain/models.dart';
 import 'package:flash_trade_app/features/orders/providers/orders_provider.dart';
@@ -350,9 +351,13 @@ void main() {
       expect(input.readOnly, isTrue);
     }
 
-    expect(
+    final cancelAllButton = tester.widget<TextButton>(
       find.byKey(const ValueKey('cancel-all-orders-button')),
-      findsNothing,
+    );
+    expect(cancelAllButton.onPressed, isNull);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('order-count-value'))).data,
+      '—',
     );
     expect(
       find.byKey(const ValueKey('close-all-positions-button')),
@@ -390,6 +395,55 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('账户状态未确认 · 交易已禁用'), findsOneWidget);
+    expect(find.text('账户状态未确认，订单暂不可用'), findsOneWidget);
+    expect(find.text('账户状态未确认，持仓数据不可用'), findsOneWidget);
+    final positionsSummary = find.byKey(const ValueKey('positions-summary'));
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('—')),
+      findsNWidgets(4),
+    );
+    final cancelAllButton = tester.widget<TextButton>(
+      find.byKey(const ValueKey('cancel-all-orders-button')),
+    );
+    expect(cancelAllButton.onPressed, isNull);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('order-count-value'))).data,
+      '—',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('cancelled-order-count-value')),
+          )
+          .data,
+      '—',
+    );
+    final marketBuy = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '市价买'),
+    );
+    expect(marketBuy.onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hides account warning while connection notice is displayed', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        accountError: StateError('offline'),
+        connectionNotice: ConnectionNotice.networkUnavailable,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('trade-account-unavailable')),
+      findsNothing,
+    );
     final marketBuy = tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, '市价买'),
     );
@@ -507,7 +561,7 @@ void main() {
     },
   );
 
-  testWidgets('shows the empty positions table without data placeholders', (
+  testWidgets('keeps watchlist and order headers visible when empty', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
@@ -533,6 +587,22 @@ void main() {
     expect(
       find.descendant(
         of: watchlistPanel,
+        matching: find.byKey(const ValueKey('watchlist-list-header')),
+      ),
+      findsOneWidget,
+    );
+    final watchlistHeader = find.byKey(const ValueKey('watchlist-list-header'));
+    expect(
+      find.descendant(of: watchlistHeader, matching: find.text('股票代码')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: watchlistHeader, matching: find.text('现价')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: watchlistPanel,
         matching: find.text('暂无自选股，可搜索股票代码或名称添加'),
       ),
       findsNothing,
@@ -551,7 +621,31 @@ void main() {
         of: ordersPanel,
         matching: find.byKey(const ValueKey('orders-table')),
       ),
-      findsNothing,
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: ordersPanel, matching: find.text('代码')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: ordersPanel, matching: find.text('操作')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('cancel-all-orders-button')),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('order-count-value'))).data,
+      '0',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('cancelled-order-count-value')),
+          )
+          .data,
+      '0',
     );
     expect(
       find.descendant(of: ordersPanel, matching: find.text('暂无订单')),
@@ -778,6 +872,53 @@ void main() {
       findsNothing,
     );
     expect(find.textContaining('加载失败'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shows zero holding profit when no positions are available', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pendingPositions = Completer<List<PositionResponse>>();
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        positionsLoader: (_) => pendingPositions.future,
+        assetViews: const [],
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final summary = find.byKey(const ValueKey('positions-summary'));
+    expect(find.text('正在加载持仓'), findsOneWidget);
+    expect(
+      find.descendant(of: summary, matching: find.text('+0.00')),
+      findsNWidgets(3),
+    );
+    expect(
+      find.descendant(of: summary, matching: find.text('0')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: summary, matching: find.text('—')),
+      findsNothing,
+    );
+
+    pendingPositions.complete(const []);
+    await tester.pumpAndSettle();
+
+    expect(find.text('暂无持仓'), findsOneWidget);
+    expect(
+      find.descendant(of: summary, matching: find.text('+0.00')),
+      findsNWidgets(3),
+    );
+    expect(
+      find.descendant(of: summary, matching: find.text('0')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -1085,11 +1226,13 @@ void main() {
     );
   });
 
-  testWidgets("shows only today's orders and their failure details", (
-    tester,
-  ) async {
+  testWidgets('includes orders across timezone day boundaries', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    final now = DateTime.now();
+    final timezoneBoundaryOrderTime = now.hour < 14
+        ? DateTime(now.year, now.month, now.day - 1, 23, now.minute)
+        : DateTime(now.year, now.month, now.day + 1, 0, now.minute);
 
     await tester.pumpWidget(
       _workspace(
@@ -1104,6 +1247,11 @@ void main() {
             quantity: 1,
             status: 'REJECTED',
             createdAt: DateTime.now().toIso8601String(),
+          ),
+          _order(
+            id: 'timezone-boundary-order',
+            symbol: 'EDGE',
+            createdAt: timezoneBoundaryOrderTime.toIso8601String(),
           ),
           _order(
             id: 'old-order',
@@ -1123,7 +1271,7 @@ void main() {
     final cancelledCountValue = tester.widget<Text>(
       find.byKey(const ValueKey('cancelled-order-count-value')),
     );
-    expect(orderCountValue.data, '2');
+    expect(orderCountValue.data, '3');
     expect(orderCountValue.style?.color, AppColors.accent);
     expect(cancelledCountValue.data, '0');
     expect(cancelledCountValue.style?.color, AppColors.warning);
@@ -1143,6 +1291,7 @@ void main() {
     expect(orderCountValue.style?.fontSize, 13);
     expect(find.text('详细'), findsOneWidget);
     expect(find.text('MSFT'), findsOneWidget);
+    expect(find.text('EDGE'), findsOneWidget);
     expect(find.text('OLD'), findsNothing);
     expect(find.text('美股开盘期间才能提交开仓市价单'), findsOneWidget);
     expect(find.text('MARKET_CLOSED_OPENING_MARKET_ORDER'), findsNothing);
@@ -2076,6 +2225,7 @@ Widget _workspace(
   bool accountBound = true,
   bool overrideAccountStatus = true,
   Object? accountError,
+  ConnectionNotice? connectionNotice,
   List<OrderResponse>? orders,
   List<PositionResponse>? positions,
   List<AssetViewResponse>? assetViews,
@@ -2095,6 +2245,7 @@ Widget _workspace(
   var positionLoadCount = 0;
   return ProviderScope(
     overrides: [
+      connectionNoticeProvider.overrideWith((ref) => connectionNotice),
       tradeRepositoryProvider.overrideWithValue(TradeRepository(dio)),
       if (overrideAccountStatus)
         currentAccountBoundProvider.overrideWith((ref) async {
