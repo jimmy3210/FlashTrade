@@ -73,3 +73,6 @@ flash-trade-api/docker/*.log
 **/.cache/
 **/.tmp/
 **/tmp/
+
+# Local-only Git attributes overrides
+/.gitattributes
