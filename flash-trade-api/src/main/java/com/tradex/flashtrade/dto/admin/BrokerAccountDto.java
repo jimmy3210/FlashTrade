@@ -8,11 +8,11 @@ public class BrokerAccountDto {
     @Schema(description = "券商账户 ID")
     private Long id;
 
-    @Schema(description = "用户 ID")
-    private Long userId;
+    @Schema(description = "账户所属公司 ID")
+    private Long companyId;
 
-    @Schema(description = "用户名")
-    private String username;
+    @Schema(description = "账户所属公司名称")
+    private String companyName;
 
     @Schema(description = "券商 ID")
     private Long brokerId;
@@ -23,7 +23,7 @@ public class BrokerAccountDto {
     @Schema(description = "券商名称")
     private String brokerName;
 
-    @Schema(description = "券商账户号")
+    @Schema(description = "券商账户号；常规 API 脱敏，完整值仅可通过超级管理员揭示接口获取")
     private String accountNo;
 
     @Schema(description = "账户类型，CASH 或 MARGIN")
@@ -35,20 +35,23 @@ public class BrokerAccountDto {
     @Schema(description = "开发者账号 ID")
     private Long devAccountId;
 
-    @Schema(description = "API 环境，LIVE 或 SANDBOX")
+    @Schema(description = "账户 API 环境；Tastytrade 支持 MOCK/SANDBOX/LIVE，其他券商当前仅支持 MOCK")
     private String apiEnvironment;
 
     @Schema(description = "当前绑定的用户名")
     private String currentBindingUsername;
 
+    @Schema(description = "当前绑定的用户 ID")
+    private Long currentBindingUserId;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
-    public Long getUserId() { return userId; }
-    public void setUserId(Long userId) { this.userId = userId; }
+    public Long getCompanyId() { return companyId; }
+    public void setCompanyId(Long companyId) { this.companyId = companyId; }
 
-    public String getUsername() { return username; }
-    public void setUsername(String username) { this.username = username; }
+    public String getCompanyName() { return companyName; }
+    public void setCompanyName(String companyName) { this.companyName = companyName; }
 
     public Long getBrokerId() { return brokerId; }
     public void setBrokerId(Long brokerId) { this.brokerId = brokerId; }
@@ -76,4 +79,16 @@ public class BrokerAccountDto {
 
     public String getCurrentBindingUsername() { return currentBindingUsername; }
     public void setCurrentBindingUsername(String currentBindingUsername) { this.currentBindingUsername = currentBindingUsername; }
+
+    public Long getCurrentBindingUserId() { return currentBindingUserId; }
+    public void setCurrentBindingUserId(Long currentBindingUserId) { this.currentBindingUserId = currentBindingUserId; }
+
+    public static String maskAccountNo(String accountNo) {
+        if (accountNo == null || accountNo.isBlank()) {
+            return "—";
+        }
+        return accountNo.length() <= 4
+                ? "••••"
+                : "•".repeat(Math.min(accountNo.length() - 4, 8)) + accountNo.substring(accountNo.length() - 4);
+    }
 }

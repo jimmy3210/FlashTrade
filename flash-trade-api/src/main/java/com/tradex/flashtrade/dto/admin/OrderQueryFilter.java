@@ -20,6 +20,9 @@ public class OrderQueryFilter {
     
     @Schema(description = "用户ID（可选，不指定则查所有）")
     private Long userId;
+
+    @Schema(description = "用户名（可选，支持部分匹配）")
+    private String username;
     
     @Schema(description = "订单状态（可选）")
     private String status;
@@ -39,7 +42,7 @@ public class OrderQueryFilter {
     @Schema(description = "结束日期（可选）")
     private LocalDate endDate;
     
-    @Schema(description = "排序字段: created_at/updated_at/quantity/price")
+    @Schema(description = "排序字段: created_at/updated_at/quantity/price/id/symbol")
     private String sortBy = "created_at";
     
     @Schema(description = "排序顺序: asc/desc")

@@ -22,20 +22,20 @@ public class PositionView {
     @Schema(description = "股票代码", example = "AAPL")
     private String     symbol;
 
-    @Schema(description = "当前在仓净股数（已成交 BUY - SELL）", example = "100")
-    private int        netQuantity;
+    @Schema(description = "当前在仓净数量（多头为正，空头为负）", example = "100.25")
+    private BigDecimal netQuantity;
 
     @Schema(description = "未成交挂单买入量", example = "50")
-    private int        pendingBuy;
+    private BigDecimal pendingBuy;
 
     @Schema(description = "未成交挂单卖出量", example = "30")
-    private int        pendingSell;
+    private BigDecimal pendingSell;
 
-    @Schema(description = "可卖出量 = netQuantity - pendingSell", example = "70")
-    private int        availableQuantity;
+    @Schema(description = "可平仓数量（扣除未成交平仓委托）", example = "70.25")
+    private BigDecimal availableQuantity;
 
     @Schema(description = "当日成交总股数（买 + 卖，用于手续费统计）", example = "150")
-    private int        totalQuantity;
+    private BigDecimal totalQuantity;
 
     @Schema(description = "在仓加权平均成本", example = "150.00")
     private BigDecimal avgCost;
@@ -68,11 +68,11 @@ public class PositionView {
     public String     getAccountId()         { return accountId; }
     public String     getBrokerName()         { return brokerName; }
     public String     getSymbol()             { return symbol; }
-    public int        getNetQuantity()        { return netQuantity; }
-    public int        getPendingBuy()         { return pendingBuy; }
-    public int        getPendingSell()        { return pendingSell; }
-    public int        getAvailableQuantity()  { return availableQuantity; }
-    public int        getTotalQuantity()      { return totalQuantity; }
+    public BigDecimal getNetQuantity()        { return netQuantity; }
+    public BigDecimal getPendingBuy()         { return pendingBuy; }
+    public BigDecimal getPendingSell()        { return pendingSell; }
+    public BigDecimal getAvailableQuantity()  { return availableQuantity; }
+    public BigDecimal getTotalQuantity()      { return totalQuantity; }
     public BigDecimal getAvgCost()            { return avgCost; }
     public BigDecimal getRealizedPnl()        { return realizedPnl; }
     public BigDecimal getUnrealizedPnl()      { return unrealizedPnl; }
@@ -87,11 +87,11 @@ public class PositionView {
     public void setAccountId(String v)          { this.accountId = v; }
     public void setBrokerName(String v)          { this.brokerName = v; }
     public void setSymbol(String v)              { this.symbol = v; }
-    public void setNetQuantity(int v)            { this.netQuantity = v; }
-    public void setPendingBuy(int v)             { this.pendingBuy = v; }
-    public void setPendingSell(int v)            { this.pendingSell = v; }
-    public void setAvailableQuantity(int v)      { this.availableQuantity = v; }
-    public void setTotalQuantity(int v)          { this.totalQuantity = v; }
+    public void setNetQuantity(BigDecimal v)     { this.netQuantity = v; }
+    public void setPendingBuy(BigDecimal v)      { this.pendingBuy = v; }
+    public void setPendingSell(BigDecimal v)     { this.pendingSell = v; }
+    public void setAvailableQuantity(BigDecimal v) { this.availableQuantity = v; }
+    public void setTotalQuantity(BigDecimal v)   { this.totalQuantity = v; }
     public void setAvgCost(BigDecimal v)         { this.avgCost = v; }
     public void setRealizedPnl(BigDecimal v)     { this.realizedPnl = v; }
     public void setUnrealizedPnl(BigDecimal v)   { this.unrealizedPnl = v; }

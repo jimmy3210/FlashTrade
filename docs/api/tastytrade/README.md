@@ -1,6 +1,6 @@
 # Tastytrade API 中文说明书
 
-> 本文档基于 tastytrade 官方开发者文档（Getting Started、API Guides、Order Submission / Order Management）整理，目的是把常用 REST API 按中文方式进行系统化说明，方便在 FlashTrade / QuickTrade 等项目里做接口对接与开发。
+> 本文档基于 tastytrade 官方开发者文档（Getting Started、API Guides、Order Submission / Order Management）整理，目的是把常用 REST API 按中文方式进行系统化说明，方便在 FlashTrade / FlashTrade 等项目里做接口对接与开发。
 
 ---
 
@@ -17,7 +17,9 @@
 - 市场数据查询
 - 实时 Streaming（简要说明）
 
-> 如果你需要按接口完整对照实现，请参考 [full-api-reference.md](full-api-reference.md)，它已整理官方 OpenAPI 的全部可用路径。
+> 官方 API Reference 的 16 个服务、97 个操作摘要及 FlashTrade 接入核对见[内部版 1.0 全量摘要](api-reference-v1.0.md)，资料读取日期为 2026-12-11。该摘要不代表 FlashTrade 已实现这些接口；Schema 和环境约束以官方规范为准。
+
+FlashTrade 专用的环境开通、Sandbox 验收、Production 部署与回退步骤见 [production-setup.md](production-setup.md)。
 
 ---
 
@@ -102,13 +104,7 @@ POST https://api.cert.tastyworks.com/oauth/token
 #### 请求
 
 ```http
-Content-Type: application/x-www-form-urlencoded
-```
-
-```text
-grant_type=refresh_token
-refresh_token=<refresh_token>
-client_secret=<client_secret>
+Content-Type: application/json
 ```
 
 #### 请求示例（curl）
@@ -116,9 +112,8 @@ client_secret=<client_secret>
 ```bash
 curl -X POST "https://api.tastyworks.com/oauth/token" \
   -H "User-Agent: my-client/1.0" \
-  -d "grant_type=refresh_token" \
-  -d "refresh_token=YOUR_REFRESH_TOKEN" \
-  -d "client_secret=YOUR_CLIENT_SECRET"
+  -H "Content-Type: application/json" \
+  -d '{"grant_type":"refresh_token","refresh_token":"YOUR_REFRESH_TOKEN","client_secret":"YOUR_CLIENT_SECRET"}'
 ```
 
 #### 响应
@@ -127,8 +122,7 @@ curl -X POST "https://api.tastyworks.com/oauth/token" \
 {
   "access_token": "eyJhbGciOi...",
   "token_type": "Bearer",
-  "expires_in": 900,
-  "refresh_token": "..."
+  "expires_in": 900
 }
 ```
 
@@ -137,7 +131,7 @@ curl -X POST "https://api.tastyworks.com/oauth/token" \
 - `access_token`: 访问令牌，用于后续所有 API 请求
 - `token_type`: 通常为 `Bearer`
 - `expires_in`: 过期秒数，通常 15 分钟
-- `refresh_token`: 可用于刷新 token
+- Refresh Token 不会在刷新响应中轮换；个人 Grant 仅授权其所属用户的账户。服务其他 Tastytrade 用户前须取得官方第三方应用认证。
 
 #### 使用方式
 
@@ -1234,6 +1228,7 @@ curl -X GET "https://api.tastyworks.com/market-data/by-type?equity=AAPL,TSLA&cry
 ## 14. 备注
 
 - 由于 tastytrade 官方接口会随时间更新，文档里的字段名称和示例可能与实际环境略有差异。
+- FlashTrade 自选股读取先返回本地最近一次同步快照，再由后台与 Tastytrade 专用自选列表对账；初始列表可能短暂落后，列表项的来源/同步时间用于识别快照状态，后台对账结果会在后续读取中体现。
 - 在生产环境中，建议使用正式 OAuth 应用和受控权限。
 - 实盘交易会涉及实际风险，请务必先在 Sandbox 中测试。
 

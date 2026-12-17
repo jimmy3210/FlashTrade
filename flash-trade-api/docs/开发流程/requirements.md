@@ -83,10 +83,10 @@ FlashTradeAPI 是一个面向内部使用的多券商证券交易数据聚合平
 
 | ID | 需求描述 |
 |----|---------|
-| FR-060 | `GET /api/v1/portfolio/asset-view` — 返回聚合计算的 `PositionView` 列表，可按 `accountId` 过滤 |
-| FR-061 | `PositionView` 包含字段：`netQuantity`（净持仓量）、`pendingBuy/Sell`（未成交挂单）、`availableQuantity`（可卖数量）、`totalQuantity`（当日总成交量）、`avgCost`（加权均成本）、`realizedPnl/unrealizedPnl/totalPnl`（盈亏三维）、`lastPrice`、`marketValue`、`costValue` |
-| FR-062 | 聚合计算从 `trades` + `orders` 表实时计算，**结果不持久化**；行情价格优先取 Redis（`market:{symbol}`），fallback 至 `positions` 表的 `currentPrice` |
-| FR-063 | 同步完成后，向 WebSocket `/topic/portfolio` 推送最新 `PositionView` 数组 |
+| FR-060 | `GET /api/v1/portfolio/asset-view` — 返回独立分析用的 `PositionView` 列表；不得用来生成或覆盖当前持仓清单 |
+| FR-061 | `PositionView` 的订单/成交派生字段（如 `pendingBuy/Sell`、当日成交量及分析盈亏）只用于资产分析，不代表券商确认的持仓数量或状态 |
+| FR-062 | 独立分析视图从 `trades` + `orders` 等数据计算，**结果不持久化**；不得写回 `positions` 或参与券商持仓快照的增删、数量和状态判断 |
+| FR-063 | 券商持仓 API 成功并校验后，向私有 WebSocket `/user/queue/positions` 推送原始持仓快照；不推送订单/成交聚合的 `PositionView` |
 
 ### 3.7 实时行情调度（Phase 9）
 

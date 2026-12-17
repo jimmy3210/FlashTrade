@@ -176,11 +176,15 @@ public class FixBrokerClient implements
 
         } catch (TimeoutException e) {
             pendingOrderFutures.remove(clOrdId);
-            return PlaceOrderResult.builder().success(false).message("注文タイムアウト").build();
+            return PlaceOrderResult.builder().success(false)
+                    .outcomeUnknown(true)
+                    .message("注文タイムアウト").build();
         } catch (Exception e) {
             pendingOrderFutures.remove(clOrdId);
             log.error("発注エラー: {}", e.getMessage(), e);
-            return PlaceOrderResult.builder().success(false).message(e.getMessage()).build();
+            return PlaceOrderResult.builder().success(false)
+                    .outcomeUnknown(true)
+                    .message(e.getMessage()).build();
         }
     }
 
@@ -488,7 +492,9 @@ public class FixBrokerClient implements
             case REJECTED -> PlaceOrderResult.builder()
                     .success(false).message("注文拒否: " + report.text()).build();
             default -> PlaceOrderResult.builder()
-                    .success(false).message("不明ステータス: " + report.orderStatus()).build();
+                    .success(false)
+                    .outcomeUnknown(true)
+                    .message("不明ステータス: " + report.orderStatus()).build();
         };
     }
 

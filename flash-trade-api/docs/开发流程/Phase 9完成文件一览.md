@@ -74,7 +74,7 @@
 
 | 文件 | 修改内容 |
 |------|---------|
-| `service/PositionPushService.java` | 注入 `PositionAggregatorService`；`doPush()` 同时推送 `/topic/portfolio` PositionView 数组 |
+| `service/PositionPushService.java` | 注入 `PositionAggregatorService`；`doPush()` 同时推送 `/topic/portfolio` PositionView 数组（Phase 9 历史实现，已被后续持仓快照推送方案取代） |
 
 ### Controller 层
 
@@ -108,7 +108,9 @@
 | `DELETE` | `/api/v1/trade/order/{externalOrderId}?accountId=` | 撤单 |
 | `GET` | `/api/v1/trade/order/{externalOrderId}/status?accountId=` | 查询委托实时状态 |
 
-## 新 WebSocket Topic 总结
+> **架构更新**：下表记录 Phase 9 当时的设计/实现。聚合的 `/topic/portfolio` 推送已停用；当前持仓只通过私有 `/user/queue/positions` 推送经校验的券商持仓 API 快照，订单和成交聚合不参与持仓展示。
+
+## 新 WebSocket Topic 总结（Phase 9 历史记录）
 
 | Topic | 推送内容 | 触发时机 |
 |-------|---------|---------|

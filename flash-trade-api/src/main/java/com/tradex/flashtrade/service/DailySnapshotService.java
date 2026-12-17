@@ -107,8 +107,8 @@ public class DailySnapshotService {
                     v.getLastPrice(), v.getMarketValue(), v.getCostValue()
             );
 
-            // 写入隔夜持仓快照（只记录 netQuantity > 0 的仓位）
-            if (v.getNetQuantity() > 0) {
+            // 写入隔夜持仓快照（只记录非零仓位）
+            if (v.getNetQuantity().signum() != 0) {
                 jdbc.update("""
                         INSERT INTO t_position_history
                             (broker_account_id, broker_name, symbol, snapshot_date,
@@ -130,7 +130,7 @@ public class DailySnapshotService {
         double totalRealized = views.stream().mapToDouble(v -> v.getRealizedPnl().doubleValue()).sum();
         double totalMV       = views.stream().mapToDouble(v -> v.getMarketValue().doubleValue()).sum();
         double totalCost     = views.stream().mapToDouble(v -> v.getCostValue().doubleValue()).sum();
-        long   posCount      = views.stream().filter(v -> v.getNetQuantity() > 0).count();
+        long   posCount      = views.stream().filter(v -> v.getNetQuantity().signum() != 0).count();
 
         jdbc.update("""
                 INSERT INTO t_daily_pnl_account

@@ -8,7 +8,11 @@
 #   mkdir -p secrets
 #   echo "flashtrade123"  > secrets/db_password.txt
 #   echo "$(openssl rand -base64 32)" > secrets/jwt_secret.txt
+#   openssl rand -base64 32 > secrets/broker_dev_account_encryption_key.txt
+#   Back up this key securely; losing it makes stored broker credentials unrecoverable.
 # ===================================================
+
+name: flashtrade
 
 # -----------------------------------------------
 # Docker Secrets 定义
@@ -22,8 +26,8 @@ secrets:
     file: ./secrets/schwab_client_id.txt
   schwab_client_secret:
     file: ./secrets/schwab_client_secret.txt
-  tastytrade_api_key:
-    file: ./secrets/tastytrade_api_key.txt
+  broker_dev_account_encryption_key:
+    file: ./secrets/broker_dev_account_encryption_key.txt
 
 services:
 
@@ -33,6 +37,7 @@ services:
   # 配置源：./config-repo（本地文件系统）
   # -----------------------------------------------
   config-server:
+    image: flashtrade/config-server:latest
     build:
       context: ../config-server
       dockerfile: Dockerfile
@@ -46,7 +51,9 @@ services:
     ports:
       - "8888:8888"
     healthcheck:
-      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8888/actuator/health" ]
+      test:
+        - CMD-SHELL
+        - bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8888; printf "GET /actuator/health HTTP/1.0\r\n\r\n" >&3; IFS= read -r status <&3; [[ "$$status" == *" 200 "* ]]'
       interval: 15s
       timeout: 5s
       retries: 5
@@ -109,6 +116,7 @@ services:
   # コメントアウト: ローカル開発では mvn spring-boot:run を使用
   # -----------------------------------------------
   flashtrade-api:
+    image: flashtrade/flashtrade-api:latest
     build:
       context: ..
       dockerfile: Dockerfile
@@ -119,20 +127,19 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: dev
       CONFIG_SERVER_URL: http://config-server:8888
+      FLASH_TRADE_MOCK_BASE_URL: http://flashtrade-mock:8090
       DB_HOST: mysql
       DB_PORT: 3306
       DB_USERNAME: flashtrade
       # DB_PASSWORD will be provided via secret at runtime if available; fallback handled by app config
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      # Tastytrade API Key will be injected via Docker secret mounted at /run/secrets/tastytrade_api_key
-      # To expose as Spring property `app.tastytrade.api-key`, set APP_TASTYTRADE_API_KEY in .env or env here.
-      # Example: APP_TASTYTRADE_API_KEY: "${APP_TASTYTRADE_API_KEY:-}"
     secrets:
       - db_password
       - jwt_secret
       - schwab_client_id
       - schwab_client_secret
+      - broker_dev_account_encryption_key
     ports:
       - "8080:8080"
     depends_on:
@@ -142,6 +149,16 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      flashtrade-mock:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /actuator/health HTTP/1.0\r\n\r\n" >&3; IFS= read -r status <&3; [[ "$$status" == *" 200 "* ]]'
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
     networks:
       - flashtrade-network
 
@@ -154,7 +171,7 @@ services:
       FLYWAY_URL: jdbc:mysql://mysql:3306/flash_trade_dev?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       FLYWAY_USER: flashtrade
       FLYWAY_PASSWORD: flashtrade123
-      FLYWAY_LOCATIONS: filesystem:/flyway/sql/migration,filesystem:/flyway/sql/seed
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql/migration
     depends_on:
       mysql:
         condition: service_healthy
@@ -163,6 +180,7 @@ services:
     command: [ "migrate" ]
 
   flashtrade-mock:
+    image: flashtrade/flashtrade-mock:latest
     build:
       context: ../../flash-trade-mock
       dockerfile: Dockerfile
@@ -170,12 +188,27 @@ services:
     restart: unless-stopped
     environment:
       SERVER_PORT: 8090
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/flash_trade_dev?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: flashtrade
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-flashtrade123}
     ports:
       - "8090:8090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8090/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      mysql:
+        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
     networks:
       - flashtrade-network
 
   flashtrade-admin:
+    image: flashtrade/flashtrade-admin:latest
     build:
       context: ../../flash-trade-web
       dockerfile: Dockerfile
@@ -186,16 +219,21 @@ services:
     ports:
       - "5174:5174"
     depends_on:
-      - flashtrade-api
+      flashtrade-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5174/flashtrade/admin/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - flashtrade-network
-
-volumes:
-  mysql_data:
-    driver: local
-  redis_data:
-    driver: local
 
 networks:
   flashtrade-network:
     driver: bridge
+
+volumes:
+  mysql_data: {}
+  redis_data: {}

@@ -1,0 +1,20 @@
+CREATE TABLE `t_notification_campaign` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `content` varchar(4000) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `target_type` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `target_id` bigint DEFAULT NULL,
+  `scope_company_id` bigint DEFAULT NULL,
+  `schedule_type` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `starts_at` datetime(6) NOT NULL,
+  `ends_at` datetime(6) DEFAULT NULL,
+  `zone_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `next_run_at` datetime(6) DEFAULT NULL,
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  `created_by` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  KEY `idx_notification_campaign_due` (`active`,`next_run_at`),
+  KEY `idx_notification_campaign_scope` (`scope_company_id`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

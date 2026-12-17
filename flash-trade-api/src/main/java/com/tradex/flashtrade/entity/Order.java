@@ -39,6 +39,10 @@ public class Order {
     @Column(nullable = false, length = 10)
     private OrderSide side;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "position_effect", length = 10)
+    private PositionEffect positionEffect;
+
     @Column(nullable = false, precision = 15, scale = 4)
     private BigDecimal quantity;
 
@@ -62,7 +66,7 @@ public class Order {
      * IOC: 立即或取消
      * FOK: 全部或取消
      */
-    @Column(name = "time_in_force", length = 10, columnDefinition = "VARCHAR(10) DEFAULT 'DAY'")
+    @Column(name = "time_in_force", length = 20, columnDefinition = "VARCHAR(20) DEFAULT 'DAY'")
     private String timeInForce = "DAY";
 
     /**
@@ -79,8 +83,15 @@ public class Order {
     @Column(name = "broker_name", nullable = false, length = 50)
     private String brokerName;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "order_source", nullable = false, length = 20)
+    private OrderSource orderSource = OrderSource.FLASH_TRADE;
+
     @Column(name = "external_order_id", length = 100)
     private String externalOrderId;
+
+    @Column(name = "client_order_id", length = 100)
+    private String clientOrderId;
 
     @Column(name = "preview_id", length = 100)
     private String previewId;
@@ -91,8 +102,8 @@ public class Order {
     @Column(name = "limit_price", precision = 15, scale = 2)
     private BigDecimal limitPrice;
 
-    @Column(name = "filled_quantity", precision = 15, scale = 4)
-    private BigDecimal filledQuantity;
+    @Column(name = "filled_quantity", nullable = false, precision = 15, scale = 4)
+    private BigDecimal filledQuantity = BigDecimal.ZERO;
 
     @Column(name = "average_price", precision = 15, scale = 2)
     private BigDecimal averagePrice;
@@ -105,6 +116,9 @@ public class Order {
 
     @Column(name = "admin_note", length = 500)
     private String adminNote;
+
+    @Column(name = "failure_reason", length = 64)
+    private String failureReason;
 
     @Column(name = "risk_flag", length = 20, columnDefinition = "VARCHAR(20) DEFAULT 'NORMAL'")
     private String riskFlag = "NORMAL";
@@ -126,7 +140,9 @@ public class Order {
 
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
+        }
         updatedAt = LocalDateTime.now();
     }
 
@@ -152,6 +168,9 @@ public class Order {
     public OrderSide getSide() { return side; }
     public void setSide(OrderSide side) { this.side = side; }
 
+    public PositionEffect getPositionEffect() { return positionEffect; }
+    public void setPositionEffect(PositionEffect positionEffect) { this.positionEffect = positionEffect; }
+
     public BigDecimal getQuantity() { return quantity; }
     public void setQuantity(BigDecimal quantity) { this.quantity = quantity; }
 
@@ -173,8 +192,14 @@ public class Order {
     public String getBrokerName() { return brokerName; }
     public void setBrokerName(String brokerName) { this.brokerName = brokerName; }
 
+    public OrderSource getOrderSource() { return orderSource; }
+    public void setOrderSource(OrderSource orderSource) { this.orderSource = orderSource; }
+
     public String getExternalOrderId() { return externalOrderId; }
     public void setExternalOrderId(String externalOrderId) { this.externalOrderId = externalOrderId; }
+
+    public String getClientOrderId() { return clientOrderId; }
+    public void setClientOrderId(String clientOrderId) { this.clientOrderId = clientOrderId; }
 
     public String getPreviewId() { return previewId; }
     public void setPreviewId(String previewId) { this.previewId = previewId; }
@@ -200,6 +225,9 @@ public class Order {
     public String getAdminNote() { return adminNote; }
     public void setAdminNote(String adminNote) { this.adminNote = adminNote; }
 
+    public String getFailureReason() { return failureReason; }
+    public void setFailureReason(String failureReason) { this.failureReason = failureReason; }
+
     public String getRiskFlag() { return riskFlag; }
     public void setRiskFlag(String riskFlag) { this.riskFlag = riskFlag; }
 
@@ -210,6 +238,7 @@ public class Order {
     public void setAdminActionTime(LocalDateTime adminActionTime) { this.adminActionTime = adminActionTime; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getFilledAt() { return filledAt; }
     public void setFilledAt(LocalDateTime filledAt) { this.filledAt = filledAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

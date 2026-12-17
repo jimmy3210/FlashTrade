@@ -3,11 +3,14 @@ package com.tradex.flashtrade.broker.dto;
 import java.math.BigDecimal;
 
 import com.tradex.flashtrade.entity.OrderSide;
+import com.tradex.flashtrade.entity.PositionEffect;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 /** 下单请求 DTO */
 public class OrderRequest {
@@ -17,6 +20,10 @@ public class OrderRequest {
 
     @NotNull(message = "买卖方向不能为空")
     private OrderSide side;           // BUY / SELL
+
+    @Schema(description = "可选开平仓意图；普通下单省略时由后端依据券商当前持仓推断。改单必须保持原订单意图。",
+            example = "OPEN")
+    private PositionEffect positionEffect;
 
     @NotNull(message = "委托类型不能为空")
     private OrderType orderType;      // MARKET / LIMIT
@@ -32,12 +39,14 @@ public class OrderRequest {
 
     private String timeInForce = "DAY";   // DAY / GTC / IOC / FOK
 
+    @Size(max = 100, message = "幂等 ID 长度不能超过 100")
     private String clientOrderId;  // 幂等 ID（客户端生成，防重复下单）
 
     public OrderRequest() {}
 
     public String     getSymbol()        { return symbol; }
     public OrderSide  getSide()          { return side; }
+    public PositionEffect getPositionEffect() { return positionEffect; }
     public OrderType  getOrderType()     { return orderType; }
     public int        getQuantity()      { return quantity; }
     public BigDecimal getLimitPrice()    { return limitPrice; }
@@ -47,6 +56,7 @@ public class OrderRequest {
 
     public void setSymbol(String v)        { this.symbol = v; }
     public void setSide(OrderSide v)       { this.side = v; }
+    public void setPositionEffect(PositionEffect v) { this.positionEffect = v; }
     public void setOrderType(OrderType v)  { this.orderType = v; }
     public void setQuantity(int v)         { this.quantity = v; }
     public void setLimitPrice(BigDecimal v){ this.limitPrice = v; }

@@ -164,7 +164,7 @@ BrokerOrder replaceOrder(String accountId, String orderId, BrokerOrder newOrder)
 
 ## 数据模型映射
 
-### 统一订单模型（QuickTrade）
+### 统一订单模型（FlashTrade）
 
 ```java
 class BrokerOrder {

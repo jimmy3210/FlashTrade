@@ -1,0 +1,22 @@
+CREATE TABLE `order_fills` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `order_id` bigint NOT NULL,
+  `external_fill_id` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `fill_sequence` int NOT NULL DEFAULT '1' COMMENT '成交序列号',
+  `fill_quantity` decimal(15,4) NOT NULL COMMENT '本笔成交数量',
+  `fill_price` decimal(15,4) NOT NULL COMMENT '本笔成交价格',
+  `fill_commission` decimal(15,4) NOT NULL DEFAULT '0.0000' COMMENT '本笔成交佣金',
+  `fill_value` decimal(15,4) NOT NULL COMMENT '成交金额（数量*价格）',
+  `filled_at` datetime(6) NOT NULL COMMENT '成交时间',
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `cumulative_quantity` decimal(15,4) NOT NULL DEFAULT '0.0000',
+  `cumulative_commission` decimal(15,4) DEFAULT '0.0000',
+  `cumulative_value` decimal(15,4) DEFAULT '0.0000',
+  `market_price` decimal(15,4) DEFAULT NULL COMMENT '成交时市价',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_fill_id` (`order_id`,`external_fill_id`),
+  KEY `idx_fill_order` (`order_id`),
+  KEY `idx_fill_sequence` (`order_id`,`fill_sequence`),
+  KEY `idx_fill_filled_at` (`filled_at`),
+  CONSTRAINT `fk_fill_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='订单成交详情表（分笔成交信息）';

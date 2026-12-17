@@ -4,11 +4,22 @@ import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.broker.dto.OrderRequest;
 import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
+import com.tradex.flashtrade.broker.dto.BrokerAccountSummary;
+import com.tradex.flashtrade.broker.dto.BrokerOrderPreview;
+import com.tradex.flashtrade.broker.dto.ComplexOrderRequest;
+import com.tradex.flashtrade.broker.dto.BrokerTradingStatus;
+import com.tradex.flashtrade.broker.dto.BalanceSnapshotTimeOfDay;
+import com.tradex.flashtrade.broker.dto.BrokerBalanceSnapshot;
+import com.tradex.flashtrade.broker.dto.OrderValidityWindow;
+import com.tradex.flashtrade.entity.OrderSide;
+import com.tradex.flashtrade.entity.PositionEffect;
 
 import java.util.List;
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
@@ -27,12 +38,40 @@ public interface BrokerClient {
     /** 获取指定账户的订单列表 */
     List<BrokerOrder> getOrders(String accountId);
 
+    default List<BrokerOrder> getOrdersSince(String accountId, LocalDate startDate) {
+        return getOrders(accountId);
+    }
+
     /** 获取指定账户的成交记录 */
     List<BrokerTrade> getTrades(String accountId);
 
+    default boolean supportsIncrementalTradeSync() {
+        return false;
+    }
+
+    default List<BrokerTrade> getTradesSince(String accountId, LocalDate startDate) {
+        return getTrades(accountId);
+    }
+
     /** 获取指定账户的 Watchlist（券商若支持） */
+    default boolean supportsWatchlist(String accountId) {
+        return false;
+    }
+
     default List<BrokerWatchlistItem> getWatchlist(String accountId) {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getWatchlist");
+    }
+
+    default boolean supportsWatchlistSync(String accountId) {
+        return false;
+    }
+
+    default List<BrokerWatchlist> getWatchlists(String accountId) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getWatchlists");
+    }
+
+    default BrokerWatchlist upsertWatchlist(String accountId, String name, List<String> symbols) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 upsertWatchlist");
     }
 
     // -------------------------------------------------------------------------
@@ -51,6 +90,23 @@ public interface BrokerClient {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getBatchMarketData");
     }
 
+    default BrokerAccountSummary getAccountSummary(String accountId) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getAccountSummary");
+    }
+
+    default BrokerTradingStatus getTradingStatus(String accountId) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getTradingStatus");
+    }
+
+    default OrderValidityWindow getOrderValidityWindow(String accountId) {
+        return OrderValidityWindow.DAY;
+    }
+
+    default List<BrokerBalanceSnapshot> getBalanceSnapshots(
+            String accountId, LocalDate snapshotDate, BalanceSnapshotTimeOfDay timeOfDay) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 getBalanceSnapshots");
+    }
+
     // -------------------------------------------------------------------------
     // 交易操作接口
     // -------------------------------------------------------------------------
@@ -65,6 +121,30 @@ public interface BrokerClient {
      */
     default PlaceOrderResult placeOrder(String accountId, OrderRequest request) {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 placeOrder");
+    }
+
+    default String resolveAutomaticTimeInForce(String accountId, OrderRequest request) {
+        return "DAY";
+    }
+
+    default boolean supportsOrderAction(OrderSide side, PositionEffect positionEffect) {
+        return false;
+    }
+
+    default BrokerOrderPreview previewOrder(String accountId, OrderRequest request) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 previewOrder");
+    }
+
+    default PlaceOrderResult replaceOrder(String accountId, String externalOrderId, OrderRequest request) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 replaceOrder");
+    }
+
+    default PlaceOrderResult placeComplexOrder(String accountId, ComplexOrderRequest request) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 placeComplexOrder");
+    }
+
+    default void cancelComplexOrder(String accountId, String externalComplexOrderId) {
+        throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 cancelComplexOrder");
     }
 
     /**

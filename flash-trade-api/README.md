@@ -51,10 +51,13 @@
 
 ### 1. 启动依赖服务（MySQL + Redis）
 
+以下命令均从仓库根目录 `FlashTrade` 执行，使用根目录统一 Compose 入口：
+
 ```bash
-cd docker
-docker compose up -d
+docker compose up -d mysql redis
 ```
+
+Compose 会在首次启动时自动创建 MySQL 和 Redis 数据卷；重复启动会继续使用已有数据。不要运行 `docker compose down -v`，该命令会删除这些卷及其中的数据。
 
 容器启动后自动创建以下数据库：
 
@@ -72,6 +75,7 @@ docker compose up -d
 ### 2. 启动应用（开发模式）
 
 ```bash
+cd flash-trade-api
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
@@ -84,15 +88,22 @@ http://localhost:8080/swagger-ui.html
 ### 4. 验证 Docker 服务状态
 
 ```bash
-cd docker
+# 从 flash-trade-api 目录返回仓库根目录
+cd ..
 docker compose ps
 ```
+
+### 可信代理客户端 IP
+
+API 默认只使用连接对端地址，忽略 `X-Forwarded-For`、`X-Real-IP` 等转发头。部署在反向代理后时，须通过 `APP_SECURITY_TRUSTED_PROXIES` 配置代理的 IP/CIDR（逗号分隔），并确保边缘代理清理外部传入的转发头。只有连接对端属于该可信网络时，API 才会从 `X-Forwarded-For` 代理链右向左解析首个非可信地址；缺失、重复或格式无效的转发链回退到连接对端。未配置代理网络时，登录限流和审计会使用代理对端地址。
 
 ---
 
 ### 初始化应用与数据库迁移（Flyway）
 
-本项目的数据库表由应用启动时通过 Flyway 执行 `src/main/resources/db/migration` 下的 SQL 迁移脚本创建。`docker/init-db.sql` 仅创建数据库（`flash_trade_dev`/`_test`/`_prod`）。下面提供三种可选方案：
+常规开发、测试和生产启动只执行 `src/main/resources/db/migration` 中的结构迁移，不加载 seed。按需初始化数据时，先确保结构迁移已完成，再显式使用环境对应的 profile：`dev,db-seed-develop` 只加载 `db/seed/common` 与 `db/seed/develop`；`prod,db-seed-prod` 只加载 `db/seed/common` 与 `db/seed/prod`。Seed 使用独立的 `flyway_seed_schema_history` 历史表，避免影响常规结构迁移校验。共享 seed 放券商目录、API 目录及限流参数（生产使用前需核对券商配额）；演示公司、管理员、Mock 运行配置、样例股票和开发用策略放在 `develop`。首个生产超级管理员通过一次性部署 Secret bootstrap 创建，不使用 SQL 密码 seed。`db/migration-legacy-prod` 保留旧历史脚本，不用于新生产库初始化；其中包含历史数据写入，不能用于要求空数据的新库。`docker/init-db.sql` 仅创建数据库（`flash_trade_dev`/`_test`/`_prod`）。
+
+`db/migration` 只适用于空数据库。不要将其用于已有数据库；已有生产库如需升级，必须先确认其 Flyway 历史并制定迁移方案，不能直接切换迁移目录。需要重置时只重建 `flash_trade_dev` 数据库，不要删除 MySQL 数据卷，也不要重置 `_test` 或 `_prod`。
 
 1) 本地用 Maven 启动（开发推荐）
 
@@ -107,45 +118,21 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 
 2) 在 `docker-compose` 中同时运行应用（容器化开发）
 
-- 在 `flash-trade-api/docker/docker-compose.yml` 中启用 `flashtrade-api` 服务（已在仓库启用）。
-- 确保 `secrets` 文件存在（首次运行）：
-
-```powershell
-mkdir secrets
-echo flashtrade123 > .\secrets\db_password.txt
-echo somerandomjwtsecret > .\secrets\jwt_secret.txt
-```
+从仓库根目录使用统一 Compose 入口。所需本地 Secret 文件按[本地构建与启动手册](../docs/本地构建与启动手册.md)配置在 `flash-trade-api/docker/secrets/`；不要使用真实凭证或将 Secret 提交到仓库。
 
 ```bash
-cd docker
-docker compose up -d --build
+# 从仓库根目录执行
+docker compose up -d --build flashtrade-api
 docker compose logs -f flashtrade-api
 ```
 
-3) 手动将迁移 SQL 导入（当无法启动应用时）
+数据库结构由 Flyway 管理。需要单独运行本地开发迁移时，从仓库根目录执行：
 
 ```bash
-# 在 Linux/macOS
-cat src/main/resources/db/migration/V*.sql | docker exec -i flashtrade-mysql mysql -u flashtrade -pflashtrade123 flash_trade_dev
-
-# Windows PowerShell（示例）
-Get-Content .\src\main\resources\db\migration\V*.sql -Raw | docker exec -i flashtrade-mysql mysql -u flashtrade -pflashtrade123 flash_trade_dev
+docker compose run --rm flyway
 ```
 
-验证数据库与 Flyway 历史：
-
-```bash
-docker exec -it flashtrade-mysql mysql -u flashtrade -pflashtrade123 -e "USE flash_trade_dev; SHOW TABLES;"
-docker exec -it flashtrade-mysql mysql -u flashtrade -pflashtrade123 -e "SELECT * FROM flash_trade_dev.flyway_schema_history ORDER BY installed_rank DESC LIMIT 20;"
-```
-
-注意：MySQL 容器中 `/docker-entrypoint-initdb.d` 下的脚本（如 `init-db.sql`）仅在数据库卷首次创建时运行；若想重新运行，请在 `docker` 目录执行：
-
-```bash
-docker compose down -v
-docker compose up -d --build
-```
-
+此命令只执行本地开发结构迁移，不导入 seed。不要手动按文件名批量导入迁移 SQL，这会绕过 Flyway 历史记录。初始化脚本只在首次创建数据库卷时运行；不要为重复初始化而删除包含数据的卷。
 
 ---
 
@@ -179,7 +166,12 @@ FlashTradeAPI/
 │   │       ├── application-dev.yml        # 开发环境
 │   │       ├── application-test.yml       # 测试环境
 │   │       ├── application-prod.yml       # 生产环境
-│   │       └── db/migration/              # Flyway SQL 迁移脚本
+│   │       ├── db/migration/              # 空库结构基线（dev/test/新生产库）
+│   │       ├── db/migration-legacy-prod/  # 旧生产迁移历史（含历史数据语句）
+│   │       └── db/seed/
+│   │           ├── common/                # 开发和生产共用的系统基础数据
+│   │           ├── develop/               # 仅开发环境演示数据
+│   │           └── prod/                  # 仅生产环境专属 seed
 │   └── test/
 │       └── java/com/tradex/flashtrade/    # 测试代码
 ├── pom.xml
@@ -305,7 +297,7 @@ mvn test -Dspring.profiles.active=test
 
 - 生产环境所有密钥、密码均通过环境变量注入，禁止硬编码于配置文件
 - JWT 密钥长度须为 256 位以上，生产环境请替换 `dev-secret-key`
-- Flyway 迁移脚本一旦执行，不可修改，只能新增版本
+- 新生产库使用不含数据写入的 `db/migration` 空库结构基线。历史 `db/migration-legacy-prod` 脚本包含旧数据写入语句，不得用于新生产库；已有生产库升级前必须根据其 Flyway 历史单独评估。
 ---
 
 ## FIX Gateway（プロトコル接続）

@@ -108,7 +108,27 @@ class EtradeMapperTest {
         assertThat(result.get(0).getExternalOrderId()).isEqualTo("999");
         assertThat(result.get(0).getSymbol()).isEqualTo("MSFT");
         assertThat(result.get(0).getSide()).isEqualTo("BUY");
+        assertThat(result.get(0).getStatus()).isEqualTo("PENDING");
         assertThat(result.get(0).getPrice().doubleValue()).isEqualTo(280.0);
+    }
+
+    @Test
+    @DisplayName("订单状态正规化为统一状态")
+    void toOrders_normalizesProviderStatuses() {
+        EtradeOrder filled = new EtradeOrder();
+        filled.setStatus("executed");
+        EtradeOrder expired = new EtradeOrder();
+        expired.setStatus("EXPIRED");
+
+        EtradeOrdersResponse.OrdersResponse ordersResp = new EtradeOrdersResponse.OrdersResponse();
+        ordersResp.setOrders(List.of(filled, expired));
+        EtradeOrdersResponse response = new EtradeOrdersResponse();
+        response.setOrdersResponse(ordersResp);
+
+        List<BrokerOrder> result = mapper.toOrders(response);
+
+        assertThat(result).extracting(BrokerOrder::getStatus)
+                .containsExactly("FILLED", "EXPIRED");
     }
 
     @Test

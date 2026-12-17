@@ -1,163 +1,157 @@
-# FlashTrade - 株式取引アプリ
+# FlashTrade - 股票交易应用
 
-FlashTrade バックエンド API（Spring Boot）と連携する、moomoo インスパイアの株式取引 Flutter アプリ。  
-**iOS / Android / macOS / Windows** のマルチプラットフォームに対応したレスポンシブ UI。
-
----
-
-## 機能概要
-
-| 機能 | 説明 |
-|-----|------|
-| スプラッシュ画面 | Token チェック → 自動ログイン or ログイン画面へ遷移 |
-| ログイン | JWT 認証、Token を安全ストレージに保存、自動リフレッシュ |
-| ホーム | 総資産表示、ポジション Top5、日次損益棒グラフ |
-| ポートフォリオ | 保有銘柄一覧・評価損益表示、取引画面連携 |
-| 発注 | 成行/指値、買い/売り、バリデーション・確認ダイアログ |
-| 注文履歴 | 注文一覧 / 成約履歴、フィルタ、キャンセル機能 |
+FlashTrade 是一个与 Spring Boot 后端 API 联动的 Flutter 股票交易应用，灵感来源于 moomoo。支持 iOS、Android、macOS 和 Windows 的跨平台响应式界面。
 
 ---
 
-## 技術スタック
+## 功能概览
 
-| カテゴリ | 採用技術 |
-|---------|---------|
-| フレームワーク | Flutter 3.x |
-| 状態管理 | Riverpod 2.x (`flutter_riverpod`) |
-| HTTP クライアント | Dio 5.x |
-| ローカルストレージ | flutter_secure_storage 9.x |
-| ルーティング | go_router 13.x |
-| チャート | fl_chart 0.68.x |
-| 数値・日付フォーマット | intl 0.19.x |
+| 功能 | 说明 |
+|------|------|
+| 启动页 | 检查 Token 并自动登录，或跳转到登录页 |
+| 登录 | JWT 认证，Token 安全存储与自动刷新 |
+| 首页 | 总资产展示、持仓 Top 5、日收益柱状图 |
+| 投资组合 | 持仓列表、市值与盈亏展示、交易入口 |
+| 下单 | 市价/限价、买入/卖出、表单校验与确认对话框 |
+| 订单历史 | 订单列表、成交历史、筛选与撤单 |
 
 ---
 
-## ターゲットプラットフォーム
+## 技术栈
 
-| プラットフォーム | 対応バージョン | ナビゲーション |
-|---------------|-------------|-------------|
+| 类别 | 技术 |
+|------|------|
+| 框架 | Flutter 3.x |
+| 状态管理 | Riverpod 2.x (`flutter_riverpod`) |
+| HTTP 客户端 | Dio 5.x |
+| 本地存储 | flutter_secure_storage 9.x |
+| 路由 | go_router 13.x |
+| 图表 | fl_chart 0.68.x |
+| 格式化 | intl 0.19.x |
+
+---
+
+## 支持平台
+
+| 平台 | 最低版本 | 导航方式 |
+|------|----------|----------|
 | iOS | 14 以上 | BottomNavigationBar |
 | Android | 9 (API 28) 以上 | BottomNavigationBar |
-| macOS | 10.15 (Catalina) 以上 | NavigationRail (デスクトップ) |
-| Windows | Windows 10 (1903) 以上 | NavigationRail (デスクトップ) |
+| macOS | 10.15 (Catalina) 以上 | NavigationRail |
+| Windows | Windows 10 (1903) 以上 | NavigationRail |
 
-> **レスポンシブ対応**: 画面幅 ≥ 800px でデスクトップレイアウト（左サイドバー）に自動切替。
+> 当屏幕宽度达到 800px 时，界面会自动切换为桌面布局（左侧导航栏）。
 
 ---
 
-## プロジェクト構成
+## 项目结构
 
-```
+```text
 lib/
-├── main.dart                    # エントリーポイント (ProviderScope)
-├── app.dart                     # MaterialApp.router + MainShell (レスポンシブ)
+├── main.dart                    # 入口文件（ProviderScope）
+├── app.dart                     # MaterialApp.router 与主壳组件
 ├── core/
 │   ├── constants/
-│   │   ├── api_constants.dart   # API エンドポイント・BaseURL 選択ロジック
-│   │   └── app_colors.dart      # ダークテーマカラー定数
+│   │   ├── api_constants.dart   # API 端点与 BaseURL 配置
+│   │   └── app_colors.dart      # 主题颜色常量
 │   ├── network/
-│   │   ├── dio_client.dart      # Dio シングルトン
-│   │   └── api_interceptor.dart # JWT 自動付与・Token リフレッシュ
+│   │   ├── dio_client.dart      # Dio 单例封装
+│   │   └── api_interceptor.dart # JWT 自动附加与刷新
 │   └── storage/
-│       └── secure_storage.dart  # flutter_secure_storage ラッパー
+│       └── secure_storage.dart  # flutter_secure_storage 封装
 ├── features/
-│   ├── auth/                    # ログイン・スプラッシュ
-│   ├── home/                    # ダッシュボード・日次損益グラフ
-│   ├── portfolio/               # ポジション一覧
-│   ├── trade/                   # 発注フォーム
-│   └── orders/                  # 注文履歴・成約履歴
+│   ├── auth/                    # 登录与启动页
+│   ├── home/                    # 仪表盘与日收益图
+│   ├── portfolio/               # 持仓页面
+│   ├── trade/                   # 下单页面
+│   └── orders/                  # 订单历史与成交记录
 └── shared/
-    └── widgets/                 # PriceText, StatusBadge, StockCard 等
+    └── widgets/                 # 共享组件，如 PriceText、StatusBadge、StockCard
 ```
 
 ---
 
-## セットアップ・実行
+## 设置与运行
 
-### 前提条件
-- Flutter 3.x SDK インストール済み
-- FlashTrade バックエンド (Spring Boot) が起動中
+### 前置条件
 
-### インストール
+- 已安装 Flutter 3.x SDK
+- FlashTrade Spring Boot 后端服务已启动
+
+### 安装依赖
 
 ```bash
 flutter pub get
 ```
 
-### 実行
+### 运行应用
 
 ```bash
-# iOS シミュレーター
+# iOS 模拟器
 flutter run -d ios
 
-# Android エミュレーター
+# Android 模拟器
 flutter run -d android
 
-# macOS デスクトップ
+# macOS 桌面
 flutter run -d macos
 
-# Windows デスクトップ
+# Windows 桌面
 flutter run -d windows
 ```
-
-### ローカル開発（Mock / バックエンド連携）
-
-本番と同じ経路で動かすことを前提にし、Flutter では **偽データを使わず** Spring Boot バックエンドと連携する構成に統一します。
-
-- 実際の API 認証・注文・ポートフォリオ・交易履歴はバックエンドへ送信
-- ローカル検証用にバックエンド側の Mock Broker API を使う
-- デモモードや固定サンプルデータは使用しない
-
-```bash
-# バックエンド起動後に起動
-flutter run -d windows
-# または
-flutter run -d macos
-```
-
-ローカルの Mock Broker API が有効な場合、Flutter 側は `/api/v1/*` の通常 API 経路を使い、券商側の応答はバックエンドの Mock を経由して取得します。
 
 ---
 
-### API 接続先（本番モード）
+## 本地开发与 Mock 测试
 
-| プラットフォーム | BaseURL |
-|---------------|---------|
-| Android エミュレーター | `http://10.0.2.2:8080` |
+客户端通过 FlashTrade 后端 API 访问业务功能；本地测试时由后端 Mock 券商 API 返回模拟结果，不在 Flutter 客户端内直连券商 API。
+
+```bash
+# 先启动后端，再运行客户端
+flutter run -d windows
+# 或
+flutter run -d macos
+```
+
+---
+
+## API 连接地址
+
+| 平台 | BaseURL |
+|------|---------|
+| Android 模拟器 | `http://10.0.2.2:8080` |
 | iOS / macOS / Windows | `http://localhost:8080` |
 
 ---
 
-## デザインシステム
+## 主题颜色
 
-ダークモード固定。主要カラー:
-
-| 用途 | カラーコード |
-|-----|-----------|
-| 背景 (Primary) | `#0D0D0D` |
-| カード背景 | `#1A1A1A` |
-| 上昇 / 買い | `#00C853` (緑) |
-| 下落 / 売り | `#FF3D00` (赤) |
-| アクセント | `#4A90E2` (青) |
+| 用途 | 颜色 |
+|------|------|
+| 背景 | `#0D0D0D` |
+| 卡片 | `#1A1A1A` |
+| 涨 / 买 | `#00C853` |
+| 跌 / 卖 | `#FF3D00` |
+| 强调 | `#4A90E2` |
 
 ---
 
-## macOS 設定
+## 平台配置
 
-`flutter_secure_storage` が macOS Keychain を使用するため、entitlements に以下を設定済み:
-- `com.apple.security.network.client` — API 通信許可
+### macOS
 
-## Windows 設定
+`flutter_secure_storage` 使用 macOS Keychain 存储敏感信息，项目已配置所需的 entitlements。
 
-`flutter_secure_storage` が Windows Credential Manager を使用。追加設定不要。
+### Windows
+
+`flutter_secure_storage` 使用 Windows Credential Manager，无需额外配置。
 
 ---
 
-## スコープ外（非実装）
+## 当前不支持
 
-- リアルタイム株価フィード（WebSocket外部 API）
-- ローソク足チャート
-- プッシュ通知
-- 生体認証ログイン
-- Linux デスクトップ対応
-
+- 实时行情 WebSocket 推送
+- K 线图
+- 推送通知
+- 生物识别登录
+- Linux 桌面版

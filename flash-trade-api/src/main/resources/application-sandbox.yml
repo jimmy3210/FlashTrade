@@ -1,0 +1,7 @@
+app:
+  broker:
+    allowed-modes: MOCK,SANDBOX
+  tastytrade:
+    sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}
+    market-stream:
+      enabled: ${TASTYTRADE_MARKET_STREAM_ENABLED:true}

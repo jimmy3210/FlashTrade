@@ -40,4 +40,21 @@ public class MarketPushService {
             log.warn("MarketData push failed symbol={} error={}", symbol, e.getMessage(), e);
         }
     }
+
+    public void pushMarketData(String username, MarketData data) {
+        if (username == null || username.isBlank()
+                || data == null || data.getSymbol() == null || data.getSymbol().isBlank()) {
+            return;
+        }
+
+        String symbol = data.getSymbol().toUpperCase();
+        try {
+            messagingTemplate.convertAndSendToUser(
+                    username, "/queue/market/" + symbol, data);
+            log.debug("MarketData pushed to user queue for symbol={}", symbol);
+        } catch (Exception e) {
+            log.warn("MarketData user push failed symbol={} errorType={}",
+                    symbol, e.getClass().getSimpleName());
+        }
+    }
 }

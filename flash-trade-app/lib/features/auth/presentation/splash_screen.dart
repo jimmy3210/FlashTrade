@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
-import '../../../core/storage/secure_storage.dart';
+import '../domain/auth_state.dart';
+import '../providers/auth_provider.dart';
 
-class SplashScreen extends StatefulWidget {
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends ConsumerState<SplashScreen> {
   @override
   void initState() {
     super.initState();
@@ -20,9 +22,9 @@ class _SplashScreenState extends State<SplashScreen> {
   Future<void> _navigate() async {
     await Future.delayed(const Duration(milliseconds: 1500));
     if (!mounted) return;
-    final token = await SecureStorageService.getAccessToken();
+    final authState = await ref.read(authProvider.future);
     if (!mounted) return;
-    if (token != null) {
+    if (authState is AuthAuthenticated) {
       context.go('/home/dashboard');
     } else {
       context.go('/login');
@@ -43,7 +45,7 @@ class _SplashScreenState extends State<SplashScreen> {
               padding: EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: AppColors.cardBg,
-                borderRadius: BorderRadius.all(Radius.circular(28)),
+                borderRadius: BorderRadius.all(Radius.circular(5)),
                 border: Border.fromBorderSide(
                   BorderSide(color: AppColors.border),
                 ),
@@ -72,7 +74,7 @@ class _SplashScreenState extends State<SplashScreen> {
             ),
             SizedBox(height: 8),
             Text(
-              'Stock Trading Platform',
+              '股票交易平台',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
             ),
             SizedBox(height: 36),

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import org.mockito.Mock;
 import static org.mockito.Mockito.verify;
@@ -19,9 +18,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerTrade;
+import com.tradex.flashtrade.broker.mock.FlashTradeMockClient;
 import com.tradex.flashtrade.broker.tastyworks.config.TastyworksProperties;
 import com.tradex.flashtrade.broker.tastyworks.dto.TastyworksOrdersResponse;
 import com.tradex.flashtrade.broker.tastyworks.dto.TastyworksPositionsResponse;
+import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.service.BrokerConfigService;
 
 @ExtendWith(MockitoExtension.class)
@@ -39,12 +40,16 @@ class TastyworksBrokerClientTest {
 
     @Mock
     private BrokerConfigService brokerConfigService;
+    @Mock
+    private FlashTradeMockClient flashTradeMockClient;
 
     private TastyworksBrokerClient client;
 
     @BeforeEach
     void setUp() {
-        client = new TastyworksBrokerClient(tastyworksProps, tastyworksRestClient, tastyworksMapper, brokerConfigService);
+        client = new TastyworksBrokerClient(
+                tastyworksProps, tastyworksRestClient, tastyworksMapper,
+                brokerConfigService, flashTradeMockClient);
     }
 
     @Test
@@ -56,14 +61,14 @@ class TastyworksBrokerClientTest {
     @Test
     @DisplayName("Mock 模式: getPortfolio 不调用 RestClient，直接返回演示数据")
     void getPortfolio_mockEnabled_returnsMockPortfolio() {
-        when(tastyworksProps.isMockEnabled()).thenReturn(true);
-        when(brokerConfigService.isMockEnabled(anyString(), anyBoolean()))
-                .thenAnswer(invocation -> invocation.getArgument(1, Boolean.class));
+        when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
+        BrokerPortfolio expected = BrokerPortfolio.builder()
+                .accountId("account-tw-001").brokerName("TASTYWORKS").positions(List.of()).build();
+        when(flashTradeMockClient.getPortfolio("TASTYWORKS", "account-tw-001")).thenReturn(expected);
 
         BrokerPortfolio result = client.getPortfolio("account-tw-001");
 
-        assertThat(result.getBrokerName()).isEqualTo("TASTYWORKS");
-        assertThat(result.getPositions()).isNotEmpty();
+        assertThat(result).isSameAs(expected);
         verifyNoInteractions(tastyworksRestClient);
         verifyNoInteractions(tastyworksMapper);
     }
@@ -71,13 +76,13 @@ class TastyworksBrokerClientTest {
     @Test
     @DisplayName("Mock 模式: getOrders 不调用 RestClient，直接返回演示数据")
     void getOrders_mockEnabled_returnsMockOrders() {
-        when(tastyworksProps.isMockEnabled()).thenReturn(true);
-        when(brokerConfigService.isMockEnabled(anyString(), anyBoolean()))
-                .thenAnswer(invocation -> invocation.getArgument(1, Boolean.class));
+        when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.MOCK);
+        List<BrokerOrder> expected = List.of(BrokerOrder.builder().externalOrderId("mock-order-1").build());
+        when(flashTradeMockClient.getOrders("TASTYWORKS", "account-tw-001")).thenReturn(expected);
 
         List<BrokerOrder> result = client.getOrders("account-tw-001");
 
-        assertThat(result).isNotEmpty();
+        assertThat(result).isSameAs(expected);
         verifyNoInteractions(tastyworksRestClient);
     }
 
@@ -88,9 +93,7 @@ class TastyworksBrokerClientTest {
                 .accountId("account-tw-001")
                 .brokerName("TASTYWORKS")
                 .build();
-        when(tastyworksProps.isMockEnabled()).thenReturn(false);
-        when(brokerConfigService.isMockEnabled(anyString(), anyBoolean()))
-                .thenAnswer(invocation -> invocation.getArgument(1, Boolean.class));
+        when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
         when(tastyworksRestClient.getPositions(anyString()))
                 .thenReturn(new TastyworksPositionsResponse());
         when(tastyworksMapper.toPortfolio(any(TastyworksPositionsResponse.class), anyString()))
@@ -107,9 +110,7 @@ class TastyworksBrokerClientTest {
     @Test
     @DisplayName("Real 模式: getTrades 会调用 RestClient 和 Mapper")
     void getTrades_realMode_callsRestClientAndMapper() {
-        when(tastyworksProps.isMockEnabled()).thenReturn(false);
-        when(brokerConfigService.isMockEnabled(anyString(), anyBoolean()))
-                .thenAnswer(invocation -> invocation.getArgument(1, Boolean.class));
+        when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
         when(tastyworksRestClient.getOrders(anyString()))
                 .thenReturn(new TastyworksOrdersResponse());
         when(tastyworksMapper.toTrades(any(TastyworksOrdersResponse.class)))

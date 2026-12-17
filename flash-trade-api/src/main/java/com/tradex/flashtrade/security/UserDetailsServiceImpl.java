@@ -25,24 +25,31 @@ public class UserDetailsServiceImpl implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        log.debug("Loading user details for username={}", username);
+        log.debug("Loading trader details for login id={}", username);
 
-        User user = userRepository.findByUsername(username)
+        User user = userRepository.findByUserId(username)
                 .orElseThrow(() -> {
-                    log.warn("User not found during authentication username={}", username);
-                    return new UsernameNotFoundException("用户不存在: " + username);
+                    log.warn("Trader not found during authentication");
+                    return new UsernameNotFoundException("交易用户不存在");
                 });
 
         if (!user.isEnabled()) {
             log.warn("User account disabled during authentication username={}", username);
         }
 
-        return org.springframework.security.core.userdetails.User.builder()
-                .username(user.getUsername())
+        return JwtUserDetails.builder()
+                .id(user.getId())
+                .username(user.getUserId())
+                .displayName(user.getUsername())
                 .password(user.getPasswordHash())
+                .authVersion(user.getAuthVersion())
+                .role(user.getRole().name())
+                .identityType("TRADER")
                 .authorities(List.of(new SimpleGrantedAuthority(user.getRole().name())))
-                .disabled(!user.isEnabled())
-                .accountLocked(!user.isEnabled())
+                .enabled(user.isEnabled())
+                .accountNonLocked(user.isEnabled())
+                .accountNonExpired(true)
+                .credentialsNonExpired(true)
                 .build();
     }
 }

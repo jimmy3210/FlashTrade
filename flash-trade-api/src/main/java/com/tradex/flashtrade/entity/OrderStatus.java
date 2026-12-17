@@ -5,5 +5,7 @@ public enum OrderStatus {
     FILLED,
     PARTIALLY_FILLED,
     CANCELLED,
-    REJECTED
+    REJECTED,
+    EXPIRED,
+    UNKNOWN
 }
