@@ -1289,11 +1289,7 @@ class _QuickTradeWorkspaceScreenState
       !_ordersState.hasError;
 
   String? _ordersUnavailableMessage({required bool accountBound}) {
-    if (!accountBound) {
-      return _isAccountUnbound(ref.read(currentAccountBoundProvider))
-          ? '未绑定交易账户，订单数据不可用'
-          : '账户状态未确认，订单暂不可用';
-    }
+    if (!accountBound) return null;
     if (_ordersState.isLoading) return '正在加载订单';
     if (_ordersState.hasError) return '订单数据暂不可用，请检查连接后重试';
     return null;
@@ -2363,8 +2359,7 @@ class _QuickTradeWorkspaceScreenState
             decoration: _ticketInputDecoration(
               label: label,
               suffix: suffix,
-              enabled: enabled,
-              readOnly: readOnly || !enabled,
+              readOnly: readOnly,
             ),
             child: SizedBox.expand(
               child: TextField(
@@ -2382,10 +2377,8 @@ class _QuickTradeWorkspaceScreenState
                 readOnly: readOnly || !enabled,
                 textAlign: TextAlign.right,
                 textAlignVertical: TextAlignVertical.bottom,
-                style: TextStyle(
-                  color: enabled
-                      ? AppColors.textPrimary
-                      : AppColors.textSecondary,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
                   fontSize: 14,
                 ),
                 decoration: const InputDecoration.collapsed(hintText: '')
@@ -2394,6 +2387,7 @@ class _QuickTradeWorkspaceScreenState
                       fillColor: Colors.transparent,
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
                       errorBorder: InputBorder.none,
                       focusedErrorBorder: InputBorder.none,
@@ -2409,15 +2403,14 @@ class _QuickTradeWorkspaceScreenState
   InputDecoration _ticketInputDecoration({
     required String label,
     String? suffix,
-    bool enabled = true,
     bool readOnly = false,
   }) {
-    final isEditable = enabled && !readOnly;
+    final isEditable = !readOnly;
     final borderColor = isEditable
         ? AppColors.inputBorder
         : AppColors.disabledInputBorder;
     return InputDecoration(
-      enabled: enabled,
+      enabled: true,
       filled: true,
       fillColor: isEditable
           ? AppColors.inputBackground
@@ -2576,9 +2569,7 @@ class _QuickTradeWorkspaceScreenState
         !_positionsState.isLoading &&
         !_positionsState.hasError;
     final unavailableMessage = !accountBound
-        ? _isAccountUnbound(ref.read(currentAccountBoundProvider))
-              ? '未绑定交易账户，持仓数据不可用'
-              : '账户状态未确认，持仓数据不可用'
+        ? null
         : _positionsState.isLoading
         ? '正在加载持仓'
         : _positionsState.hasError

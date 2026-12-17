@@ -19,6 +19,7 @@ import 'features/trade/domain/current_account_summary.dart';
 import 'features/trade/domain/order_validity_window.dart';
 import 'features/trade/presentation/quick_trade_workspace_screen.dart';
 import 'features/trade/providers/trade_provider.dart';
+import 'features/watchlist/providers/watchlist_provider.dart';
 import 'l10n/app_localizations.dart';
 
 const _windowControlButtonExtent = 34.0;
@@ -356,19 +357,7 @@ class MainShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    ref.listen(networkAvailabilityProvider, (previous, next) {
-      final nextStatus = next.valueOrNull;
-      if (nextStatus == false) {
-        ref.read(connectionNoticeProvider.notifier).state =
-            ConnectionNotice.networkUnavailable;
-      } else if (previous?.valueOrNull == false && nextStatus == true) {
-        ref.read(connectionNoticeProvider.notifier).state = null;
-      }
-    });
-    final networkAvailable = ref.watch(networkAvailabilityProvider).valueOrNull;
-    final connectionNotice = networkAvailable == false
-        ? ConnectionNotice.networkUnavailable
-        : ref.watch(connectionNoticeProvider);
+    final connectionNotice = ref.watch(connectionNoticeProvider);
     final destinations = [
       _NavDestination(
         icon: Icons.home_outlined,
@@ -521,7 +510,8 @@ class _DesktopShell extends ConsumerWidget {
               ref
                 ..invalidate(currentAccountBoundProvider)
                 ..invalidate(currentAccountSummaryProvider)
-                ..invalidate(currentOrderValidityWindowProvider);
+                ..invalidate(currentOrderValidityWindowProvider)
+                ..invalidate(watchlistProvider);
             },
           ),
           Expanded(

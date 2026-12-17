@@ -39,17 +39,6 @@ Future<T> readWithConnectionRetry<T>(
   ref.onDispose(() => disposed = true);
 
   listenForNetworkAvailability(ref);
-  final attempts = ref.read(_readRetryAttemptsProvider(key));
-  if (attempts > 0 &&
-      ref.read(networkAvailabilityProvider).valueOrNull == false) {
-    ref.read(connectionNoticeProvider.notifier).state =
-        ConnectionNotice.networkUnavailable;
-    if (!disposed) {
-      ref.read(_readRetryAttemptsProvider(key).notifier).state = 0;
-    }
-    throw const NetworkUnavailableException();
-  }
-
   try {
     final result = await request();
     if (!disposed) {
@@ -94,12 +83,6 @@ void listenForNetworkAvailability(Ref ref) {
   ref.listen(networkAvailabilityProvider, (previous, next) {
     final previousStatus = previous?.valueOrNull;
     final nextStatus = next.valueOrNull;
-    if (nextStatus == false) {
-      ref.read(connectionNoticeProvider.notifier).state =
-          ConnectionNotice.networkUnavailable;
-    } else if (previousStatus == false && nextStatus == true) {
-      ref.read(connectionNoticeProvider.notifier).state = null;
-    }
     if (previousStatus != null &&
         nextStatus != null &&
         previousStatus != nextStatus) {

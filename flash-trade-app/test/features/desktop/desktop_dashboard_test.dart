@@ -29,7 +29,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 void main() {
-  testWidgets('keeps the connection notice until connectivity returns', (
+  testWidgets('keeps connection notice until backend requests succeed', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(600, 800));
@@ -76,12 +76,16 @@ void main() {
     connectivity.add(false);
     await tester.pumpAndSettle();
     expect(container.read(networkAvailabilityProvider).valueOrNull, isFalse);
-    expect(find.text('未检测到网络连接，请连接网络后重试。'), findsOneWidget);
+    expect(find.text('仍无法连接服务器，请检查网络或联系管理员。'), findsOneWidget);
+    expect(find.text('未检测到网络连接，请连接网络后重试。'), findsNothing);
 
     connectivity.add(true);
     await tester.pumpAndSettle();
 
-    expect(find.text('未检测到网络连接，请连接网络后重试。'), findsNothing);
+    expect(find.text('仍无法连接服务器，请检查网络或联系管理员。'), findsOneWidget);
+
+    container.read(connectionNoticeProvider.notifier).state = null;
+    await tester.pump();
     expect(find.text('仍无法连接服务器，请检查网络或联系管理员。'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -552,7 +556,7 @@ void main() {
       expect(orderReads, 2);
       expect(positionReads, 2);
       expect(accountReads, 2);
-      expect(watchlistReads, 1);
+      expect(watchlistReads, 2);
     },
   );
 

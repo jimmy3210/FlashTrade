@@ -118,6 +118,7 @@ void main() {
 
     expect(await container.read(provider.future), 42);
     expect(requestCount, 1);
+    expect(container.read(connectionNoticeProvider), isNull);
   });
 
   testWidgets('does not let a false offline signal block first backend read', (

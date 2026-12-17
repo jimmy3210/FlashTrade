@@ -147,6 +147,48 @@ void main() {
     );
   });
 
+  testWidgets('keeps the normal input appearance when the account is offline', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    InputDecoration symbolDecoration() => tester
+        .widgetList<InputDecorator>(
+          find.ancestor(
+            of: find.byKey(const ValueKey('trade-symbol-input')),
+            matching: find.byType(InputDecorator),
+          ),
+        )
+        .map((decorator) => decorator.decoration)
+        .firstWhere((decoration) => decoration.labelText == '代码');
+
+    await tester.pumpWidget(_workspace(_TradingAdapter()));
+    await tester.pumpAndSettle();
+    final onlineDecoration = symbolDecoration();
+
+    await tester.pumpWidget(
+      KeyedSubtree(
+        key: UniqueKey(),
+        child: _workspace(_TradingAdapter(), accountBound: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final offlineField = tester.widget<TextField>(
+      find.byKey(const ValueKey('trade-symbol-input')),
+    );
+    final offlineDecoration = symbolDecoration();
+    expect(offlineField.enabled, isFalse);
+    expect(offlineField.decoration?.disabledBorder, InputBorder.none);
+    expect(offlineDecoration.enabled, isTrue);
+    expect(offlineDecoration.fillColor, onlineDecoration.fillColor);
+    expect(
+      (offlineDecoration.enabledBorder! as OutlineInputBorder).borderSide.color,
+      (onlineDecoration.enabledBorder! as OutlineInputBorder).borderSide.color,
+    );
+  });
+
   testWidgets('renders account data without prototype or simulation notices', (
     tester,
   ) async {
@@ -395,8 +437,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('账户状态未确认 · 交易已禁用'), findsOneWidget);
-    expect(find.text('账户状态未确认，订单暂不可用'), findsOneWidget);
-    expect(find.text('账户状态未确认，持仓数据不可用'), findsOneWidget);
+    expect(find.text('账户状态未确认，订单暂不可用'), findsNothing);
+    expect(find.text('账户状态未确认，持仓数据不可用'), findsNothing);
     final positionsSummary = find.byKey(const ValueKey('positions-summary'));
     expect(
       find.descendant(of: positionsSummary, matching: find.text('—')),
