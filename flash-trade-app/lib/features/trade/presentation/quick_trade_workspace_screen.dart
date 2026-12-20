@@ -1146,10 +1146,10 @@ class _QuickTradeWorkspaceScreenState
     final accountBound = _isAccountBound(accountStatus);
     return Row(
       children: [
-        Expanded(flex: 22, child: _watchlistPanel()),
+        Expanded(flex: 15, child: _watchlistPanel()),
         const SizedBox(width: 2),
         Expanded(
-          flex: 78,
+          flex: 85,
           child: Column(
             children: [
               Expanded(
@@ -1235,10 +1235,17 @@ class _QuickTradeWorkspaceScreenState
     );
   }
 
-  Widget _watchlistPanel() => _TradePanel(
-    title: '自选股',
-    trailing: _watchlistSearchField(),
-    child: _buildWatchlist(),
+  Widget _watchlistPanel() => LayoutBuilder(
+    builder: (context, constraints) {
+      final searchWidth = (constraints.maxWidth - 66)
+          .clamp(80.0, 158.0)
+          .toDouble();
+      return _TradePanel(
+        title: '自选股',
+        trailing: _watchlistSearchField(width: searchWidth),
+        child: _buildWatchlist(),
+      );
+    },
   );
 
   Widget _ordersPanel({required bool accountBound}) => Focus(
@@ -1518,8 +1525,8 @@ class _QuickTradeWorkspaceScreenState
     );
   }
 
-  Widget _watchlistSearchField() => SizedBox(
-    width: 158,
+  Widget _watchlistSearchField({required double width}) => SizedBox(
+    width: width,
     height: 32,
     child: TextField(
       key: const ValueKey('watchlist-search-input'),

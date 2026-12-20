@@ -74,7 +74,7 @@ void main() {
     expect(tester.widget<DropdownButton<String>>(filter).value, 'FILLED');
   });
 
-  testWidgets('uses a narrower quick-trade panel and two-pixel gutters', (
+  testWidgets('narrows the watchlist and preserves trade-panel proportions', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
@@ -92,6 +92,10 @@ void main() {
     final modifyOrder = panelRect('更改订单');
     final positions = panelRect('在仓一览');
 
+    expect(
+      watchlist.width / (watchlist.width + orders.width + orderEntry.width),
+      closeTo(0.15, 0.01),
+    );
     expect(orders.left - watchlist.right, closeTo(2, 0.1));
     expect(orderEntry.left - orders.right, closeTo(2, 0.1));
     expect(
