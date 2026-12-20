@@ -1157,12 +1157,12 @@ class _QuickTradeWorkspaceScreenState
                 child: Row(
                   children: [
                     Expanded(
-                      flex: 58,
+                      flex: 68,
                       child: _buildOrdersPanel(accountBound: accountBound),
                     ),
                     const SizedBox(width: 2),
                     Expanded(
-                      flex: 42,
+                      flex: 32,
                       child: Column(
                         children: [
                           Expanded(

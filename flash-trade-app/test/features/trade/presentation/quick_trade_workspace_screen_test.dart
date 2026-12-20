@@ -74,7 +74,7 @@ void main() {
     expect(tester.widget<DropdownButton<String>>(filter).value, 'FILLED');
   });
 
-  testWidgets('uses consistent two-pixel gutters between desktop panels', (
+  testWidgets('uses a narrower quick-trade panel and two-pixel gutters', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
@@ -94,6 +94,10 @@ void main() {
 
     expect(orders.left - watchlist.right, closeTo(2, 0.1));
     expect(orderEntry.left - orders.right, closeTo(2, 0.1));
+    expect(
+      orderEntry.width / (orders.width + orderEntry.width),
+      closeTo(0.32, 0.01),
+    );
     expect(modifyOrder.top - orderEntry.bottom, closeTo(2, 0.1));
     expect(positions.top - orders.bottom, closeTo(2, 0.1));
   });
