@@ -196,6 +196,7 @@ class _QuickTradeWorkspaceScreenState
         currentPrice: position.currentPrice,
         marketValue: position.marketValue,
         unrealizedPnl: position.unrealizedPnl,
+        unrealizedPnlRate: position.unrealizedPnlRate,
         realizedPnl: asset?.realizedPnl,
         totalPnl: asset?.totalPnl,
         totalQuantity: asset?.totalQuantity,
@@ -1392,7 +1393,7 @@ class _QuickTradeWorkspaceScreenState
             '一键平仓会关闭全部持仓，请核对后确认。',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: AppColors.warning, fontSize: 12),
+            style: TextStyle(color: AppColors.warning, fontSize: 10),
           ),
         ),
       ],
@@ -1464,7 +1465,7 @@ class _QuickTradeWorkspaceScreenState
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: color,
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -1605,7 +1606,7 @@ class _QuickTradeWorkspaceScreenState
                     '自选股数据暂不可用，显示的是本地备份',
                     style: TextStyle(
                       color: AppColors.textSecondary,
-                      fontSize: 11,
+                      fontSize: 10,
                     ),
                   ),
                 ),
@@ -1794,18 +1795,23 @@ class _QuickTradeWorkspaceScreenState
       isVerticalScrollBarVisible: true,
       isHorizontalScrollBarVisible: false,
       scrollController: _ordersScrollController,
-      headingRowHeight: 40,
-      dataRowHeight: 44,
-      horizontalMargin: 8,
-      columnSpacing: 14,
+      headingRowHeight: 32,
+      dataRowHeight: 34,
+      horizontalMargin: 6,
+      columnSpacing: 8,
+      dividerThickness: 0.5,
+      border: const TableBorder(
+        horizontalInside: BorderSide(color: AppColors.border, width: 0.5),
+      ),
       headingTextStyle: const TextStyle(
         color: AppColors.textSecondary,
-        fontSize: 13,
+        fontSize: 12,
         fontWeight: FontWeight.w600,
       ),
       dataTextStyle: const TextStyle(
         color: AppColors.textPrimary,
-        fontSize: 13,
+        fontSize: 12,
+        fontFeatures: [FontFeature.tabularFigures()],
       ),
       columns: const [
         DataColumn2(label: Text('操作'), fixedWidth: 74),
@@ -1817,7 +1823,9 @@ class _QuickTradeWorkspaceScreenState
         DataColumn2(label: Text('状态'), size: ColumnSize.M),
         DataColumn2(label: Text('详细'), size: ColumnSize.L),
       ],
-      rows: orders.map((order) {
+      rows: orders.asMap().entries.map((entry) {
+        final rowIndex = entry.key;
+        final order = entry.value;
         final isCancelling = _cancellingOrderIds.contains(
           order.externalOrderId,
         );
@@ -1828,68 +1836,43 @@ class _QuickTradeWorkspaceScreenState
             _isCancellableOrder(order);
         final canCancel = accountBound && _isCancellableOrder(order);
         final needsStatusVerification = _needsOrderStatusVerification(order);
-        final canReplace =
-            canManage &&
-            order.brokerName == 'TASTYTRADE' &&
-            (order.orderType ?? '').toUpperCase() == 'LIMIT' &&
-            order.positionEffect != null &&
-            order.quantity == order.quantity.truncateToDouble();
+        final operation = SizedBox(
+          width: 74,
+          child: needsStatusVerification
+              ? Tooltip(
+                  message: _orderStatusVerificationHint(),
+                  child: const SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: Center(
+                      child: Icon(
+                        Icons.sync,
+                        size: 14,
+                        color: AppColors.warning,
+                      ),
+                    ),
+                  ),
+                )
+              : order.status == 'FILLED'
+              ? _filledOrderBadge()
+              : isCancelling
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : _isCancellableOrder(order)
+              ? _compactOrderAction(
+                  onPressed: canCancel ? () => _cancelOrder(order) : null,
+                )
+              : const SizedBox.shrink(),
+        );
         return DataRow(
+          color: WidgetStatePropertyAll(
+            rowIndex.isEven ? const Color(0xFF1D1E20) : null,
+          ),
           cells: [
-            _orderDataCell(
-              order,
-              SizedBox(
-                width: 74,
-                child: Row(
-                  children: needsStatusVerification
-                      ? [
-                          Tooltip(
-                            message: _orderStatusVerificationHint(),
-                            child: SizedBox(
-                              width: 32,
-                              height: 32,
-                              child: Center(
-                                child: Icon(
-                                  Icons.sync,
-                                  size: 16,
-                                  color: AppColors.warning,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ]
-                      : [
-                          _miniAction(
-                            tooltip: '改单',
-                            icon: Icons.edit_outlined,
-                            onPressed: canReplace
-                                ? () => _editOrder(order)
-                                : null,
-                          ),
-                          if (isCancelling)
-                            const SizedBox(
-                              width: 32,
-                              height: 32,
-                              child: Center(
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            )
-                          else
-                            _miniAction(
-                              tooltip: '撤单',
-                              icon: Icons.close,
-                              onPressed: canCancel
-                                  ? () => _cancelOrder(order)
-                                  : null,
-                              color: AppColors.loss,
-                            ),
-                        ],
-                ),
-              ),
-              canManage: canManage,
-            ),
+            _orderDataCell(order, operation, canManage: canManage),
             _orderDataCell(order, Text(order.symbol), canManage: canManage),
             _orderDataCell(
               order,
@@ -1964,23 +1947,19 @@ class _QuickTradeWorkspaceScreenState
 
   Widget _orderFailureReason(OrderResponse order) {
     final isUnconfirmed = order.status == 'UNKNOWN';
-    final text = isUnconfirmed
+    final reason = isUnconfirmed
         ? '等待订单确认结果'
         : order.failureReasonDetail?.trim() ?? '';
-    if (text.isEmpty) return const SizedBox.shrink();
+    final message = [
+      if (reason.isNotEmpty) reason,
+      '委托数量：${_formatQuantity(order.quantity)}',
+      '已成交：${order.filledQuantity == null ? '—' : _formatQuantity(order.filledQuantity!)}',
+    ].join('\n');
     return Tooltip(
-      message: text,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 240),
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: isUnconfirmed ? AppColors.warning : AppColors.loss,
-            fontSize: 12,
-          ),
-        ),
+      message: message,
+      child: Text(
+        '详细',
+        style: const TextStyle(color: AppColors.accent, fontSize: 11),
       ),
     );
   }
@@ -2593,18 +2572,23 @@ class _QuickTradeWorkspaceScreenState
       isVerticalScrollBarVisible: true,
       isHorizontalScrollBarVisible: true,
       scrollController: _positionsScrollController,
-      headingRowHeight: 40,
-      dataRowHeight: 44,
-      horizontalMargin: 8,
-      columnSpacing: 16,
+      headingRowHeight: 32,
+      dataRowHeight: 34,
+      horizontalMargin: 6,
+      columnSpacing: 8,
+      dividerThickness: 0.5,
+      border: const TableBorder(
+        horizontalInside: BorderSide(color: AppColors.border, width: 0.5),
+      ),
       headingTextStyle: const TextStyle(
         color: AppColors.textSecondary,
-        fontSize: 13,
+        fontSize: 12,
         fontWeight: FontWeight.w600,
       ),
       dataTextStyle: const TextStyle(
         color: AppColors.textPrimary,
-        fontSize: 13,
+        fontSize: 12,
+        fontFeatures: [FontFeature.tabularFigures()],
       ),
       columns: const [
         DataColumn2(label: Text('股票代码'), size: ColumnSize.M),
@@ -2618,16 +2602,37 @@ class _QuickTradeWorkspaceScreenState
         DataColumn2(label: Text('总净利'), numeric: true, size: ColumnSize.M),
         DataColumn2(label: Text('总股数'), numeric: true, size: ColumnSize.M),
       ],
-      rows: positions.map((position) {
+      rows: positions.asMap().entries.map((entry) {
+        final rowIndex = entry.key;
+        final position = entry.value;
         return DataRow(
+          color: WidgetStatePropertyAll(
+            rowIndex.isEven ? const Color(0xFF1D1E20) : null,
+          ),
           cells: [
             DataCell(Text(position.symbol)),
-            DataCell(Text(position.quantity < 0 ? '空仓' : '多仓')),
+            DataCell(
+              Text(
+                position.quantity < 0 ? '空' : '多',
+                style: TextStyle(
+                  color: position.quantity < 0
+                      ? AppColors.loss
+                      : AppColors.gain,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
             DataCell(Text(_formatQuantity(position.quantity.abs()))),
             DataCell(Text(position.averageCost.toStringAsFixed(2))),
             DataCell(Text(position.currentPrice.toStringAsFixed(2))),
             DataCell(Text(position.marketValue.toStringAsFixed(2))),
-            DataCell(_pnlCell(position.unrealizedPnl)),
+            DataCell(
+              _pnlCell(
+                position.unrealizedPnl,
+                rate: position.unrealizedPnlRate,
+              ),
+            ),
             DataCell(_pnlCell(position.realizedPnl)),
             DataCell(_pnlCell(position.totalPnl)),
             DataCell(
@@ -2778,7 +2783,7 @@ class _QuickTradeWorkspaceScreenState
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 10),
         ),
         Text(
           value,
@@ -2791,16 +2796,34 @@ class _QuickTradeWorkspaceScreenState
     );
   }
 
-  Widget _pnlCell(double? value) => Text(
-    value == null ? '—' : '${value >= 0 ? '+' : ''}${value.toStringAsFixed(2)}',
-    style: TextStyle(
-      color: value == null
-          ? AppColors.textSecondary
-          : value >= 0
-          ? AppColors.gain
-          : AppColors.loss,
-    ),
-  );
+  Widget _pnlCell(double? value, {double? rate}) {
+    final color = value == null
+        ? AppColors.textSecondary
+        : value >= 0
+        ? AppColors.gain
+        : AppColors.loss;
+    final amount = value == null
+        ? '—'
+        : '${value >= 0 ? '+' : ''}${value.toStringAsFixed(2)}';
+    final amountText = Text(
+      amount,
+      style: TextStyle(color: color, fontSize: 12),
+    );
+    if (rate == null) return amountText;
+
+    final percent = rate * 100;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        amountText,
+        Text(
+          '(${percent >= 0 ? '+' : ''}${percent.toStringAsFixed(2)}%)',
+          style: TextStyle(color: color, fontSize: 10),
+        ),
+      ],
+    );
+  }
 
   String _formatQuantity(double value) {
     final text = value.toStringAsFixed(4);
@@ -2820,7 +2843,7 @@ class _QuickTradeWorkspaceScreenState
       );
     }
     final (label, color) = switch (status) {
-      'PENDING' => ('未成交', AppColors.warning),
+      'PENDING' => ('待成交', AppColors.warning),
       'PARTIALLY_FILLED' => ('部分成交', AppColors.accent),
       'FILLED' => ('已成交', AppColors.gain),
       'REJECTED' => ('失败', AppColors.loss),
@@ -2828,31 +2851,49 @@ class _QuickTradeWorkspaceScreenState
       'UNKNOWN' => ('等待确认', AppColors.warning),
       _ => ('未知', AppColors.textSecondary),
     };
-    return Text(label, style: TextStyle(color: color, fontSize: 12));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(2),
+      ),
+      child: Text(label, style: TextStyle(color: color, fontSize: 12)),
+    );
   }
 
-  Widget _miniAction({
-    required String tooltip,
-    required IconData icon,
-    required VoidCallback? onPressed,
-    Color color = AppColors.textSecondary,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(4),
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Icon(
-            icon,
-            size: 18,
-            color: onPressed == null ? AppColors.border : color,
+  Widget _compactOrderAction({required VoidCallback? onPressed}) => Tooltip(
+    message: '撤单',
+    child: InkWell(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(3),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: AppColors.loss.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(2),
+        ),
+        child: Text(
+          '撤单',
+          style: TextStyle(
+            color: onPressed == null ? AppColors.textSecondary : AppColors.loss,
+            fontSize: 11,
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
+
+  Widget _filledOrderBadge() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+    decoration: BoxDecoration(
+      color: AppColors.textSecondary.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(2),
+    ),
+    child: const Text(
+      '已成',
+      style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
+    ),
+  );
 }
 
 class _TradePanel extends StatelessWidget {
@@ -3009,6 +3050,7 @@ class _PositionRow {
     required this.currentPrice,
     required this.marketValue,
     required this.unrealizedPnl,
+    required this.unrealizedPnlRate,
     this.realizedPnl,
     this.totalPnl,
     this.totalQuantity,
@@ -3020,6 +3062,7 @@ class _PositionRow {
   final double currentPrice;
   final double marketValue;
   final double unrealizedPnl;
+  final double unrealizedPnlRate;
   final double? realizedPnl;
   final double? totalPnl;
   final double? totalQuantity;

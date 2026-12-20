@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:data_table_2/data_table_2.dart';
 import 'package:dio/dio.dart';
 import 'package:flash_trade_app/core/constants/app_colors.dart';
 import 'package:flash_trade_app/core/constants/api_constants.dart';
@@ -25,6 +26,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+Future<void> _doubleTap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  final position = tester.getCenter(finder);
+  await tester.tapAt(position);
+  await tester.pump(const Duration(milliseconds: 100));
+  await tester.tapAt(position);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   test('account data providers skip their endpoints when unbound', () async {
@@ -317,6 +327,20 @@ void main() {
       await tester.pumpAndSettle();
 
       final ordersTable = find.byKey(const ValueKey('orders-table'));
+      final orderTableWidget = tester.widget<DataTable2>(ordersTable);
+      expect(orderTableWidget.headingRowHeight, 32);
+      expect(orderTableWidget.dataRowHeight, 34);
+      expect(orderTableWidget.border?.horizontalInside.color, AppColors.border);
+      expect(orderTableWidget.border?.verticalInside, BorderSide.none);
+      expect(
+        orderTableWidget.dataTextStyle?.fontFeatures,
+        contains(const FontFeature.tabularFigures()),
+      );
+      expect(
+        orderTableWidget.rows[0].color?.resolve(const {}),
+        const Color(0xFF1D1E20),
+      );
+      expect(orderTableWidget.rows[1].color?.resolve(const {}), isNull);
       final orderHeading = find.descendant(
         of: ordersTable,
         matching: find.text('代码'),
@@ -326,6 +350,15 @@ void main() {
         of: ordersTable,
         matching: find.text('SYM0'),
       );
+      final secondOrderRow = find.descendant(
+        of: ordersTable,
+        matching: find.text('SYM1'),
+      );
+      expect(
+        tester.getCenter(secondOrderRow).dy -
+            tester.getCenter(firstOrderRow).dy,
+        closeTo(34, 0.1),
+      );
       final firstOrderRowTop = tester.getTopLeft(firstOrderRow).dy;
       await tester.drag(ordersTable, const Offset(0, -300));
       await tester.pumpAndSettle();
@@ -334,6 +367,23 @@ void main() {
       expectNoHorizontalOverflow(ordersTable);
 
       final positionsTable = find.byKey(const ValueKey('positions-table'));
+      final positionTableWidget = tester.widget<DataTable2>(positionsTable);
+      expect(positionTableWidget.headingRowHeight, 32);
+      expect(positionTableWidget.dataRowHeight, 34);
+      expect(
+        positionTableWidget.border?.horizontalInside.color,
+        AppColors.border,
+      );
+      expect(positionTableWidget.border?.verticalInside, BorderSide.none);
+      expect(
+        positionTableWidget.dataTextStyle?.fontFeatures,
+        contains(const FontFeature.tabularFigures()),
+      );
+      expect(
+        positionTableWidget.rows[0].color?.resolve(const {}),
+        const Color(0xFF1D1E20),
+      );
+      expect(positionTableWidget.rows[1].color?.resolve(const {}), isNull);
       final sharesHeading = find.descendant(
         of: positionsTable,
         matching: find.text('持仓股数'),
@@ -357,6 +407,15 @@ void main() {
       final firstPositionRow = find.descendant(
         of: positionsTable,
         matching: find.text('POS0'),
+      );
+      final secondPositionRow = find.descendant(
+        of: positionsTable,
+        matching: find.text('POS1'),
+      );
+      expect(
+        tester.getCenter(secondPositionRow).dy -
+            tester.getCenter(firstPositionRow).dy,
+        closeTo(34, 0.1),
       );
       final firstPositionRowTop = tester.getTopLeft(firstPositionRow).dy;
       await tester.drag(positionsTable, const Offset(0, -300));
@@ -1103,6 +1162,14 @@ void main() {
       findsOneWidget,
     );
     expect(
+      find.descendant(of: positionsTable, matching: find.text('(+5.26%)')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('(-4.76%)')),
+      findsOneWidget,
+    );
+    expect(
       find.descendant(of: positionsTable, matching: find.text('+55.00')),
       findsOneWidget,
     );
@@ -1166,7 +1233,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('空仓'), findsOneWidget);
+    final shortSide = tester.widget<Text>(find.text('空'));
+    expect(shortSide.style?.color, AppColors.loss);
     expect(find.text('4'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
@@ -1235,10 +1303,18 @@ void main() {
 
     expect(find.text('失败'), findsOneWidget);
     expect(find.text('全部'), findsOneWidget);
-    expect(find.text('未成交'), findsOneWidget);
+    expect(find.text('待成交'), findsOneWidget);
     expect(find.text('部分成交'), findsOneWidget);
     expect(find.text('已成交'), findsWidgets);
+    expect(find.text('已成'), findsOneWidget);
     expect(find.text('已撤销'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('orders-table')),
+        matching: find.text('详细'),
+      ),
+      findsNWidgets(6),
+    );
     expect(find.textContaining('订单结果尚未确认'), findsNothing);
     expect(find.text('来源'), findsNothing);
     expect(find.text('TASTYTRADE'), findsNothing);
@@ -1347,11 +1423,16 @@ void main() {
     expect(cancelledCountValue.data, '0');
     expect(cancelledCountValue.style?.color, AppColors.warning);
     expect(tester.widget<Text>(find.text('订单')).style?.color, AppColors.accent);
+    final orderSummary = find.byKey(const ValueKey('order-count-summary'));
     expect(
-      tester.widget<Text>(find.text('撤单')).style?.color,
+      tester
+          .widget<Text>(
+            find.descendant(of: orderSummary, matching: find.text('撤单')),
+          )
+          .style
+          ?.color,
       AppColors.warning,
     );
-    final orderSummary = find.byKey(const ValueKey('order-count-summary'));
     final orderSummaryDecoration =
         tester.widget<Container>(orderSummary).decoration! as BoxDecoration;
     expect(orderSummaryDecoration.borderRadius, BorderRadius.circular(4));
@@ -1360,11 +1441,11 @@ void main() {
       AppColors.accent.withValues(alpha: 0.35),
     );
     expect(orderCountValue.style?.fontSize, 13);
-    expect(find.text('详细'), findsOneWidget);
+    expect(find.text('详细'), findsNWidgets(4));
     expect(find.text('MSFT'), findsOneWidget);
     expect(find.text('EDGE'), findsOneWidget);
     expect(find.text('OLD'), findsNothing);
-    expect(find.text('美股开盘期间才能提交开仓市价单'), findsOneWidget);
+    expect(find.byTooltip(RegExp('美股开盘期间才能提交开仓市价单')), findsOneWidget);
     expect(find.text('MARKET_CLOSED_OPENING_MARKET_ORDER'), findsNothing);
     expect(find.text('拒绝原因暂不可用'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1718,8 +1799,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('等待确认'), findsOneWidget);
-      expect(find.text('等待订单确认结果'), findsOneWidget);
-      expect(find.byTooltip('等待订单确认结果'), findsOneWidget);
+      expect(find.text('等待订单确认结果'), findsNothing);
+      expect(find.byTooltip(RegExp('等待订单确认结果')), findsOneWidget);
       expect(find.text('结果未确认'), findsNothing);
       expect(find.textContaining('我已核对券商订单'), findsNothing);
       expect(find.byTooltip('订单确认中'), findsOneWidget);
@@ -2093,12 +2174,11 @@ void main() {
     expect(tester.widget<TextField>(quantityField).readOnly, isTrue);
     expect(tester.widget<OutlinedButton>(cancelButton).onPressed, isNull);
 
-    final editButton = find.descendant(
-      of: find.byTooltip('改单'),
-      matching: find.byType(InkWell),
+    final orderRow = find.descendant(
+      of: find.byKey(const ValueKey('orders-table')),
+      matching: find.text('AAPL'),
     );
-    await tester.ensureVisible(editButton);
-    tester.widget<InkWell>(editButton).onTap!();
+    await _doubleTap(tester, orderRow);
     await tester.pumpAndSettle();
 
     expect(tester.widget<TextField>(priceField).readOnly, isFalse);
@@ -2130,12 +2210,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final editButton = find.descendant(
-      of: find.byTooltip('改单'),
-      matching: find.byType(InkWell),
+    final orderRow = find.descendant(
+      of: find.byKey(const ValueKey('orders-table')),
+      matching: find.text('AAPL'),
     );
-    await tester.ensureVisible(editButton);
-    tester.widget<InkWell>(editButton).onTap!();
+    await _doubleTap(tester, orderRow);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey('modify-order-quantity-input')),
@@ -2165,13 +2244,11 @@ void main() {
 
     await tester.pumpWidget(_workspace(adapter));
     await tester.pumpAndSettle();
-    final replaceButton = find.descendant(
-      of: find.byTooltip('改单'),
-      matching: find.byType(InkWell),
+    final orderRow = find.descendant(
+      of: find.byKey(const ValueKey('orders-table')),
+      matching: find.text('AAPL'),
     );
-    await tester.ensureVisible(replaceButton);
-    await tester.pumpAndSettle();
-    tester.widget<InkWell>(replaceButton).onTap!();
+    await _doubleTap(tester, orderRow);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey('modify-order-price-input')),
@@ -2221,13 +2298,11 @@ void main() {
       _workspace(adapter, onOrdersLoaded: () => orderProviderLoads++),
     );
     await tester.pumpAndSettle();
-    final replaceButton = find.descendant(
-      of: find.byTooltip('改单'),
-      matching: find.byType(InkWell),
+    final orderRow = find.descendant(
+      of: find.byKey(const ValueKey('orders-table')),
+      matching: find.text('AAPL'),
     );
-    await tester.ensureVisible(replaceButton);
-    await tester.pumpAndSettle();
-    tester.widget<InkWell>(replaceButton).onTap!();
+    await _doubleTap(tester, orderRow);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey('modify-order-price-input')),
