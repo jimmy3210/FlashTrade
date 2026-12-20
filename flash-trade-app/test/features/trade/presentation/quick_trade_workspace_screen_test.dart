@@ -721,6 +721,27 @@ void main() {
       find.byKey(const ValueKey('close-all-positions-button')),
       findsOneWidget,
     );
+    final closeAllButton = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('close-all-positions-button')),
+    );
+    expect(
+      closeAllButton.style?.backgroundColor?.resolve({}),
+      const Color(0xFF8C4E08),
+    );
+    expect(
+      closeAllButton.style?.foregroundColor?.resolve({}),
+      AppColors.warning,
+    );
+    expect(
+      closeAllButton.style?.side?.resolve({})?.color,
+      AppColors.warning.withValues(alpha: 0.65),
+    );
+    for (final label in ['市价卖', '限价卖']) {
+      final sellButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, label),
+      );
+      expect(sellButton.style?.backgroundColor?.resolve({}), AppColors.loss);
+    }
     expect(find.text('已实现盈亏'), findsNWidgets(2));
     expect(find.text('总净利'), findsNWidgets(2));
     expect(find.text('总股数'), findsNWidgets(2));

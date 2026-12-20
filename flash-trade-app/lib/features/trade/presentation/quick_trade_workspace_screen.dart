@@ -34,6 +34,7 @@ class _QuickTradeWorkspaceScreenState
     extends ConsumerState<QuickTradeWorkspaceScreen> {
   static final _secureRandom = Random.secure();
   static const _inlineNoticeDuration = Duration(seconds: 4);
+  static const _closeAllButtonBackground = Color(0xFF8C4E08);
   final _watchlistSearch = TextEditingController();
   final _symbolController = TextEditingController();
   final _quantityController = TextEditingController();
@@ -1339,10 +1340,13 @@ class _QuickTradeWorkspaceScreenState
               icon: const Icon(Icons.warning_amber_rounded, size: 16),
               label: const Text('一键平仓'),
               style: FilledButton.styleFrom(
-                backgroundColor: AppColors.loss,
-                foregroundColor: AppColors.textPrimary,
+                backgroundColor: _closeAllButtonBackground,
+                foregroundColor: AppColors.warning,
                 minimumSize: const Size(112, 34),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
+                side: BorderSide(
+                  color: AppColors.warning.withValues(alpha: 0.65),
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(5),
                 ),
