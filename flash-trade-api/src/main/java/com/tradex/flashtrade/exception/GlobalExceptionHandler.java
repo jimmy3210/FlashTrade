@@ -45,6 +45,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BrokerApiException.class)
     public ResponseEntity<ApiResponse<ApiResponse.ErrorData>> handleBrokerApi(
             BrokerApiException ex, HttpServletResponse response) {
+        if (ex.getStatusCode() == HttpStatus.UNPROCESSABLE_ENTITY.value()) {
+            return ResponseEntity
+                    .status(ErrorCode.BROKER_REJECTED.getHttpStatus())
+                    .body(ApiResponse.error(
+                            ErrorCode.BROKER_REJECTED.getCode(),
+                            ErrorCode.BROKER_REJECTED.getMessage(),
+                            currentTraceId(response)));
+        }
         return ResponseEntity
                 .status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header("Retry-After", "30")

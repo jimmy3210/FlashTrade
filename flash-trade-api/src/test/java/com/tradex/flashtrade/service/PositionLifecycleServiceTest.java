@@ -126,6 +126,31 @@ class PositionLifecycleServiceTest {
         assertThat(snapshot.getQuantity()).isEqualByComparingTo("3");
     }
 
+    @Test
+    void reconciledSameSideTradeUpdatesCumulativeOpeningQuantity() {
+        Fixture fixture = new Fixture();
+        Position position = lifecycle(
+                1L, "AAPL", "14", PositionLifecycleStatus.RECONCILIATION_REQUIRED);
+        position.setOpeningQuantity(new BigDecimal("14"));
+        position.setOpeningSource("SNAPSHOT");
+        position.setHistoryQuality("RECONCILIATION_REQUIRED");
+        position.setLastTradeAt(LocalDateTime.parse("2026-12-17T10:00:00"));
+        position.setRemainingOpenCommission(new BigDecimal("2"));
+        fixture.positions.add(position);
+        fixture.setTrades(List.of(
+                trade(1L, OrderSide.BUY, "16", "110", "3", "2026-12-17T10:01:00")));
+
+        fixture.service.processNewTrades(fixture.user, 101L, "account-1", "TASTYTRADE");
+
+        assertThat(position.getQuantity()).isEqualByComparingTo("30");
+        assertThat(position.getOpeningQuantity()).isEqualByComparingTo("30");
+        assertThat(position.getAverageCost()).isEqualByComparingTo("105.3333");
+        assertThat(position.getRemainingOpenCommission()).isEqualByComparingTo("5");
+        assertThat(position.getStatus())
+                .isEqualTo(PositionLifecycleStatus.RECONCILIATION_REQUIRED);
+        assertThat(position.getHistoryQuality()).isEqualTo("RECONCILIATION_REQUIRED");
+    }
+
     private static Trade trade(
             Long id,
             OrderSide side,

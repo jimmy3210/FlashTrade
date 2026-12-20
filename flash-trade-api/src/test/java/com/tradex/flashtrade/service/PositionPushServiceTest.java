@@ -2,9 +2,11 @@ package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerPosition;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.portfolio.PositionPushMessage;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.entity.User;
+import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -27,14 +29,18 @@ class PositionPushServiceTest {
     void pushesOnlyTheFreshBrokerPositionSnapshot() {
         SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
         UserRepository userRepository = mock(UserRepository.class);
-        TradeExecutionService tradeExecutionService = mock(TradeExecutionService.class);
+        BrokerAccountService brokerAccountService = mock(BrokerAccountService.class);
 
         User user = new User();
         user.setId(7L);
         user.setUserId("trader");
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
-        when(tradeExecutionService.getAuthorizedAccountId("trader", null))
-                .thenReturn("account-1");
+        BrokerAccountDto boundAccount = new BrokerAccountDto();
+        boundAccount.setAccountNo("account-1");
+        boundAccount.setBrokerCode("TASTYTRADE");
+        boundAccount.setCurrentBindingUserId(7L);
+        when(brokerAccountService.findActiveBoundTastytradeAccountForSync(7L, "account-1"))
+                .thenReturn(Optional.of(boundAccount));
 
         BrokerPosition brokerPosition = BrokerPosition.builder()
                 .symbol("aapl")
@@ -50,7 +56,7 @@ class PositionPushServiceTest {
         PositionPushService service = new PositionPushService(
                 messagingTemplate,
                 userRepository,
-                tradeExecutionService);
+                brokerAccountService);
 
         service.pushFreshPositions(7L, "account-1", portfolio);
 
@@ -71,16 +77,17 @@ class PositionPushServiceTest {
     void rejectsSnapshotForAnUnboundAccountWithoutPushing() {
         SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
         UserRepository userRepository = mock(UserRepository.class);
-        TradeExecutionService tradeExecutionService = mock(TradeExecutionService.class);
+        BrokerAccountService brokerAccountService = mock(BrokerAccountService.class);
 
         User user = new User();
+        user.setId(7L);
         user.setUserId("trader");
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
-        when(tradeExecutionService.getAuthorizedAccountId("trader", null))
-                .thenReturn("account-1");
+        when(brokerAccountService.findActiveBoundTastytradeAccountForSync(7L, "account-2"))
+                .thenReturn(Optional.empty());
 
         PositionPushService service = new PositionPushService(
-                messagingTemplate, userRepository, tradeExecutionService);
+                messagingTemplate, userRepository, brokerAccountService);
 
         assertThatThrownBy(() -> service.pushFreshPositions(
                 7L,
@@ -89,7 +96,7 @@ class PositionPushServiceTest {
                         .accountId("account-2")
                         .positions(List.of())
                         .build()))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(BusinessException.class);
         verifyNoMoreInteractions(messagingTemplate);
     }
 }

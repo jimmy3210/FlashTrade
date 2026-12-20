@@ -4,6 +4,7 @@ import com.tradex.flashtrade.dto.portfolio.PositionPushMessage;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerPosition;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.entity.User;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
@@ -24,14 +25,14 @@ public class PositionPushService {
     private static final String POSITION_QUEUE        = "/queue/positions";
     private final SimpMessagingTemplate messagingTemplate;
     private final UserRepository userRepository;
-    private final TradeExecutionService tradeExecutionService;
+    private final BrokerAccountService brokerAccountService;
 
     public PositionPushService(SimpMessagingTemplate messagingTemplate,
                                UserRepository userRepository,
-                               TradeExecutionService tradeExecutionService) {
+                               BrokerAccountService brokerAccountService) {
         this.messagingTemplate = messagingTemplate;
         this.userRepository = userRepository;
-        this.tradeExecutionService = tradeExecutionService;
+        this.brokerAccountService = brokerAccountService;
     }
 
     public void pushFreshPositions(
@@ -39,11 +40,16 @@ public class PositionPushService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.RESOURCE_NOT_FOUND, "用户不存在"));
-        String authorizedAccountId =
-                tradeExecutionService.getAuthorizedAccountId(user.getUserId(), null);
-        if (!authorizedAccountId.equals(accountId)
+        BrokerAccountDto boundAccount = brokerAccountService
+                .findActiveBoundTastytradeAccountForSync(userId, accountId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.ACCESS_DENIED, "用户无权访问该券商账户"));
+        if (!userId.equals(boundAccount.getCurrentBindingUserId())
+                || !accountId.equals(boundAccount.getAccountNo())
+                || !"TASTYTRADE".equalsIgnoreCase(boundAccount.getBrokerCode())
                 || portfolio == null
                 || portfolio.getPositions() == null
+                || !"TASTYTRADE".equalsIgnoreCase(portfolio.getBrokerName())
                 || (portfolio.getAccountId() != null
                         && !accountId.equals(portfolio.getAccountId()))) {
             throw new IllegalArgumentException("Fresh position snapshot does not match the bound account");

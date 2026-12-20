@@ -338,19 +338,7 @@ public class PositionLifecycleService {
         BigDecimal signedTradeQuantity = signedQuantity(trade);
         if (currentQuantity.signum() == 0
                 || currentQuantity.signum() == signedTradeQuantity.signum()) {
-            BigDecimal oldOpenQuantity = currentQuantity.abs();
-            BigDecimal newOpenQuantity = oldOpenQuantity.add(trade.getQuantity());
-            BigDecimal weightedCost = position.getAverageCost().multiply(oldOpenQuantity)
-                    .add(trade.getPrice().multiply(trade.getQuantity()))
-                    .divide(newOpenQuantity, MATH_CONTEXT)
-                    .setScale(SCALE, RoundingMode.HALF_UP);
-            position.setQuantity(currentQuantity.add(signedTradeQuantity));
-            position.setOpeningQuantity(
-                    position.getOpeningQuantity().add(trade.getQuantity()));
-            position.setAverageCost(weightedCost);
-            position.setRemainingOpenCommission(round4(
-                    position.getRemainingOpenCommission().add(commission(trade))));
-            position.setLastTradeAt(trade.getTradedAt());
+            applyOpeningTrade(position, trade, currentQuantity, signedTradeQuantity);
             positionRepository.save(position);
             return;
         }
@@ -424,9 +412,35 @@ public class PositionLifecycleService {
     }
 
     private void applyUnreconciledTrade(Position position, Trade trade) {
-        position.setQuantity(position.getQuantity().add(signedQuantity(trade)));
+        BigDecimal currentQuantity = position.getQuantity();
+        BigDecimal signedTradeQuantity = signedQuantity(trade);
+        if (currentQuantity.signum() == 0
+                || currentQuantity.signum() == signedTradeQuantity.signum()) {
+            applyOpeningTrade(position, trade, currentQuantity, signedTradeQuantity);
+        } else {
+            position.setQuantity(currentQuantity.add(signedTradeQuantity));
+            position.setLastTradeAt(trade.getTradedAt());
+        }
         position.setStatus(PositionLifecycleStatus.RECONCILIATION_REQUIRED);
         position.setHistoryQuality("RECONCILIATION_REQUIRED");
+    }
+
+    private void applyOpeningTrade(
+            Position position,
+            Trade trade,
+            BigDecimal currentQuantity,
+            BigDecimal signedTradeQuantity) {
+        BigDecimal oldOpenQuantity = currentQuantity.abs();
+        BigDecimal newOpenQuantity = oldOpenQuantity.add(trade.getQuantity());
+        BigDecimal weightedCost = position.getAverageCost().multiply(oldOpenQuantity)
+                .add(trade.getPrice().multiply(trade.getQuantity()))
+                .divide(newOpenQuantity, MATH_CONTEXT)
+                .setScale(SCALE, RoundingMode.HALF_UP);
+        position.setQuantity(currentQuantity.add(signedTradeQuantity));
+        position.setOpeningQuantity(position.getOpeningQuantity().add(trade.getQuantity()));
+        position.setAverageCost(weightedCost);
+        position.setRemainingOpenCommission(round4(
+                position.getRemainingOpenCommission().add(commission(trade))));
         position.setLastTradeAt(trade.getTradedAt());
     }
 

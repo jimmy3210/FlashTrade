@@ -6,6 +6,7 @@ import com.tradex.flashtrade.dto.common.ApiResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 class GlobalExceptionHandlerTraceIdTest {
@@ -43,5 +44,34 @@ class GlobalExceptionHandlerTraceIdTest {
         String responseTraceId = response.getHeader("X-Trace-Id");
         assertThat(responseTraceId).matches("[0-9a-f]{16}");
         assertThat(body.data().traceId()).isEqualTo(responseTraceId);
+    }
+
+    @Test
+    void brokerRejectionPreservesUnprocessableEntityStatus() throws Exception {
+        MDC.put("traceId", "provider-rejection-trace");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        var result = exceptionHandler.handleBrokerApi(
+                new BrokerApiException("TASTYTRADE", 422, "provider rejection"),
+                response);
+
+        assertThat(result.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(result.getHeaders()).doesNotContainKey("Retry-After");
+        assertThat(result.getBody().code()).isEqualTo(ErrorCode.BROKER_REJECTED.getCode());
+        assertThat(result.getBody().message()).isEqualTo(ErrorCode.BROKER_REJECTED.getMessage());
+        assertThat(result.getBody().data().traceId()).isEqualTo("provider-rejection-trace");
+    }
+
+    @Test
+    void brokerServerErrorRemainsServiceUnavailable() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        var result = exceptionHandler.handleBrokerApi(
+                new BrokerApiException("TASTYTRADE", 500, "provider error"),
+                response);
+
+        assertThat(result.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(result.getHeaders().getFirst("Retry-After")).isEqualTo("30");
+        assertThat(result.getBody().code()).isEqualTo(ErrorCode.BROKER_UNAVAILABLE.getCode());
     }
 }
