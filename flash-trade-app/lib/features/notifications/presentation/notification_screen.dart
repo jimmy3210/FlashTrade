@@ -23,20 +23,18 @@ class NotificationDialog extends ConsumerStatefulWidget {
 }
 
 class _NotificationDialogState extends ConsumerState<NotificationDialog> {
-  int? _selectedNotificationId;
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final inbox = ref.watch(notificationInboxProvider);
     final unreadCount = inbox.asData?.value.unreadCount ?? 0;
-    final screenSize = MediaQuery.of(context).size;
-    final width = math.max(280.0, math.min(1000.0, screenSize.width - 32));
-    final height = math.max(240.0, math.min(680.0, screenSize.height - 32));
+    final screenSize = MediaQuery.sizeOf(context);
+    final width = math.max(280.0, math.min(900.0, screenSize.width * 0.74));
+    final height = math.max(240.0, math.min(560.0, screenSize.height * 0.73));
 
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
-      backgroundColor: AppColors.primaryBg,
+      backgroundColor: AppColors.cardBg,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(5),
         side: const BorderSide(color: AppColors.border),
@@ -47,36 +45,48 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 8, 12),
+              padding: const EdgeInsets.fromLTRB(18, 8, 8, 8),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      l10n.notificationsTitle,
-                      style: Theme.of(context).textTheme.titleLarge,
+                  const Icon(
+                    Icons.notifications_none,
+                    color: AppColors.textSecondary,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    l10n.notificationsTitle,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   if (unreadCount > 0) ...[
+                    const SizedBox(width: 8),
+                    _unreadCountBadge(unreadCount, l10n),
+                  ],
+                  const Spacer(),
+                  if (unreadCount > 0)
                     TextButton(
                       onPressed: () => _markAllRead(context),
                       style: TextButton.styleFrom(
+                        foregroundColor: AppColors.accent,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(4),
                         ),
                       ),
                       child: Text(l10n.notificationsMarkAllRead),
                     ),
-                  ],
                   IconButton(
                     tooltip: l10n.notificationsRefresh,
                     onPressed: () =>
                         ref.read(notificationInboxProvider.notifier).refresh(),
-                    icon: const Icon(Icons.refresh),
+                    icon: const Icon(Icons.refresh, size: 18),
                   ),
                   IconButton(
                     tooltip: l10n.notificationsClose,
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(Icons.close, size: 18),
                   ),
                 ],
               ),
@@ -84,11 +94,13 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
             const Divider(height: 1, color: AppColors.border),
             Expanded(
               child: inbox.when(
-                loading: () => const SizedBox.shrink(),
-                error: (_, _) => const SizedBox.shrink(),
+                loading: () => const Center(
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                error: (_, _) => _errorState(context, l10n),
                 data: (data) => data.items.isEmpty
-                    ? const SizedBox.shrink()
-                    : _buildInbox(context, data, height),
+                    ? _emptyState(l10n)
+                    : _buildInbox(context, data.items),
               ),
             ),
           ],
@@ -97,100 +109,102 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
     );
   }
 
-  Widget _buildInbox(
-    BuildContext context,
-    NotificationInbox inbox,
-    double dialogHeight,
-  ) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isCompact = screenWidth < 720;
-    final selected = inbox.items.isEmpty
-        ? null
-        : _findSelectedNotification(inbox.items);
-    final list = _buildNotificationList(context, inbox.items, selected);
-    final detail = selected == null
-        ? Center(
-            child: Text(
-              AppLocalizations.of(context).notificationsEmpty,
-              style: const TextStyle(color: AppColors.textSecondary),
-            ),
-          )
-        : _NotificationDetail(
-            notification: selected,
-            onMarkRead: selected.isRead
-                ? null
-                : () => _markRead(context, selected),
-          );
-
-    if (isCompact) {
-      return Column(
-        children: [
-          SizedBox(height: math.min(220.0, dialogHeight * 0.32), child: list),
-          const Divider(height: 1, color: AppColors.border),
-          Expanded(child: detail),
-        ],
-      );
-    }
-
-    return Row(
-      children: [
-        SizedBox(width: 320, child: list),
-        const VerticalDivider(width: 1, color: AppColors.border),
-        Expanded(child: detail),
-      ],
+  Widget _unreadCountBadge(int count, AppLocalizations l10n) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.accent.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        '$count ${l10n.notificationsUnread}',
+        style: const TextStyle(
+          color: AppColors.accent,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 
-  Widget _buildNotificationList(
-    BuildContext context,
-    List<UserNotification> notifications,
-    UserNotification? selected,
-  ) {
-    final l10n = AppLocalizations.of(context);
+  Widget _buildInbox(BuildContext context, List<UserNotification> items) {
     return Container(
-      color: AppColors.cardBg,
+      color: AppColors.inputBackground,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+        itemCount: items.length,
+        separatorBuilder: (_, _) =>
+            const Divider(height: 1, color: AppColors.border),
+        itemBuilder: (context, index) {
+          final notification = items[index];
+          return _NotificationListTile(
+            notification: notification,
+            onTap: () => _showDetails(context, notification),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _emptyState(AppLocalizations l10n) {
+    return Center(
+      child: Text(
+        l10n.notificationsEmpty,
+        style: const TextStyle(color: AppColors.textSecondary),
+      ),
+    );
+  }
+
+  Widget _errorState(BuildContext context, AppLocalizations l10n) {
+    return Center(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-            child: Text(
-              l10n.notificationsRecentHint,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12,
+          Text(
+            l10n.notificationsLoadFailed,
+            style: const TextStyle(color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: () =>
+                ref.read(notificationInboxProvider.notifier).refresh(),
+            style: OutlinedButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
               ),
             ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
-              itemCount: notifications.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 4),
-              itemBuilder: (context, index) {
-                final notification = notifications[index];
-                return _NotificationListTile(
-                  notification: notification,
-                  isSelected: notification.id == selected?.id,
-                  onTap: () =>
-                      setState(() => _selectedNotificationId = notification.id),
-                );
-              },
-            ),
+            child: Text(l10n.notificationsRetry),
           ),
         ],
       ),
     );
   }
 
-  UserNotification _findSelectedNotification(
-    List<UserNotification> notifications,
+  Future<void> _showDetails(
+    BuildContext context,
+    UserNotification notification,
   ) {
-    for (final notification in notifications) {
-      if (notification.id == _selectedNotificationId) return notification;
-    }
-    _selectedNotificationId = notifications.first.id;
-    return notifications.first;
+    final screenSize = MediaQuery.sizeOf(context);
+    return showDialog<void>(
+      context: context,
+      builder: (detailContext) => Dialog(
+        backgroundColor: AppColors.cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(5),
+          side: const BorderSide(color: AppColors.border),
+        ),
+        child: SizedBox(
+          width: math.max(280.0, math.min(600.0, screenSize.width - 48)),
+          height: math.max(240.0, math.min(420.0, screenSize.height - 48)),
+          child: _NotificationDetail(
+            notification: notification,
+            onMarkRead: notification.isRead
+                ? null
+                : () => _markRead(detailContext, notification),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _markRead(
@@ -201,6 +215,7 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
       await ref
           .read(notificationInboxProvider.notifier)
           .markRead(notification.id);
+      if (context.mounted) Navigator.of(context).pop();
     } on Object {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -228,101 +243,95 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
 class _NotificationListTile extends StatelessWidget {
   const _NotificationListTile({
     required this.notification,
-    required this.isSelected,
     required this.onTap,
   });
 
   final UserNotification notification;
-  final bool isSelected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final localizations = MaterialLocalizations.of(context);
     final time = notification.deliveredAt;
-    final timeLabel = localizations.formatTimeOfDay(
-      TimeOfDay.fromDateTime(time),
-    );
+    final timeLabel = MaterialLocalizations.of(
+      context,
+    ).formatTimeOfDay(TimeOfDay.fromDateTime(time));
 
     return Material(
-      color: isSelected ? AppColors.primaryBg : Colors.transparent,
-      borderRadius: BorderRadius.circular(4),
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(4),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(
-              color: isSelected ? AppColors.accent : Colors.transparent,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    notification.isRead
-                        ? Icons.mark_email_read_outlined
-                        : Icons.mark_email_unread_outlined,
-                    size: 18,
-                    color: notification.isRead
-                        ? AppColors.textSecondary
-                        : AppColors.accent,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      notification.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: notification.isRead
-                            ? FontWeight.w500
-                            : FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    timeLabel,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Icon(
+                  Icons.circle,
+                  size: 7,
+                  color: notification.isRead
+                      ? AppColors.textSecondary
+                      : AppColors.accent,
+                ),
               ),
-              const SizedBox(height: 5),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            notification.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 13,
+                              fontWeight: notification.isRead
+                                  ? FontWeight.w500
+                                  : FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          notification.isRead
+                              ? l10n.notificationsRead
+                              : l10n.notificationsUnread,
+                          style: TextStyle(
+                            color: notification.isRead
+                                ? AppColors.textSecondary
+                                : AppColors.accent,
+                            fontSize: 10,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          timeLabel,
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
                       notification.content,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: AppColors.textSecondary,
-                        fontSize: 12,
+                        fontSize: 11,
+                        height: 1.35,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    notification.isRead
-                        ? l10n.notificationsRead
-                        : l10n.notificationsUnread,
-                    style: TextStyle(
-                      color: notification.isRead
-                          ? AppColors.textSecondary
-                          : AppColors.accent,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -351,54 +360,56 @@ class _NotificationDetail extends StatelessWidget {
         '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 22, 24, 16),
+      padding: const EdgeInsets.fromLTRB(20, 16, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Text(
-                  notification.title,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                  l10n.notificationsTitle,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
-              Text(
-                notification.isRead
-                    ? l10n.notificationsRead
-                    : l10n.notificationsUnread,
-                style: TextStyle(
-                  color: notification.isRead
-                      ? AppColors.textSecondary
-                      : AppColors.accent,
-                  fontWeight: FontWeight.w600,
-                ),
+              IconButton(
+                tooltip: l10n.notificationsClose,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close, size: 18),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          Text(
+            notification.title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
           Text(
             deliveredLabel,
             style: const TextStyle(
               color: AppColors.textSecondary,
-              fontSize: 12,
+              fontSize: 11,
             ),
           ),
-          const Divider(height: 28, color: AppColors.border),
+          const Divider(height: 24, color: AppColors.border),
           Expanded(
             child: SingleChildScrollView(
               child: SelectableText(
                 notification.content,
-                style: const TextStyle(height: 1.6),
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  height: 1.5,
+                ),
               ),
             ),
           ),
           if (onMarkRead != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Align(
               alignment: Alignment.centerRight,
               child: OutlinedButton(

@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flash_trade_app/core/constants/app_colors.dart';
 import 'package:flash_trade_app/core/constants/api_constants.dart';
 import 'package:flash_trade_app/core/network/read_retry.dart';
+import 'package:flash_trade_app/core/theme/app_button_styles.dart';
 import 'package:flash_trade_app/features/orders/data/orders_repository.dart';
 import 'package:flash_trade_app/features/orders/domain/models.dart';
 import 'package:flash_trade_app/features/orders/providers/orders_provider.dart';
@@ -23,6 +24,7 @@ import 'package:flash_trade_app/features/watchlist/data/watchlist_repository.dar
 import 'package:flash_trade_app/l10n/app_localizations.dart';
 import 'package:flash_trade_app/features/watchlist/providers/watchlist_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,7 +67,7 @@ void main() {
     });
   });
 
-  testWidgets('keeps the order filter menu selectable and accessible', (
+  testWidgets('shows clear interaction states for the order filter menu', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
@@ -75,13 +77,65 @@ void main() {
     await tester.pumpAndSettle();
 
     final filter = find.byKey(const ValueKey('order-filter-dropdown'));
-    final dropdown = tester.widget<DropdownButton<String>>(filter);
-    expect(dropdown.itemHeight, 48);
-    expect(dropdown.borderRadius, BorderRadius.circular(5));
+    final filterButton = tester.widget<TextButton>(filter);
+    expect(filterButton.onPressed, isNotNull);
+    expect(
+      filterButton.style?.backgroundColor?.resolve({}),
+      Colors.transparent,
+    );
+    final overlayColor = filterButton.style!.overlayColor!;
+    expect(
+      overlayColor.resolve({WidgetState.hovered}),
+      AppColors.accent.withValues(alpha: 0.16),
+    );
+    expect(
+      overlayColor.resolve({WidgetState.pressed}),
+      Colors.white.withValues(alpha: 0.2),
+    );
+    expect(
+      overlayColor.resolve({WidgetState.focused}),
+      AppColors.accent.withValues(alpha: 0.24),
+    );
+    expect(
+      overlayColor.resolve({WidgetState.hovered}),
+      isNot(overlayColor.resolve({WidgetState.pressed})),
+    );
+    expect(
+      appButtonInteractionOverlay.resolve({WidgetState.focused}),
+      overlayColor.resolve({WidgetState.focused}),
+    );
 
-    dropdown.onChanged?.call('FILLED');
+    await tester.tap(filter);
     await tester.pumpAndSettle();
-    expect(tester.widget<DropdownButton<String>>(filter).value, 'FILLED');
+    expect(
+      find.byKey(const ValueKey('order-filter-option-FILLED')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<MenuItemButton>(
+            find.byKey(const ValueKey('order-filter-option-ALL')),
+          )
+          .style
+          ?.minimumSize
+          ?.resolve({}),
+      const Size(148, 48),
+    );
+    expect(
+      tester.widget<TextButton>(filter).style?.backgroundColor?.resolve({}),
+      AppColors.accent.withValues(alpha: 0.12),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('order-filter-option-FILLED')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: filter, matching: find.text('已成交')),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<TextButton>(filter).style?.backgroundColor?.resolve({}),
+      Colors.transparent,
+    );
   });
 
   testWidgets('narrows the watchlist and preserves trade-panel proportions', (
@@ -101,7 +155,12 @@ void main() {
     final orderEntry = panelRect('快速下单');
     final modifyOrder = panelRect('更改订单');
     final positions = panelRect('在仓一览');
+    final searchField = tester.getRect(
+      find.byKey(const ValueKey('watchlist-search-input')),
+    );
 
+    expect(searchField.width, lessThan(120));
+    expect(searchField.right, closeTo(watchlist.right - 6, 0.1));
     expect(
       watchlist.width / (watchlist.width + orders.width + orderEntry.width),
       closeTo(0.15, 0.01),
@@ -289,13 +348,10 @@ void main() {
             });
         expect(horizontalScrollables, isNotEmpty);
         for (final element in horizontalScrollables) {
-          expect(
-            tester
-                .state<ScrollableState>(find.byWidget(element.widget))
-                .position
-                .maxScrollExtent,
-            closeTo(0, 0.01),
-          );
+          final position = tester
+              .state<ScrollableState>(find.byWidget(element.widget))
+              .position;
+          expect(position.maxScrollExtent, closeTo(0, 0.01));
         }
       }
 
@@ -336,6 +392,17 @@ void main() {
         orderTableWidget.dataTextStyle?.fontFeatures,
         contains(const FontFeature.tabularFigures()),
       );
+      expect(
+        orderTableWidget.columns
+            .map((column) => (column as DataColumn2).fixedWidth)
+            .toList(),
+        [74, null, 92, 76, 76, null, 70, null],
+      );
+      expect((orderTableWidget.columns[1] as DataColumn2).size, ColumnSize.S);
+      expect((orderTableWidget.columns[5] as DataColumn2).size, ColumnSize.S);
+      expect(orderTableWidget.smRatio, 0.5);
+      expect(orderTableWidget.lmRatio, 2.0);
+      expect((orderTableWidget.columns.last as DataColumn2).size, ColumnSize.L);
       expect(
         orderTableWidget.rows[0].color?.resolve(const {}),
         const Color(0xFF1D1E20),
@@ -638,7 +705,7 @@ void main() {
       );
       await tester.tap(find.text('市价买'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('确认提交'));
+      await tester.tap(find.byKey(const ValueKey('confirm-order-submit')));
       await tester.pumpAndSettle();
 
       expect(adapter.accountStatusReads, 2);
@@ -1077,29 +1144,50 @@ void main() {
     await tester.tap(quickOrderHelp);
     await tester.pumpAndSettle();
     expect(find.text('快速下单说明'), findsOneWidget);
-    expect(find.text('输入股票代码和数量，选择市价或限价买入、卖出。'), findsOneWidget);
-    expect(find.text('限价单需要填写价格；编辑价格时可用方向键微调：'), findsOneWidget);
-    expect(find.text('↑ 增加 0.05，↓ 减少 0.05。'), findsOneWidget);
-    expect(find.text('← 减少 0.01，→ 增加 0.01。'), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(Dialog)).width,
+      greaterThanOrEqualTo(380),
+    );
+    expect(tester.widget<Text>(find.text('快速下单说明')).style?.fontSize, 16);
+    expect(tester.widget<Text>(find.text('输入股票代码与数量。')).style?.fontSize, 12);
+    expect(find.text('基本操作'), findsOneWidget);
+    expect(find.text('输入股票代码与数量。'), findsOneWidget);
+    expect(find.text('选择市价或限价订单类型。'), findsOneWidget);
+    expect(find.text('点击买入 / 卖出提交订单。'), findsOneWidget);
+    expect(find.text('价格方向键快捷微调'), findsOneWidget);
+    expect(find.text('编辑限价时，使用键盘方向键快速微调价格'), findsOneWidget);
+    expect(find.text('增加 0.05'), findsOneWidget);
+    expect(find.text('减少 0.05'), findsOneWidget);
+    expect(find.text('减少 0.01'), findsOneWidget);
+    expect(find.text('增加 0.01'), findsOneWidget);
+    expect(find.byTooltip('关闭'), findsOneWidget);
+    expect(
+      tester.widget<Dialog>(find.byType(Dialog)).backgroundColor,
+      const Color(0xFF141A24),
+    );
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
 
     await tester.tap(ordersHelp);
     await tester.pumpAndSettle();
     expect(find.text('订单操作说明'), findsOneWidget);
-    expect(find.text('双击一笔未完成订单，可载入到“更改订单”区域。'), findsOneWidget);
-    expect(find.text('先点击订单列表，再按 Esc 撤销列表中最上方的未完成订单。'), findsOneWidget);
+    expect(find.text('订单操作'), findsOneWidget);
+    expect(find.text('双击未完成订单，可载入“更改订单”区域。'), findsOneWidget);
+    expect(find.text('点击订单列表后，按 Esc 撤销最上方的未完成订单。'), findsOneWidget);
     expect(find.text('按 Shift+Esc 撤销当日全部未完成订单。'), findsOneWidget);
     expect(find.text('撤单前会显示确认信息，确认后再提交。'), findsOneWidget);
+    expect(find.byTooltip('关闭'), findsOneWidget);
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
 
     await tester.tap(modifyOrderHelp);
     await tester.pumpAndSettle();
     expect(find.text('改单说明'), findsOneWidget);
-    expect(find.text('在订单列表中双击一笔未完成订单，将其载入此处。'), findsOneWidget);
+    expect(find.text('改单操作'), findsOneWidget);
+    expect(find.text('在订单列表双击未完成订单，将其载入此处。'), findsOneWidget);
     expect(find.text('调整限价或数量后，点击“更改订单”并确认。'), findsOneWidget);
     expect(find.text('新总数量需大于已成交股数。'), findsOneWidget);
+    expect(find.byTooltip('关闭'), findsOneWidget);
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
   });
@@ -1313,8 +1401,10 @@ void main() {
         of: find.byKey(const ValueKey('orders-table')),
         matching: find.text('详细'),
       ),
-      findsNWidgets(6),
+      findsOneWidget,
     );
+    expect(find.text('美股开盘期间才能提交开仓市价单'), findsOneWidget);
+    expect(find.byTooltip('美股开盘期间才能提交开仓市价单'), findsOneWidget);
     expect(find.textContaining('订单结果尚未确认'), findsNothing);
     expect(find.text('来源'), findsNothing);
     expect(find.text('TASTYTRADE'), findsNothing);
@@ -1371,6 +1461,57 @@ void main() {
       find.descendant(of: ordersTable, matching: find.text('0.0')),
       findsNothing,
     );
+  });
+
+  testWidgets('shows maximum price and quantity values in one line', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1192, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        orders: [
+          _order(
+            quantity: 99999,
+            filledQuantity: 99999,
+            price: 9999.99,
+            status: 'FILLED',
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final ordersTable = find.byKey(const ValueKey('orders-table'));
+    final price = find.descendant(
+      of: ordersTable,
+      matching: find.text('9999.99'),
+    );
+    final quantities = find.descendant(
+      of: ordersTable,
+      matching: find.text('99999'),
+    );
+    expect(price, findsOneWidget);
+    expect(quantities, findsNWidgets(2));
+    for (final text in [price, quantities.first, quantities.last]) {
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      final textPainter = TextPainter(
+        text: paragraph.text,
+        textDirection: paragraph.textDirection,
+        textScaler: paragraph.textScaler,
+      )..layout();
+      expect(textPainter.computeLineMetrics(), hasLength(1));
+      expect(
+        paragraph.size.width,
+        greaterThanOrEqualTo(textPainter.width),
+        reason:
+            '${paragraph.text.toPlainText()}: '
+            'available=${paragraph.size.width}, required=${textPainter.width}',
+      );
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('includes orders across timezone day boundaries', (tester) async {
@@ -1441,11 +1582,12 @@ void main() {
       AppColors.accent.withValues(alpha: 0.35),
     );
     expect(orderCountValue.style?.fontSize, 13);
-    expect(find.text('详细'), findsNWidgets(4));
+    expect(find.text('详细'), findsOneWidget);
     expect(find.text('MSFT'), findsOneWidget);
     expect(find.text('EDGE'), findsOneWidget);
     expect(find.text('OLD'), findsNothing);
-    expect(find.byTooltip(RegExp('美股开盘期间才能提交开仓市价单')), findsOneWidget);
+    expect(find.text('美股开盘期间才能提交开仓市价单'), findsOneWidget);
+    expect(find.byTooltip('美股开盘期间才能提交开仓市价单'), findsOneWidget);
     expect(find.text('MARKET_CLOSED_OPENING_MARKET_ORDER'), findsNothing);
     expect(find.text('拒绝原因暂不可用'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1799,8 +1941,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('等待确认'), findsOneWidget);
-      expect(find.text('等待订单确认结果'), findsNothing);
-      expect(find.byTooltip(RegExp('等待订单确认结果')), findsOneWidget);
+      expect(find.text('等待订单确认结果'), findsOneWidget);
+      expect(find.byTooltip('等待订单确认结果'), findsOneWidget);
       expect(find.text('结果未确认'), findsNothing);
       expect(find.textContaining('我已核对券商订单'), findsNothing);
       expect(find.byTooltip('订单确认中'), findsOneWidget);
@@ -1835,24 +1977,16 @@ void main() {
 
       expect(find.text('确认提交订单'), findsOneWidget);
       expect(adapter.requests, isEmpty);
-      final confirmationDetails = tester
-          .widget<SelectableText>(
-            find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(SelectableText),
-            ),
-          )
-          .data!;
-      expect(confirmationDetails, contains('股票：苹果公司（AAPL）'));
-      expect(confirmationDetails, contains('方向：买入'));
-      expect(confirmationDetails, contains('数量：2 股'));
-      expect(confirmationDetails, contains('类型：限价单'));
-      expect(confirmationDetails, contains('价格：100.25'));
-      expect(confirmationDetails, contains('有效期：盘中有效'));
-      expect(confirmationDetails, isNot(contains('Tastytrade')));
-      expect(confirmationDetails, isNot(contains('后端')));
+      expect(find.text('AAPL'), findsWidgets);
+      expect(find.text('苹果公司 · NASDAQ'), findsOneWidget);
+      expect(find.text('限价买入'), findsOneWidget);
+      expect(find.text('买入 (BUY)'), findsWidgets);
+      expect(find.text('100.25 USD'), findsOneWidget);
+      expect(find.text('盘中有效'), findsOneWidget);
+      expect(find.text(r'$200.50'), findsOneWidget);
+      expect(find.text('确认买入'), findsOneWidget);
 
-      await tester.tap(find.text('确认提交'));
+      await tester.tap(find.byKey(const ValueKey('confirm-order-submit')));
       await tester.pumpAndSettle();
 
       expect(adapter.requests, hasLength(1));
@@ -2352,6 +2486,12 @@ void main() {
 
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '市价买'))
+          .onPressed,
+      isNotNull,
+    );
     expect(find.text('已提交 1 笔平仓订单，最终成交状态尚待核对'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('close-all-positions-notice')),
@@ -2363,6 +2503,40 @@ void main() {
       find.byKey(const ValueKey('close-all-positions-notice')),
       findsNothing,
     );
+  });
+
+  testWidgets('keeps quick trading enabled when no positions can be closed', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final adapter = _TradingAdapter()..emptyCloseAllPreview = true;
+    final previewGate = Completer<void>();
+    adapter.closeAllPreviewGate = previewGate;
+
+    await tester.pumpWidget(_workspace(adapter, positions: const []));
+    await tester.pumpAndSettle();
+
+    final marketBuy = find.widgetWithText(FilledButton, '市价买');
+    expect(tester.widget<FilledButton>(marketBuy).onPressed, isNotNull);
+    await tester.tap(find.byKey(const ValueKey('close-all-positions-button')));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(marketBuy).onPressed, isNotNull);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.byKey(const ValueKey('close-all-positions-button')),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    previewGate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('当前账户没有可平仓持仓'), findsOneWidget);
+    expect(tester.widget<FilledButton>(marketBuy).onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -2448,6 +2622,7 @@ OrderResponse _order({
   String? createdAt,
   double quantity = 10,
   double? filledQuantity = 0,
+  double? price = 98,
   String status = 'PENDING',
 }) => OrderResponse(
   id: id,
@@ -2460,7 +2635,7 @@ OrderResponse _order({
   brokerName: 'TASTYTRADE',
   quantity: quantity,
   filledQuantity: filledQuantity,
-  price: 98,
+  price: price,
   status: status,
   createdAt: createdAt ?? DateTime.now().toIso8601String(),
 );
@@ -2622,6 +2797,8 @@ class _TradingAdapter implements HttpClientAdapter {
   bool failReplacements = false;
   bool currentAccountBound = true;
   bool unbindOnNextOrder = false;
+  bool emptyCloseAllPreview = false;
+  Completer<void>? closeAllPreviewGate;
   int accountStatusReads = 0;
 
   Map<String, dynamic> requestBody(int index) =>
@@ -2646,6 +2823,9 @@ class _TradingAdapter implements HttpClientAdapter {
     final gate = cancellationGate;
     if (options.method == 'DELETE' && gate != null) {
       await gate.future;
+    }
+    if (options.path == ApiConstants.closeAllPositionsPreview) {
+      await closeAllPreviewGate?.future;
     }
     if (options.path == ApiConstants.currentAccount) {
       accountStatusReads++;
@@ -2676,16 +2856,18 @@ class _TradingAdapter implements HttpClientAdapter {
       ApiConstants.closeAllPositionsPreview => {
         'clientOperationId': body['clientOperationId'],
         'snapshotFingerprint': List.filled(64, 'a').join(),
-        'orders': [
-          {
-            'symbol': 'AAPL',
-            'side': 'SELL',
-            'positionEffect': 'CLOSE',
-            'quantity': 10,
-            'orderType': 'MARKET',
-            'timeInForce': 'DAY',
-          },
-        ],
+        'orders': emptyCloseAllPreview
+            ? <Map<String, dynamic>>[]
+            : [
+                {
+                  'symbol': 'AAPL',
+                  'side': 'SELL',
+                  'positionEffect': 'CLOSE',
+                  'quantity': 10,
+                  'orderType': 'MARKET',
+                  'timeInForce': 'DAY',
+                },
+              ],
       },
       ApiConstants.closeAllPositions => {
         'clientOperationId': body['clientOperationId'],

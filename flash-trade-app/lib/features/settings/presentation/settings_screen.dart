@@ -7,17 +7,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_interceptor.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../auth/data/auth_repository.dart';
 import '../../auth/providers/auth_provider.dart';
 
-Future<void> showSettingsDialog(BuildContext context) {
+Future<void> showSettingsDialog(
+  BuildContext context, {
+  required Future<void> Function() onLogout,
+}) {
   return showDialog<void>(
     context: context,
-    builder: (_) => const SettingsDialog(),
+    builder: (_) => SettingsDialog(onLogout: onLogout),
   );
 }
 
 class SettingsDialog extends ConsumerStatefulWidget {
-  const SettingsDialog({super.key});
+  const SettingsDialog({super.key, required this.onLogout});
+
+  final Future<void> Function() onLogout;
 
   @override
   ConsumerState<SettingsDialog> createState() => _SettingsDialogState();
@@ -195,8 +201,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
 
     final l10n = AppLocalizations.of(context);
     final screenSize = MediaQuery.of(context).size;
-    final width = math.max(320.0, math.min(1000.0, screenSize.width - 32));
-    final height = math.max(280.0, math.min(720.0, screenSize.height - 32));
+    final width = math.max(320.0, math.min(1000.0, screenSize.width * 0.72));
+    final height = math.max(280.0, math.min(720.0, screenSize.height * 0.8));
     final isCompact = screenSize.width < 700;
 
     return Theme(
@@ -330,6 +336,57 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   }
 
   Widget _buildProfileForm(AppLocalizations l10n) {
+    return ref
+        .watch(currentProfileProvider)
+        .when(
+          loading: () => _profileLoading(l10n),
+          error: (_, _) => _profileLoadError(l10n),
+          data: (profile) => _profileForm(l10n, profile),
+        );
+  }
+
+  Widget _profileLoading(AppLocalizations l10n) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(strokeWidth: 2),
+          const SizedBox(height: 12),
+          Text(
+            l10n.settingsProfileLoading,
+            style: const TextStyle(color: AppColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _profileLoadError(AppLocalizations l10n) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            l10n.settingsProfileLoadFailed,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: () => ref.invalidate(currentProfileProvider),
+            style: OutlinedButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            child: Text(l10n.settingsProfileRetry),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _profileForm(AppLocalizations l10n, TraderProfile profile) {
     return Form(
       key: _profileFormKey,
       child: Column(
@@ -339,61 +396,234 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
             l10n.settingsDisplayNameTitle,
             style: Theme.of(context).textTheme.titleLarge,
           ),
-          const SizedBox(height: 20),
-          ref
-              .watch(currentProfileProvider)
-              .when(
-                loading: () => const SizedBox.shrink(),
-                error: (_, _) => const SizedBox.shrink(),
-                data: (_) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextFormField(
-                      controller: _displayNameController,
-                      maxLength: 50,
-                      enabled: !_isSavingProfile,
-                      decoration: InputDecoration(
-                        labelText: l10n.settingsDisplayName,
-                        prefixIcon: const Icon(Icons.person_outline),
-                        counterText: '',
-                      ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return l10n.settingsDisplayNameRequired;
-                        }
-                        if (value.trim().length > 50) {
-                          return l10n.settingsDisplayNameTooLong;
-                        }
-                        return null;
-                      },
-                      onChanged: (_) => _displayNameEdited = true,
-                    ),
-                    if (_profileErrorMessage != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        _profileErrorMessage!,
-                        style: const TextStyle(color: AppColors.loss),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: _isSavingProfile ? null : _saveDisplayName,
-                      style: FilledButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                      child: _isSavingProfile
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Text(l10n.settingsSaveDisplayName),
-                    ),
-                  ],
-                ),
+          const SizedBox(height: 5),
+          Text(
+            l10n.settingsProfileSubtitle,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 18),
+          _accountCard(profile, l10n),
+          const SizedBox(height: 18),
+          Text(
+            l10n.settingsDisplayName,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextFormField(
+            controller: _displayNameController,
+            maxLength: 50,
+            enabled: !_isSavingProfile,
+            decoration: InputDecoration(
+              labelText: l10n.settingsDisplayName,
+              prefixIcon: const Icon(Icons.person_outline),
+              counterText: '',
+            ),
+            validator: (value) {
+              if (value == null || value.trim().isEmpty) {
+                return l10n.settingsDisplayNameRequired;
+              }
+              if (value.trim().length > 50) {
+                return l10n.settingsDisplayNameTooLong;
+              }
+              return null;
+            },
+            onChanged: (_) => _displayNameEdited = true,
+          ),
+          if (_profileErrorMessage != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _profileErrorMessage!,
+              style: const TextStyle(color: AppColors.loss),
+            ),
+          ],
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: _isSavingProfile ? null : _saveDisplayName,
+            style: FilledButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
               ),
+            ),
+            child: _isSavingProfile
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(l10n.settingsSaveDisplayName),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Divider(height: 1, color: AppColors.border),
+          ),
+          Text(
+            l10n.settingsSessionTitle,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            l10n.settingsSessionDescription,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _sessionCard(l10n),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountCard(TraderProfile profile, AppLocalizations l10n) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.inputBackground,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.18),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.person_outline,
+              color: AppColors.accent,
+              size: 23,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  profile.username,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    l10n.settingsTraderAccount,
+                    style: const TextStyle(
+                      color: AppColors.accent,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${l10n.settingsAccountId}:',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 10,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  profile.userId,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 10,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sessionCard(AppLocalizations l10n) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.inputBackground,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.security_outlined,
+            color: AppColors.textSecondary,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.settingsCurrentSession,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  l10n.settingsSessionActive,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 10,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: widget.onLogout,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.loss,
+              side: const BorderSide(color: AppColors.loss),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            child: Text(l10n.settingsLogoutCurrentSession),
+          ),
         ],
       ),
     );

@@ -329,7 +329,7 @@ public class TastytradeBrokerClient implements BrokerClient {
     public OrderValidityWindow getOrderValidityWindow(String accountId) {
         BrokerMode mode = modeForAccount(accountId);
         if (mode == BrokerMode.MOCK) {
-            return OrderValidityWindow.DAY;
+            return marketHours.resolveCurrentWindowForOrder();
         }
 
         return getCurrentWindow(accountId, mode);

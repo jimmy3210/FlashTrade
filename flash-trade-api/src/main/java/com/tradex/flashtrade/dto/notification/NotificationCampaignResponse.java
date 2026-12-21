@@ -14,5 +14,7 @@ public record NotificationCampaignResponse(
         String zoneId,
         OffsetDateTime nextRunAt,
         boolean active,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+        OffsetDateTime lastDispatchedAt,
+        Long lastRecipientCount
 ) {}

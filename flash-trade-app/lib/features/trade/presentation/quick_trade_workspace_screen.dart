@@ -6,9 +6,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/read_retry.dart';
+import '../../../core/theme/app_button_styles.dart';
 import '../../orders/domain/models.dart';
 import '../../orders/providers/orders_provider.dart';
 import '../../portfolio/domain/models.dart';
@@ -53,6 +55,7 @@ class _QuickTradeWorkspaceScreenState
 
   String _selectedSymbol = '';
   String _orderFilter = 'ALL';
+  bool _isOrderFilterMenuOpen = false;
   String _watchlistFilter = '';
   OrderResponse? _editingOrder;
   final Map<String, String> _inlineNotices = {};
@@ -60,6 +63,7 @@ class _QuickTradeWorkspaceScreenState
   String _modifyOrderType = 'LIMIT';
   String _modifyTimeInForce = 'DAY';
   bool _isSubmitting = false;
+  bool _isClosingAllPositions = false;
   bool _isCancellingAllOrders = false;
   bool _buyLimitEdited = false;
   bool _sellLimitEdited = false;
@@ -386,84 +390,57 @@ class _QuickTradeWorkspaceScreenState
   );
 
   void _showOrderKeyboardShortcutHelp() {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('订单操作说明'),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('双击一笔未完成订单，可载入到“更改订单”区域。'),
-            SizedBox(height: 8),
-            Text('先点击订单列表，再按 Esc 撤销列表中最上方的未完成订单。'),
-            SizedBox(height: 8),
-            Text('按 Shift+Esc 撤销当日全部未完成订单。'),
-            SizedBox(height: 8),
-            Text('撤单前会显示确认信息，确认后再提交。'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('知道了'),
-          ),
+    _showTradingHelp('订单操作说明', [
+      _HelpSection(
+        title: '订单操作',
+        steps: [
+          '双击未完成订单，可载入“更改订单”区域。',
+          '点击订单列表后，按 Esc 撤销最上方的未完成订单。',
+          '按 Shift+Esc 撤销当日全部未完成订单。',
+          '撤单前会显示确认信息，确认后再提交。',
         ],
       ),
-    );
+    ]);
   }
 
   void _showQuickOrderKeyboardShortcutHelp() {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('快速下单说明'),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('输入股票代码和数量，选择市价或限价买入、卖出。'),
-            SizedBox(height: 8),
-            Text('限价单需要填写价格；编辑价格时可用方向键微调：'),
-            SizedBox(height: 8),
-            Text('↑ 增加 0.05，↓ 减少 0.05。'),
-            SizedBox(height: 8),
-            Text('← 减少 0.01，→ 增加 0.01。'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('知道了'),
-          ),
+    _showTradingHelp('快速下单说明', [
+      _HelpSection(
+        title: '基本操作',
+        steps: ['输入股票代码与数量。', '选择市价或限价订单类型。', '点击买入 / 卖出提交订单。'],
+      ),
+      _HelpSection(
+        title: '价格方向键快捷微调',
+        icon: Icons.keyboard_outlined,
+        description: '编辑限价时，使用键盘方向键快速微调价格',
+        shortcuts: const [
+          _HelpShortcut('↑', '增加 0.05'),
+          _HelpShortcut('↓', '减少 0.05'),
+          _HelpShortcut('←', '减少 0.01'),
+          _HelpShortcut('→', '增加 0.01'),
         ],
       ),
-    );
+    ]);
   }
 
   void _showModifyOrderHelp() {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('改单说明'),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('在订单列表中双击一笔未完成订单，将其载入此处。'),
-            SizedBox(height: 8),
-            Text('调整限价或数量后，点击“更改订单”并确认。'),
-            SizedBox(height: 8),
-            Text('新总数量需大于已成交股数。'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('知道了'),
-          ),
+    _showTradingHelp('改单说明', [
+      _HelpSection(
+        title: '改单操作',
+        steps: [
+          '在订单列表双击未完成订单，将其载入此处。',
+          '调整限价或数量后，点击“更改订单”并确认。',
+          '新总数量需大于已成交股数。',
         ],
       ),
+    ]);
+  }
+
+  void _showTradingHelp(String title, List<_HelpSection> sections) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) =>
+          _TradingHelpDialog(title: title, sections: sections),
     );
   }
 
@@ -487,15 +464,47 @@ class _QuickTradeWorkspaceScreenState
     return message is String && message.isNotEmpty ? message : fallback;
   }
 
-  String _selectedStockLabel() {
+  WatchlistItem? _selectedWatchlistItem() {
     final symbol = _selectedSymbol.toUpperCase();
-    for (final item in _watchlistState.valueOrNull ?? const <WatchlistItem>[]) {
-      if (item.symbol.toUpperCase() == symbol &&
-          item.companyName.trim().isNotEmpty) {
-        return '${item.companyName.trim()}（$symbol）';
-      }
-    }
-    return symbol;
+    return (_watchlistState.valueOrNull ?? const <WatchlistItem>[])
+        .where((item) => item.symbol.toUpperCase() == symbol)
+        .firstOrNull;
+  }
+
+  Future<bool> _confirmOrder({
+    required String side,
+    required int quantity,
+    required String orderType,
+    required double? price,
+    required OrderValidityWindow validityWindow,
+  }) async {
+    final item = _selectedWatchlistItem();
+    final symbol = _selectedSymbol.toUpperCase();
+    final quote = _quoteFor(symbol);
+    final referencePrice =
+        price ??
+        (side == 'BUY'
+            ? quote?.askPrice ?? quote?.lastPrice
+            : quote?.bidPrice ?? quote?.lastPrice);
+    final estimatedAmount = referencePrice == null
+        ? null
+        : referencePrice * quantity;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => _OrderConfirmationDialog(
+            symbol: symbol,
+            companyName: item?.companyName.trim() ?? '',
+            exchange: item?.exchange.trim() ?? '',
+            side: side,
+            quantity: quantity,
+            orderType: orderType,
+            price: price,
+            validity: validityWindow.label,
+            referencePrice: referencePrice,
+            estimatedAmount: estimatedAmount,
+          ),
+        ) ??
+        false;
   }
 
   Future<bool> _confirmAction({
@@ -555,9 +564,6 @@ class _QuickTradeWorkspaceScreenState
       return;
     }
 
-    final sideLabel = side == 'BUY' ? '买入' : '卖出';
-    final orderTypeLabel = orderType == 'MARKET' ? '市价单' : '限价单';
-    final priceLabel = price == null ? '市价' : price.toStringAsFixed(2);
     setState(() => _isSubmitting = true);
     try {
       final OrderValidityWindow validityWindow;
@@ -577,16 +583,12 @@ class _QuickTradeWorkspaceScreenState
         return;
       }
 
-      final confirmed = await _confirmAction(
-        title: '确认提交订单',
-        details:
-            '股票：${_selectedStockLabel()}\n'
-            '方向：$sideLabel\n'
-            '数量：$quantity 股\n'
-            '类型：$orderTypeLabel\n'
-            '价格：$priceLabel\n'
-            '有效期：${validityWindow.label}',
-        actionLabel: '确认提交',
+      final confirmed = await _confirmOrder(
+        side: side,
+        quantity: quantity,
+        orderType: orderType,
+        price: price,
+        validityWindow: validityWindow,
       );
       if (!confirmed || !mounted) return;
 
@@ -929,6 +931,7 @@ class _QuickTradeWorkspaceScreenState
 
   Future<void> _closeAllPositions() async {
     if (_isSubmitting ||
+        _isClosingAllPositions ||
         !_ensureTradingAccount(showNotice: _showPositionsNotice)) {
       return;
     }
@@ -936,7 +939,8 @@ class _QuickTradeWorkspaceScreenState
       16,
       (_) => _secureRandom.nextInt(256),
     ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-    setState(() => _isSubmitting = true);
+    setState(() => _isClosingAllPositions = true);
+    var isSubmittingClose = false;
     try {
       final repository = ref.read(tradeRepositoryProvider);
       final preview = await repository.previewCloseAllPositions(
@@ -960,6 +964,12 @@ class _QuickTradeWorkspaceScreenState
       );
       if (!confirmed || !mounted) return;
 
+      if (_isSubmitting) {
+        _showPositionsNotice('其他交易仍在处理中，请稍后重新预览平仓');
+        return;
+      }
+      setState(() => _isSubmitting = true);
+      isSubmittingClose = true;
       final execution = await repository.executeCloseAllPositions(
         clientOperationId: preview.clientOperationId,
         snapshotFingerprint: preview.snapshotFingerprint,
@@ -1010,7 +1020,12 @@ class _QuickTradeWorkspaceScreenState
       if (!mounted) return;
       _showPositionsNotice('平仓响应无法核对：${exception.message}');
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted) {
+        setState(() {
+          _isClosingAllPositions = false;
+          if (isSubmittingClose) _isSubmitting = false;
+        });
+      }
     }
   }
 
@@ -1238,8 +1253,8 @@ class _QuickTradeWorkspaceScreenState
 
   Widget _watchlistPanel() => LayoutBuilder(
     builder: (context, constraints) {
-      final searchWidth = (constraints.maxWidth - 66)
-          .clamp(80.0, 158.0)
+      final searchWidth = (constraints.maxWidth - 80)
+          .clamp(80.0, 144.0)
           .toDouble();
       return _TradePanel(
         title: '自选股',
@@ -1342,7 +1357,11 @@ class _QuickTradeWorkspaceScreenState
             const SizedBox(width: 8),
             FilledButton.icon(
               key: const ValueKey('close-all-positions-button'),
-              onPressed: _isSubmitting || !accountBound || !hasPositionSnapshot
+              onPressed:
+                  _isSubmitting ||
+                      _isClosingAllPositions ||
+                      !accountBound ||
+                      !hasPositionSnapshot
                   ? null
                   : _closeAllPositions,
               icon: const Icon(Icons.warning_amber_rounded, size: 16),
@@ -1358,7 +1377,7 @@ class _QuickTradeWorkspaceScreenState
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(5),
                 ),
-              ),
+              ).copyWith(overlayColor: appButtonInteractionOverlay),
             ),
           ],
         ),
@@ -1799,6 +1818,8 @@ class _QuickTradeWorkspaceScreenState
       dataRowHeight: 34,
       horizontalMargin: 6,
       columnSpacing: 8,
+      smRatio: 0.5,
+      lmRatio: 2.0,
       dividerThickness: 0.5,
       border: const TableBorder(
         horizontalInside: BorderSide(color: AppColors.border, width: 0.5),
@@ -1816,11 +1837,11 @@ class _QuickTradeWorkspaceScreenState
       columns: const [
         DataColumn2(label: Text('操作'), fixedWidth: 74),
         DataColumn2(label: Text('代码'), size: ColumnSize.S),
-        DataColumn2(label: Text('价格'), numeric: true, size: ColumnSize.S),
-        DataColumn2(label: Text('数量'), numeric: true, size: ColumnSize.S),
-        DataColumn2(label: Text('已成交'), numeric: true, size: ColumnSize.S),
+        DataColumn2(label: Text('价格'), numeric: true, fixedWidth: 92),
+        DataColumn2(label: Text('数量'), numeric: true, fixedWidth: 76),
+        DataColumn2(label: Text('已成交'), numeric: true, fixedWidth: 76),
         DataColumn2(label: Text('方向'), size: ColumnSize.S),
-        DataColumn2(label: Text('状态'), size: ColumnSize.M),
+        DataColumn2(label: Text('状态'), fixedWidth: 70),
         DataColumn2(label: Text('详细'), size: ColumnSize.L),
       ],
       rows: orders.asMap().entries.map((entry) {
@@ -1947,19 +1968,23 @@ class _QuickTradeWorkspaceScreenState
 
   Widget _orderFailureReason(OrderResponse order) {
     final isUnconfirmed = order.status == 'UNKNOWN';
-    final reason = isUnconfirmed
+    final text = isUnconfirmed
         ? '等待订单确认结果'
         : order.failureReasonDetail?.trim() ?? '';
-    final message = [
-      if (reason.isNotEmpty) reason,
-      '委托数量：${_formatQuantity(order.quantity)}',
-      '已成交：${order.filledQuantity == null ? '—' : _formatQuantity(order.filledQuantity!)}',
-    ].join('\n');
+    if (text.isEmpty) return const SizedBox.shrink();
     return Tooltip(
-      message: message,
-      child: Text(
-        '详细',
-        style: const TextStyle(color: AppColors.accent, fontSize: 11),
+      message: text,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 240),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: isUnconfirmed ? AppColors.warning : AppColors.loss,
+            fontSize: 12,
+          ),
+        ),
       ),
     );
   }
@@ -1992,34 +2017,96 @@ class _QuickTradeWorkspaceScreenState
           color: AppColors.border,
         ),
         const SizedBox(width: 20),
-        DropdownButtonHideUnderline(
-          child: DropdownButton<String>(
+        MenuAnchor(
+          onOpen: () => setState(() => _isOrderFilterMenuOpen = true),
+          onClose: () {
+            if (_isOrderFilterMenuOpen) {
+              setState(() => _isOrderFilterMenuOpen = false);
+            }
+          },
+          style: MenuStyle(
+            backgroundColor: const WidgetStatePropertyAll(AppColors.cardBg),
+            elevation: const WidgetStatePropertyAll(8),
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(vertical: 4),
+            ),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+            ),
+          ),
+          menuChildren: [
+            for (final (value, label) in const [
+              ('OPEN', '未完成/失败'),
+              ('ALL', '全部'),
+              ('FILLED', '已成交'),
+              ('REJECTED', '失败'),
+              ('CANCELLED', '已撤销'),
+              ('UNKNOWN', '等待确认'),
+            ])
+              MenuItemButton(
+                key: ValueKey('order-filter-option-$value'),
+                onPressed: hasOrderSnapshot
+                    ? () {
+                        setState(() {
+                          _orderFilter = value;
+                          _isOrderFilterMenuOpen = false;
+                        });
+                      }
+                    : null,
+                style: ButtonStyle(
+                  minimumSize: const WidgetStatePropertyAll(Size(148, 48)),
+                  backgroundColor: WidgetStateProperty.resolveWith((states) {
+                    if (_orderFilter == value) {
+                      return AppColors.accent.withValues(alpha: 0.12);
+                    }
+                    return null;
+                  }),
+                ),
+                trailingIcon: _orderFilter == value
+                    ? const Icon(Icons.check, size: 16, color: AppColors.accent)
+                    : null,
+                child: Text(label),
+              ),
+          ],
+          builder: (context, controller, child) => TextButton(
             key: const ValueKey('order-filter-dropdown'),
-            value: _orderFilter,
-            dropdownColor: AppColors.cardBg,
-            focusColor: AppColors.secondaryBg,
-            icon: const Icon(Icons.keyboard_arrow_down_rounded),
-            iconEnabledColor: AppColors.textSecondary,
-            iconSize: 16,
-            isDense: true,
-            itemHeight: 48,
-            menuMaxHeight: 220,
-            elevation: 8,
-            borderRadius: BorderRadius.circular(5),
-            style: const TextStyle(color: AppColors.textPrimary, fontSize: 12),
-            items: const [
-              DropdownMenuItem(value: 'OPEN', child: Text('未完成/失败')),
-              DropdownMenuItem(value: 'ALL', child: Text('全部')),
-              DropdownMenuItem(value: 'FILLED', child: Text('已成交')),
-              DropdownMenuItem(value: 'REJECTED', child: Text('失败')),
-              DropdownMenuItem(value: 'CANCELLED', child: Text('已撤销')),
-              DropdownMenuItem(value: 'UNKNOWN', child: Text('等待确认')),
-            ],
-            onChanged: hasOrderSnapshot
-                ? (value) {
-                    if (value != null) setState(() => _orderFilter = value);
-                  }
+            onPressed: hasOrderSnapshot
+                ? () =>
+                      controller.isOpen ? controller.close() : controller.open()
                 : null,
+            style: TextButton.styleFrom(
+              foregroundColor: _isOrderFilterMenuOpen
+                  ? AppColors.accent
+                  : AppColors.textPrimary,
+              backgroundColor: _isOrderFilterMenuOpen
+                  ? AppColors.accent.withValues(alpha: 0.12)
+                  : Colors.transparent,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(88, 34),
+            ).copyWith(overlayColor: appButtonInteractionOverlay),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(switch (_orderFilter) {
+                  'OPEN' => '未完成/失败',
+                  'FILLED' => '已成交',
+                  'REJECTED' => '失败',
+                  'CANCELLED' => '已撤销',
+                  'UNKNOWN' => '等待确认',
+                  _ => '全部',
+                }),
+                const SizedBox(width: 8),
+                AnimatedRotation(
+                  turns: _isOrderFilterMenuOpen ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 150),
+                  child: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         Tooltip(
@@ -2045,7 +2132,7 @@ class _QuickTradeWorkspaceScreenState
               foregroundColor: AppColors.loss,
               padding: const EdgeInsets.symmetric(horizontal: 8),
               minimumSize: const Size(0, 36),
-            ),
+            ).copyWith(overlayColor: appButtonInteractionOverlay),
           ),
         ),
       ],
@@ -2208,7 +2295,7 @@ class _QuickTradeWorkspaceScreenState
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(4),
                     ),
-                  ),
+                  ).copyWith(overlayColor: appButtonInteractionOverlay),
                   child: const Text('更改订单'),
                 ),
               ),
@@ -2228,7 +2315,7 @@ class _QuickTradeWorkspaceScreenState
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(4),
                     ),
-                  ),
+                  ).copyWith(overlayColor: appButtonInteractionOverlay),
                   child: const Text('取消'),
                 ),
               ),
@@ -2448,7 +2535,7 @@ class _QuickTradeWorkspaceScreenState
           foregroundColor: AppColors.textPrimary,
           padding: const EdgeInsets.symmetric(horizontal: 6),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-        ),
+        ).copyWith(overlayColor: appButtonInteractionOverlay),
         child: Text(
           actionLabel,
           maxLines: 1,
@@ -2892,6 +2979,605 @@ class _QuickTradeWorkspaceScreenState
     child: const Text(
       '已成',
       style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
+    ),
+  );
+}
+
+class _HelpSection {
+  const _HelpSection({
+    required this.title,
+    this.icon,
+    this.description,
+    this.steps = const [],
+    this.shortcuts = const [],
+  });
+
+  final String title;
+  final IconData? icon;
+  final String? description;
+  final List<String> steps;
+  final List<_HelpShortcut> shortcuts;
+}
+
+class _HelpShortcut {
+  const _HelpShortcut(this.keyLabel, this.description);
+
+  final String keyLabel;
+  final String description;
+}
+
+class _TradingHelpDialog extends StatelessWidget {
+  const _TradingHelpDialog({required this.title, required this.sections});
+
+  static const _background = Color(0xFF141A24);
+  static const _border = Color(0xFF293747);
+  static const _sectionBackground = Color(0xFF1B2431);
+
+  final String title;
+  final List<_HelpSection> sections;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: _background,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(6),
+        side: const BorderSide(color: _border),
+      ),
+      child: SizedBox(
+        width: 380,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.help, color: AppColors.accent, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close, size: 18),
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                      color: AppColors.textSecondary,
+                    ),
+                  ],
+                ),
+                const Divider(height: 10, color: _border),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: sections
+                          .map((section) => _buildSection(section))
+                          .toList(),
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: AppColors.accent,
+                      minimumSize: const Size(64, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    child: const Text('知道了', style: TextStyle(fontSize: 13)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSection(_HelpSection section) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (section.icon case final icon?) ...[
+                Icon(icon, size: 15, color: AppColors.textSecondary),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                section.title,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          if (section.description case final description?) ...[
+            const SizedBox(height: 5),
+            Text(
+              description,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+          ],
+          if (section.steps.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: _sectionBackground,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: _border, width: 0.7),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 9,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var index = 0; index < section.steps.length; index++)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          bottom: index == section.steps.length - 1 ? 0 : 6,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 16,
+                              child: Text(
+                                '${index + 1}.',
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                section.steps[index],
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (section.shortcuts.isNotEmpty) ...[
+            const SizedBox(height: 9),
+            for (var index = 0; index < section.shortcuts.length; index += 2)
+              Padding(
+                padding: EdgeInsets.only(
+                  bottom: index + 2 < section.shortcuts.length ? 7 : 0,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: _buildShortcut(section.shortcuts[index])),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: index + 1 < section.shortcuts.length
+                          ? _buildShortcut(section.shortcuts[index + 1])
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildShortcut(_HelpShortcut shortcut) => Row(
+    children: [
+      Container(
+        width: 23,
+        height: 23,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: _sectionBackground,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: _border),
+        ),
+        child: Text(
+          shortcut.keyLabel,
+          style: const TextStyle(color: AppColors.textPrimary, fontSize: 12),
+        ),
+      ),
+      const SizedBox(width: 5),
+      Expanded(
+        child: Text(
+          shortcut.description,
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+        ),
+      ),
+    ],
+  );
+}
+
+class _OrderConfirmationDialog extends StatelessWidget {
+  const _OrderConfirmationDialog({
+    required this.symbol,
+    required this.companyName,
+    required this.exchange,
+    required this.side,
+    required this.quantity,
+    required this.orderType,
+    required this.price,
+    required this.validity,
+    required this.referencePrice,
+    required this.estimatedAmount,
+  });
+
+  final String symbol;
+  final String companyName;
+  final String exchange;
+  final String side;
+  final int quantity;
+  final String orderType;
+  final double? price;
+  final String validity;
+  final double? referencePrice;
+  final double? estimatedAmount;
+
+  bool get _isBuy => side == 'BUY';
+  Color get _sideColor => _isBuy ? AppColors.gain : AppColors.loss;
+  String get _sideLabel => _isBuy ? '买入' : '卖出';
+  String get _orderTypeLabel => orderType == 'MARKET' ? '市价单' : '限价单';
+  String get _actionLabel => _isBuy ? '确认买入' : '确认卖出';
+
+  @override
+  Widget build(BuildContext context) {
+    final stockLabel = [
+      if (companyName.isNotEmpty) companyName,
+      '($symbol)',
+    ].join(' ');
+    final subtitle = [
+      if (companyName.isNotEmpty) companyName,
+      if (exchange.isNotEmpty) exchange,
+    ].join(' · ');
+    final estimateFormatter = NumberFormat.currency(
+      symbol: '\$',
+      decimalDigits: 2,
+    );
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF111A27),
+            border: Border.all(color: const Color(0xFF26384B)),
+            borderRadius: BorderRadius.circular(7),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66000000),
+                blurRadius: 28,
+                offset: Offset(0, 12),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(7),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(height: 3, color: _sideColor),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '确认提交订单',
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            _sideBadge(
+                              '${_orderTypeLabel.replaceFirst('单', '')}$_sideLabel',
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              tooltip: '关闭',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => Navigator.pop(context, false),
+                              icon: const Icon(Icons.close, size: 18),
+                              color: AppColors.textSecondary,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 28,
+                                height: 28,
+                              ),
+                              padding: EdgeInsets.zero,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(11),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF172333),
+                            border: Border.all(color: const Color(0xFF26384B)),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      symbol,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      subtitle.isEmpty ? symbol : subtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _sideBadge('$_sideLabel ($side)'),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(11, 8, 11, 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF151F2C),
+                            border: Border.all(color: const Color(0xFF26384B)),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Column(
+                            children: [
+                              _detailRow('股票', stockLabel),
+                              if (exchange.isNotEmpty)
+                                _detailRow('交易所', exchange),
+                              _detailRow('方向', '$_sideLabel ($side)'),
+                              _detailRow('数量', '$quantity 股'),
+                              _detailRow('订单类型', _orderTypeLabel),
+                              _detailRow(
+                                '价格',
+                                price == null
+                                    ? '市价'
+                                    : '${price!.toStringAsFixed(2)} USD',
+                              ),
+                              _detailRow('有效期', validity),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 7),
+                                child: Divider(
+                                  height: 1,
+                                  color: Color(0xFF293747),
+                                ),
+                              ),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          orderType == 'MARKET'
+                                              ? '参考金额'
+                                              : '预估金额',
+                                          style: const TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                        if (orderType == 'MARKET')
+                                          const Padding(
+                                            padding: EdgeInsets.only(top: 3),
+                                            child: Text(
+                                              '市价单以实际成交价为准',
+                                              style: TextStyle(
+                                                color: AppColors.textSecondary,
+                                                fontSize: 9,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        estimatedAmount == null
+                                            ? '—'
+                                            : estimateFormatter.format(
+                                                estimatedAmount,
+                                              ),
+                                        style: const TextStyle(
+                                          color: AppColors.textPrimary,
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                      if (referencePrice != null)
+                                        Text(
+                                          '($quantity × ${referencePrice!.toStringAsFixed(2)} USD)',
+                                          style: const TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 9,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.textSecondary,
+                            side: const BorderSide(color: Color(0xFF293747)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            minimumSize: const Size.fromHeight(34),
+                          ).copyWith(overlayColor: appButtonInteractionOverlay),
+                          child: const Text('返回'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          key: const ValueKey('confirm-order-submit'),
+                          onPressed: () => Navigator.pop(context, true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _sideColor,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            minimumSize: const Size.fromHeight(34),
+                          ).copyWith(overlayColor: appButtonInteractionOverlay),
+                          child: Text(_actionLabel),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sideBadge(String label) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+    decoration: BoxDecoration(
+      color: _sideColor.withValues(alpha: 0.13),
+      borderRadius: BorderRadius.circular(3),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 5,
+          height: 5,
+          decoration: BoxDecoration(color: _sideColor, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            color: _sideColor,
+            fontSize: 10,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _detailRow(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 66,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: const TextStyle(color: AppColors.textPrimary, fontSize: 11),
+          ),
+        ),
+      ],
     ),
   );
 }

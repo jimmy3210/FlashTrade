@@ -40,8 +40,12 @@ public class UsEquityMarketHoursService {
             throw new IllegalArgumentException("A Tastytrade equities session is required");
         }
 
-        List<TastytradeCurrentEquitiesSession.Session> sessions = sessions(session);
         ZonedDateTime easternTime = clock.instant().atZone(MARKET_ZONE);
+        if (isOutsideWeeklySessions(easternTime)) {
+            return OrderValidityWindow.UNAVAILABLE;
+        }
+
+        List<TastytradeCurrentEquitiesSession.Session> sessions = sessions(session);
         LocalTime time = easternTime.toLocalTime();
         LocalDate tradingDate = easternTime.toLocalDate();
         OrderValidityWindow window = windowAt(time);
@@ -93,7 +97,18 @@ public class UsEquityMarketHoursService {
     }
 
     public OrderValidityWindow resolveCurrentWindowForOrder() {
-        return windowAt(clock.instant().atZone(MARKET_ZONE).toLocalTime());
+        ZonedDateTime easternTime = clock.instant().atZone(MARKET_ZONE);
+        return isOutsideWeeklySessions(easternTime)
+                ? OrderValidityWindow.UNAVAILABLE
+                : windowAt(easternTime.toLocalTime());
+    }
+
+    private boolean isOutsideWeeklySessions(ZonedDateTime easternTime) {
+        DayOfWeek day = easternTime.getDayOfWeek();
+        LocalTime time = easternTime.toLocalTime();
+        return day == DayOfWeek.SATURDAY
+                || (day == DayOfWeek.SUNDAY && time.isBefore(OVERNIGHT_START))
+                || (day == DayOfWeek.FRIDAY && !time.isBefore(OVERNIGHT_START));
     }
 
     private OrderValidityWindow windowAt(LocalTime time) {

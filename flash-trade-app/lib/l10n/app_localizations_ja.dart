@@ -189,6 +189,36 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsProfileLoadFailed => 'プロフィールを読み込めません。接続を確認して再試行してください。';
 
   @override
+  String get settingsProfileSubtitle => 'アカウント情報とセッションの安全性を管理します';
+
+  @override
+  String get settingsAccountId => 'アカウント ID';
+
+  @override
+  String get settingsTraderAccount => '取引アカウント';
+
+  @override
+  String get settingsSessionTitle => 'セッションとセキュリティ';
+
+  @override
+  String get settingsSessionDescription => '現在のセッションを確認するか、サインアウトします。';
+
+  @override
+  String get settingsCurrentSession => '現在のセッション';
+
+  @override
+  String get settingsSessionActive => 'ログイン中';
+
+  @override
+  String get settingsLogoutCurrentSession => 'サインアウト';
+
+  @override
+  String get settingsProfileLoading => 'アカウント情報を読み込み中…';
+
+  @override
+  String get settingsProfileRetry => '再試行';
+
+  @override
   String get notificationsTitle => '通知';
 
   @override
@@ -243,13 +273,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get portfolioEmpty => 'ポジションがありません';
 
   @override
-  String get performanceTitle => '実績照会';
+  String get performanceTitle => '実績一覧';
 
   @override
   String get performanceMonth => '月';
-
-  @override
-  String get performanceDate => '日付';
 
   @override
   String get performanceTotalPnl => '損益合計';
@@ -261,13 +288,52 @@ class AppLocalizationsJa extends AppLocalizations {
   String get performanceMarketValue => '口座時価評価額';
 
   @override
-  String get performanceEmpty => '選択した月の実績データはありません。';
+  String get performanceEmpty => '過去3か月の実績データはありません。';
 
   @override
   String get performanceLoadFailed => '実績データを読み込めません。後でもう一度お試しください。';
 
   @override
   String get performanceRefresh => '実績を更新';
+
+  @override
+  String get performanceRecentThreeMonths => '直近3か月';
+
+  @override
+  String get performancePeriod => '集計期間';
+
+  @override
+  String get performanceLatestTotalPnl => '最新の総損益';
+
+  @override
+  String get performanceLatestRealizedPnl => '最新の実現損益';
+
+  @override
+  String get performanceMonthlyTrend => '月末総損益の推移';
+
+  @override
+  String get performanceSnapshotDays => 'スナップショット日数';
+
+  @override
+  String get performanceMonthEndPnl => '期末総損益';
+
+  @override
+  String get performanceMonthEndRealizedPnl => '期末実現損益';
+
+  @override
+  String get performanceCopyReport => 'レポートをコピー';
+
+  @override
+  String get performanceReportCopied => '実績データをコピーしました。表計算アプリに貼り付けてください。';
+
+  @override
+  String get performanceCopyRecentData => '直近3か月のデータをコピー';
+
+  @override
+  String get performanceLatestSnapshot => '最新スナップショット';
+
+  @override
+  String get performanceSnapshotMetricsNote => '月次の値は各月の最終口座スナップショットです。';
 
   @override
   String get tradeTitle => '発注';
@@ -543,6 +609,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get desktopMarketClosed => '休場';
+
+  @override
+  String get desktopMarketUnknown => '不明';
 
   @override
   String get desktopAccountNotBound => '未接続';

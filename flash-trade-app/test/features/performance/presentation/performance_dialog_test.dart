@@ -2,6 +2,7 @@ import 'package:flash_trade_app/features/performance/domain/models.dart';
 import 'package:flash_trade_app/features/performance/presentation/performance_dialog.dart';
 import 'package:flash_trade_app/features/performance/providers/performance_provider.dart';
 import 'package:flash_trade_app/l10n/app_localizations.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,61 +10,33 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('defaults to this month and exposes only three months', (
+  testWidgets('shows a three-month snapshot overview and trend', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(824, 473));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final now = DateTime.now();
-    final report = PerformanceReport(
-      from: DateTime(now.year, now.month),
-      to: DateTime(now.year, now.month, now.day),
-      dailySnapshots: [
-        DailyPnlSnapshot(
-          snapshotDate: DateTime(now.year, now.month, 1),
-          totalPnl: 1234.5,
-          totalRealizedPnl: 700,
-          totalMarketValue: 12000,
-        ),
-      ],
-    );
-
-    await tester.pumpWidget(_createApp(report));
+    await tester.pumpWidget(_createApp(now));
     await tester.pumpAndSettle();
 
-    final monthPicker = tester.widget<DropdownButton<int>>(
-      find.byType(DropdownButton<int>),
-    );
-    expect(monthPicker.value, 0);
-    expect(monthPicker.items, hasLength(3));
-    expect(find.text('业绩查询'), findsOneWidget);
-    expect(find.text('+1,234.50'), findsOneWidget);
+    expect(find.text('业绩一览'), findsOneWidget);
+    expect(find.textContaining('最近3个月'), findsWidgets);
+    expect(find.text('+1,234.50'), findsWidgets);
+    expect(find.text('月末总盈亏走势'), findsOneWidget);
+    expect(find.text('快照天数'), findsOneWidget);
+    expect(find.byType(BarChart), findsOneWidget);
+    expect(find.byType(DropdownButton<int>), findsNothing);
   });
 
-  testWidgets('shows only the report title when the selected month is empty', (
+  testWidgets('shows an explicit empty state when all months are empty', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _createApp(
-        PerformanceReport(
-          from: DateTime(2026, 12, 1),
-          to: DateTime(2026, 12, 1),
-          dailySnapshots: const [],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('业绩查询'), findsOneWidget);
-    expect(find.text('所选月份暂无业绩数据。'), findsNothing);
-    expect(find.text('日期'), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-  });
-
-  testWidgets('shows only the report title when loading fails', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           performanceRangeProvider.overrideWith(
-            (ref, month) async => throw StateError('internal query details'),
+            (ref, monthsAgo) async =>
+                _report(DateTime.now(), monthsAgo, snapshots: const []),
           ),
         ],
         child: const MaterialApp(
@@ -76,17 +49,41 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('业绩查询'), findsOneWidget);
-    expect(find.text('业绩数据加载失败，请稍后重试。'), findsNothing);
+    expect(find.text('最近三个月暂无业绩数据。'), findsOneWidget);
+    expect(find.byType(BarChart), findsNothing);
+  });
+
+  testWidgets('shows a safe error state with a retry action', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          performanceRangeProvider.overrideWith(
+            (ref, monthsAgo) async =>
+                throw StateError('internal query details'),
+          ),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: Locale('zh'),
+          home: PerformanceDialog(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('业绩数据加载失败，请稍后重试。'), findsOneWidget);
     expect(find.textContaining('internal query details'), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('刷新业绩'), findsOneWidget);
   });
 }
 
-Widget _createApp(PerformanceReport report) {
+Widget _createApp(DateTime now) {
   return ProviderScope(
     overrides: [
-      performanceRangeProvider.overrideWith((ref, month) async => report),
+      performanceRangeProvider.overrideWith(
+        (ref, monthsAgo) async => _report(now, monthsAgo),
+      ),
     ],
     child: const MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -94,5 +91,27 @@ Widget _createApp(PerformanceReport report) {
       locale: Locale('zh'),
       home: PerformanceDialog(),
     ),
+  );
+}
+
+PerformanceReport _report(
+  DateTime now,
+  int monthsAgo, {
+  List<DailyPnlSnapshot>? snapshots,
+}) {
+  final month = DateTime(now.year, now.month - monthsAgo);
+  return PerformanceReport(
+    from: month,
+    to: DateTime(month.year, month.month + 1, 0),
+    dailySnapshots:
+        snapshots ??
+        [
+          DailyPnlSnapshot(
+            snapshotDate: DateTime(month.year, month.month, 20),
+            totalPnl: monthsAgo == 0 ? 1234.5 : -500.0 * monthsAgo,
+            totalRealizedPnl: monthsAgo == 0 ? 700 : 200.0 * monthsAgo,
+            totalMarketValue: monthsAgo == 0 ? 12000 : 9000.0 * monthsAgo,
+          ),
+        ],
   );
 }

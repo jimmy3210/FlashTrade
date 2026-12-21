@@ -184,6 +184,36 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsProfileLoadFailed => '无法加载用户资料，请检查网络后重试。';
 
   @override
+  String get settingsProfileSubtitle => '管理您的账户基础信息与会话安全';
+
+  @override
+  String get settingsAccountId => '账户 ID';
+
+  @override
+  String get settingsTraderAccount => '交易账户';
+
+  @override
+  String get settingsSessionTitle => '会话与安全';
+
+  @override
+  String get settingsSessionDescription => '查看当前会话状态，或退出当前登录。';
+
+  @override
+  String get settingsCurrentSession => '当前会话';
+
+  @override
+  String get settingsSessionActive => '已登录';
+
+  @override
+  String get settingsLogoutCurrentSession => '退出登录';
+
+  @override
+  String get settingsProfileLoading => '正在加载用户信息…';
+
+  @override
+  String get settingsProfileRetry => '重试';
+
+  @override
   String get notificationsTitle => '消息通知';
 
   @override
@@ -238,13 +268,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get portfolioEmpty => '暂无持仓';
 
   @override
-  String get performanceTitle => '业绩查询';
+  String get performanceTitle => '业绩一览';
 
   @override
   String get performanceMonth => '月份';
-
-  @override
-  String get performanceDate => '日期';
 
   @override
   String get performanceTotalPnl => '总盈亏';
@@ -256,13 +283,52 @@ class AppLocalizationsZh extends AppLocalizations {
   String get performanceMarketValue => '账户市值';
 
   @override
-  String get performanceEmpty => '所选月份暂无业绩数据。';
+  String get performanceEmpty => '最近三个月暂无业绩数据。';
 
   @override
   String get performanceLoadFailed => '业绩数据加载失败，请稍后重试。';
 
   @override
   String get performanceRefresh => '刷新业绩';
+
+  @override
+  String get performanceRecentThreeMonths => '最近3个月';
+
+  @override
+  String get performancePeriod => '统计时间';
+
+  @override
+  String get performanceLatestTotalPnl => '最新总盈亏';
+
+  @override
+  String get performanceLatestRealizedPnl => '最新已实现盈亏';
+
+  @override
+  String get performanceMonthlyTrend => '月末总盈亏走势';
+
+  @override
+  String get performanceSnapshotDays => '快照天数';
+
+  @override
+  String get performanceMonthEndPnl => '期末总盈亏';
+
+  @override
+  String get performanceMonthEndRealizedPnl => '期末已实现盈亏';
+
+  @override
+  String get performanceCopyReport => '复制报告';
+
+  @override
+  String get performanceReportCopied => '业绩数据已复制，可粘贴到表格应用。';
+
+  @override
+  String get performanceCopyRecentData => '复制最近3个月数据';
+
+  @override
+  String get performanceLatestSnapshot => '最新快照';
+
+  @override
+  String get performanceSnapshotMetricsNote => '月度数据展示各月最后一条账户快照。';
 
   @override
   String get tradeTitle => '下单';
@@ -537,6 +603,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get desktopMarketClosed => '休市';
+
+  @override
+  String get desktopMarketUnknown => '未知';
 
   @override
   String get desktopAccountNotBound => '未绑定';
@@ -866,6 +935,36 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get settingsProfileLoadFailed => '無法載入使用者資料，請檢查網路後重試。';
 
   @override
+  String get settingsProfileSubtitle => '管理您的帳戶基本資訊與工作階段安全';
+
+  @override
+  String get settingsAccountId => '帳戶 ID';
+
+  @override
+  String get settingsTraderAccount => '交易帳戶';
+
+  @override
+  String get settingsSessionTitle => '工作階段與安全';
+
+  @override
+  String get settingsSessionDescription => '查看目前工作階段狀態，或登出目前帳戶。';
+
+  @override
+  String get settingsCurrentSession => '目前工作階段';
+
+  @override
+  String get settingsSessionActive => '已登入';
+
+  @override
+  String get settingsLogoutCurrentSession => '登出';
+
+  @override
+  String get settingsProfileLoading => '正在載入帳戶資訊…';
+
+  @override
+  String get settingsProfileRetry => '重試';
+
+  @override
   String get notificationsTitle => '訊息通知';
 
   @override
@@ -920,13 +1019,10 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get portfolioEmpty => '暫無持倉';
 
   @override
-  String get performanceTitle => '業績查詢';
+  String get performanceTitle => '業績一覽';
 
   @override
   String get performanceMonth => '月份';
-
-  @override
-  String get performanceDate => '日期';
 
   @override
   String get performanceTotalPnl => '總盈虧';
@@ -938,13 +1034,52 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get performanceMarketValue => '帳戶市值';
 
   @override
-  String get performanceEmpty => '所選月份暫無業績資料。';
+  String get performanceEmpty => '最近三個月暫無業績資料。';
 
   @override
   String get performanceLoadFailed => '業績資料載入失敗，請稍後重試。';
 
   @override
   String get performanceRefresh => '刷新業績';
+
+  @override
+  String get performanceRecentThreeMonths => '最近3個月';
+
+  @override
+  String get performancePeriod => '統計時間';
+
+  @override
+  String get performanceLatestTotalPnl => '最新總盈虧';
+
+  @override
+  String get performanceLatestRealizedPnl => '最新已實現盈虧';
+
+  @override
+  String get performanceMonthlyTrend => '月末總盈虧走勢';
+
+  @override
+  String get performanceSnapshotDays => '快照天數';
+
+  @override
+  String get performanceMonthEndPnl => '期末總盈虧';
+
+  @override
+  String get performanceMonthEndRealizedPnl => '期末已實現盈虧';
+
+  @override
+  String get performanceCopyReport => '複製報告';
+
+  @override
+  String get performanceReportCopied => '業績資料已複製，可貼到試算表應用程式。';
+
+  @override
+  String get performanceCopyRecentData => '複製最近3個月資料';
+
+  @override
+  String get performanceLatestSnapshot => '最新快照';
+
+  @override
+  String get performanceSnapshotMetricsNote => '每月資料顯示該月最後一筆帳戶快照。';
 
   @override
   String get tradeTitle => '下單';
@@ -1219,6 +1354,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get desktopMarketClosed => '休市';
+
+  @override
+  String get desktopMarketUnknown => '未知';
 
   @override
   String get desktopAccountNotBound => '未綁定';

@@ -95,7 +95,7 @@ class UsEquityMarketHoursServiceTest {
         assertThat(orderWindow("2026-12-14", "21:00"))
                 .isEqualTo(OrderValidityWindow.OVERNIGHT);
         assertThat(orderWindow("2026-06-14", "08:00"))
-                .isEqualTo(OrderValidityWindow.PRE_MARKET);
+                .isEqualTo(OrderValidityWindow.UNAVAILABLE);
     }
 
     @Test
@@ -110,6 +110,24 @@ class UsEquityMarketHoursServiceTest {
                 .isEqualTo(OrderValidityWindow.OVERNIGHT);
         assertThat(window("2026-01-18", "20:00", friday, thursday, tuesday))
                 .isEqualTo(OrderValidityWindow.UNAVAILABLE);
+    }
+
+    @Test
+    void weekendIsClosedExceptForSundayOvernightSession() {
+        var saturday = session("2026-12-19", "04:00", "09:30", "16:00", "20:00");
+        var sunday = session("2026-12-20", "04:00", "09:30", "16:00", "20:00");
+        var monday = session("2026-12-21", "04:00", "09:30", "16:00", "20:00");
+
+        assertThat(window("2026-12-19", "12:00", saturday, null, null))
+                .isEqualTo(OrderValidityWindow.UNAVAILABLE);
+        assertThat(window("2026-12-20", "10:00", sunday, null, monday))
+                .isEqualTo(OrderValidityWindow.UNAVAILABLE);
+        assertThat(window("2026-12-20", "20:00", monday, null, null))
+                .isEqualTo(OrderValidityWindow.OVERNIGHT);
+        assertThat(orderWindow("2026-12-20", "12:00"))
+                .isEqualTo(OrderValidityWindow.UNAVAILABLE);
+        assertThat(orderWindow("2026-12-20", "20:00"))
+                .isEqualTo(OrderValidityWindow.OVERNIGHT);
     }
 
     private OrderValidityWindow window(

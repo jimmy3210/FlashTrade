@@ -215,6 +215,72 @@ void main() {
     expect(find.byTooltip('关闭'), findsOneWidget);
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
+  testWidgets('does not treat DAY validity as an open market status', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const windowManagerChannel = MethodChannel('window_manager');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      windowManagerChannel,
+      (_) async => false,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        windowManagerChannel,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeUsernameProvider.overrideWith((ref) => 'test-trader'),
+          currentAccountBoundProvider.overrideWith((ref) async => true),
+          currentAccountSummaryUpdatesProvider.overrideWith((ref) {}),
+          currentAccountSummaryProvider.overrideWith(
+            (ref) async => const CurrentAccountSummary(
+              cashBalance: null,
+              buyingPower: null,
+            ),
+          ),
+          currentOrderValidityWindowProvider.overrideWith(
+            (ref) async => OrderValidityWindow.day,
+          ),
+          currentProfileProvider.overrideWith(
+            (ref) async => const TraderProfile(
+              userId: 'test-trader',
+              username: 'test-trader',
+            ),
+          ),
+          notificationRepositoryProvider.overrideWithValue(
+            _FakeNotificationRepository(),
+          ),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('zh'),
+          home: const MainShell(
+            location: '/home/dashboard',
+            child: SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final headerStatus = find.byKey(const ValueKey('desktop-header-status'));
+    expect(
+      find.descendant(of: headerStatus, matching: find.text('未知')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: headerStatus, matching: find.text('盘中')),
+      findsNothing,
+    );
+  });
+
   testWidgets(
     'desktop header uses available space for dragging without stock search',
     (tester) async {

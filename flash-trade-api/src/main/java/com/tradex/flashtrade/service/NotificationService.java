@@ -40,7 +40,7 @@ public class NotificationService {
     private static final int MAX_INBOX_SIZE = 100;
     private static final String CAMPAIGN_COLUMNS =
             "id, title, content, target_type, target_id, schedule_type, starts_at, ends_at, " +
-            "zone_id, next_run_at, active, created_at";
+            "zone_id, next_run_at, active, created_at, last_dispatched_at, last_recipient_count";
 
     private final JdbcTemplate jdbc;
     private final TenantScopeService tenantScopeService;
@@ -66,6 +66,16 @@ public class NotificationService {
         }
         if (request.scheduleType() == NotificationScheduleType.ONCE && endsAt != null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "一次性通知不能设置重复结束时间");
+        }
+        if (request.scheduleType() != NotificationScheduleType.ONCE && endsAt != null) {
+            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+            LocalDateTime firstOccurrenceAt = startsAt.isAfter(now) ? startsAt : now;
+            validateRepeatingEndTime(
+                    request.scheduleType(),
+                    startsAt,
+                    zone.getId(),
+                    endsAt,
+                    firstOccurrenceAt);
         }
 
         Long targetId = validateTarget(request.targetType(), request.targetId(), companyScope);
@@ -120,11 +130,113 @@ public class NotificationService {
         return created;
     }
 
+    @Transactional
+    public void updateCampaign(Long campaignId, NotificationCampaignRequest request) {
+        OptionalLong companyScope = tenantScopeService.currentCompanyScope();
+        lockEditableCampaign(campaignId, companyScope);
+
+        ZoneId zone = parseZone(request.zoneId());
+        LocalDateTime startsAt = utc(request.startsAt());
+        LocalDateTime endsAt = request.endsAt() == null ? null : utc(request.endsAt());
+        if (endsAt != null && endsAt.isBefore(startsAt)) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "结束时间不能早于开始时间");
+        }
+        if (request.scheduleType() == NotificationScheduleType.ONCE && endsAt != null) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "一次性通知不能设置重复结束时间");
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime nextRunAt;
+        if (request.scheduleType() == NotificationScheduleType.ONCE) {
+            if (!startsAt.isAfter(now)) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "一次性通知的开始时间必须晚于当前时间");
+            }
+            nextRunAt = startsAt;
+        } else {
+            CampaignJob updatedSchedule = new CampaignJob(
+                    campaignId,
+                    request.title(),
+                    request.content(),
+                    request.targetType(),
+                    request.targetId(),
+                    request.scheduleType(),
+                    startsAt,
+                    endsAt,
+                    zone.getId(),
+                    startsAt);
+            nextRunAt = nextOccurrenceAfter(updatedSchedule, now);
+            if (endsAt != null) {
+                validateRepeatingEndTime(
+                        request.scheduleType(),
+                        startsAt,
+                        zone.getId(),
+                        endsAt,
+                        nextRunAt);
+            }
+        }
+
+        Long targetId = validateTarget(request.targetType(), request.targetId(), companyScope);
+        String title = normalizeTitle(request.title(), request.content());
+        String content = request.content().trim();
+        String sql = """
+                UPDATE t_notification_campaign
+                SET title = ?, content = ?, target_type = ?, target_id = ?, schedule_type = ?,
+                    starts_at = ?, ends_at = ?, zone_id = ?, next_run_at = ?,
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE id = ? AND active = 1 AND deleted_at IS NULL
+                """ + (companyScope.isPresent() ? " AND scope_company_id = ?" : "");
+        int updated = companyScope.isPresent()
+                ? jdbc.update(
+                        sql,
+                        title,
+                        content,
+                        request.targetType().name(),
+                        targetId,
+                        request.scheduleType().name(),
+                        startsAt,
+                        endsAt,
+                        zone.getId(),
+                        nextRunAt,
+                        campaignId,
+                        companyScope.getAsLong())
+                : jdbc.update(
+                        sql,
+                        title,
+                        content,
+                        request.targetType().name(),
+                        targetId,
+                        request.scheduleType().name(),
+                        startsAt,
+                        endsAt,
+                        zone.getId(),
+                        nextRunAt,
+                        campaignId);
+        if (updated != 1) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "通知计划不存在或已停用");
+        }
+        auditLogger.logOperation(
+                null,
+                currentUsername(),
+                "UPDATE_NOTIFICATION",
+                "NOTIFICATION",
+                campaignId,
+                null,
+                null,
+                targetId,
+                "更新通知计划",
+                null,
+                "/api/v1/admin/notifications/" + campaignId,
+                "PUT",
+                200,
+                null);
+    }
+
     @Transactional(readOnly = true)
     public List<NotificationCampaignResponse> listCampaigns() {
         OptionalLong scope = tenantScopeService.currentCompanyScope();
         String sql = "SELECT " + CAMPAIGN_COLUMNS + " FROM t_notification_campaign " +
-                (scope.isPresent() ? "WHERE scope_company_id = ? " : "") +
+                "WHERE deleted_at IS NULL " +
+                (scope.isPresent() ? "AND scope_company_id = ? " : "") +
                 "ORDER BY created_at DESC, id DESC";
         if (scope.isPresent()) {
             return jdbc.query(sql, (rs, row) -> mapCampaign(rs), scope.getAsLong());
@@ -136,7 +248,7 @@ public class NotificationService {
     public void deactivateCampaign(Long campaignId) {
         OptionalLong scope = tenantScopeService.currentCompanyScope();
         String sql = "UPDATE t_notification_campaign SET active = 0, next_run_at = NULL, " +
-                "updated_at = UTC_TIMESTAMP(6) WHERE id = ? AND active = 1" +
+                "updated_at = UTC_TIMESTAMP(6) WHERE id = ? AND active = 1 AND deleted_at IS NULL" +
                 (scope.isPresent() ? " AND scope_company_id = ?" : "");
         int updated = scope.isPresent()
                 ? jdbc.update(sql, campaignId, scope.getAsLong())
@@ -154,6 +266,38 @@ public class NotificationService {
                 null,
                 campaignId,
                 "停用通知活动",
+                null,
+                "/api/v1/admin/notifications/" + campaignId + "/deactivate",
+                "PATCH",
+                200,
+                null);
+    }
+
+    @Transactional
+    public void deleteCampaign(Long campaignId) {
+        OptionalLong scope = tenantScopeService.currentCompanyScope();
+        String sql = """
+                UPDATE t_notification_campaign
+                SET active = 0, next_run_at = NULL, deleted_at = UTC_TIMESTAMP(6),
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE id = ? AND deleted_at IS NULL
+                """ + (scope.isPresent() ? " AND scope_company_id = ?" : "");
+        int updated = scope.isPresent()
+                ? jdbc.update(sql, campaignId, scope.getAsLong())
+                : jdbc.update(sql, campaignId);
+        if (updated != 1) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "通知计划不存在");
+        }
+        auditLogger.logOperation(
+                null,
+                currentUsername(),
+                "DELETE_NOTIFICATION",
+                "NOTIFICATION",
+                campaignId,
+                null,
+                null,
+                campaignId,
+                "删除通知计划，保留已送达通知",
                 null,
                 "/api/v1/admin/notifications/" + campaignId,
                 "DELETE",
@@ -256,7 +400,8 @@ public class NotificationService {
                 SELECT id, title, content, target_type, target_id, schedule_type, starts_at,
                        ends_at, zone_id, next_run_at
                 FROM t_notification_campaign
-                WHERE active = 1 AND next_run_at <= UTC_TIMESTAMP(6)
+                WHERE active = 1 AND deleted_at IS NULL
+                  AND next_run_at <= UTC_TIMESTAMP(6)
                 ORDER BY next_run_at, id
                 LIMIT 50
                 FOR UPDATE SKIP LOCKED
@@ -287,14 +432,17 @@ public class NotificationService {
                         campaign.id());
                 continue;
             }
-            deliver(campaign);
+            int recipientCount = deliver(campaign);
             if (campaign.scheduleType() == NotificationScheduleType.ONCE) {
                 jdbc.update(
                         """
                         UPDATE t_notification_campaign
-                        SET active = 0, next_run_at = NULL, updated_at = UTC_TIMESTAMP(6)
+                        SET active = 0, next_run_at = NULL,
+                            last_dispatched_at = UTC_TIMESTAMP(6), last_recipient_count = ?,
+                            updated_at = UTC_TIMESTAMP(6)
                         WHERE id = ?
                         """,
+                        recipientCount,
                         campaign.id());
             } else {
                 LocalDateTime nextRun = nextOccurrenceAfter(campaign, now);
@@ -302,17 +450,20 @@ public class NotificationService {
                 jdbc.update(
                         """
                         UPDATE t_notification_campaign
-                        SET active = ?, next_run_at = ?, updated_at = UTC_TIMESTAMP(6)
+                        SET active = ?, next_run_at = ?,
+                            last_dispatched_at = UTC_TIMESTAMP(6), last_recipient_count = ?,
+                            updated_at = UTC_TIMESTAMP(6)
                         WHERE id = ?
                         """,
                         !ended,
                         ended ? null : nextRun,
+                        recipientCount,
                         campaign.id());
             }
         }
     }
 
-    private void deliver(CampaignJob campaign) {
+    private int deliver(CampaignJob campaign) {
         String userFilter;
         Object[] args;
         switch (campaign.targetType()) {
@@ -333,7 +484,7 @@ public class NotificationService {
             }
             default -> throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "通知目标类型无效");
         }
-        int recipients = jdbc.update(
+        jdbc.update(
                 """
                 INSERT INTO t_user_notification
                     (campaign_id, user_id, title, content, scheduled_for, delivered_at)
@@ -341,8 +492,19 @@ public class NotificationService {
                 FROM users
                 """ + userFilter + " ON DUPLICATE KEY UPDATE read_at = read_at",
                 args);
+        Integer recipientCount = jdbc.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM t_user_notification
+                WHERE campaign_id = ? AND scheduled_for = ?
+                """,
+                Integer.class,
+                campaign.id(),
+                campaign.nextRunAt());
+        int recipients = recipientCount == null ? 0 : recipientCount;
         LOGGER.info("Notification campaign dispatched campaignId={} recipientCount={}",
                 campaign.id(), recipients);
+        return recipients;
     }
 
     private Long validateTarget(
@@ -403,6 +565,7 @@ public class NotificationService {
 
     private NotificationCampaignResponse getCampaign(Long id, OptionalLong scope) {
         String sql = "SELECT " + CAMPAIGN_COLUMNS + " FROM t_notification_campaign WHERE id = ?" +
+                " AND deleted_at IS NULL" +
                 (scope.isPresent() ? " AND scope_company_id = ?" : "");
         List<NotificationCampaignResponse> campaigns = scope.isPresent()
                 ? jdbc.query(sql, (rs, row) -> mapCampaign(rs), id, scope.getAsLong())
@@ -413,7 +576,24 @@ public class NotificationService {
         return campaigns.get(0);
     }
 
+    private void lockEditableCampaign(Long campaignId, OptionalLong companyScope) {
+        String sql = """
+                SELECT id
+                FROM t_notification_campaign
+                WHERE id = ? AND active = 1 AND deleted_at IS NULL
+                """ + (companyScope.isPresent() ? " AND scope_company_id = ?" : "") +
+                " FOR UPDATE";
+        List<Long> matches = companyScope.isPresent()
+                ? jdbc.query(sql, (rs, row) -> rs.getLong("id"), campaignId, companyScope.getAsLong())
+                : jdbc.query(sql, (rs, row) -> rs.getLong("id"), campaignId);
+        if (matches.isEmpty()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "通知计划不存在或已停用");
+        }
+    }
+
     private NotificationCampaignResponse mapCampaign(java.sql.ResultSet rs) throws java.sql.SQLException {
+        java.sql.Timestamp lastDispatchedAt = rs.getTimestamp("last_dispatched_at");
+        Number lastRecipientCount = (Number) rs.getObject("last_recipient_count");
         return new NotificationCampaignResponse(
                 rs.getLong("id"),
                 rs.getString("title"),
@@ -430,15 +610,31 @@ public class NotificationService {
                         ? null
                         : offsetUtc(rs.getTimestamp("next_run_at").toLocalDateTime()),
                 rs.getBoolean("active"),
-                offsetUtc(rs.getTimestamp("created_at").toLocalDateTime()));
+                offsetUtc(rs.getTimestamp("created_at").toLocalDateTime()),
+                lastDispatchedAt == null
+                        ? null
+                        : offsetUtc(lastDispatchedAt.toLocalDateTime()),
+                lastRecipientCount == null ? null : lastRecipientCount.longValue());
     }
 
     private LocalDateTime nextOccurrenceAfter(CampaignJob campaign, LocalDateTime nowUtc) {
-        ZoneId zone = parseZone(campaign.zoneId());
-        ZonedDateTime base = campaign.startsAt().atZone(ZoneOffset.UTC).withZoneSameInstant(zone);
+        return nextOccurrenceAfter(
+                campaign.scheduleType(),
+                campaign.startsAt(),
+                campaign.zoneId(),
+                nowUtc);
+    }
+
+    private LocalDateTime nextOccurrenceAfter(
+            NotificationScheduleType scheduleType,
+            LocalDateTime startsAt,
+            String zoneId,
+            LocalDateTime nowUtc) {
+        ZoneId zone = parseZone(zoneId);
+        ZonedDateTime base = startsAt.atZone(ZoneOffset.UTC).withZoneSameInstant(zone);
         ZonedDateTime now = nowUtc.atZone(ZoneOffset.UTC).withZoneSameInstant(zone);
         ZonedDateTime next;
-        switch (campaign.scheduleType()) {
+        switch (scheduleType) {
             case DAILY -> {
                 long days = Math.max(0, ChronoUnit.DAYS.between(base.toLocalDate(), now.toLocalDate()));
                 next = base.plusDays(days);
@@ -459,6 +655,21 @@ public class NotificationService {
             default -> throw new IllegalStateException("Unsupported notification recurrence");
         }
         return next.withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+    }
+
+    private void validateRepeatingEndTime(
+            NotificationScheduleType scheduleType,
+            LocalDateTime startsAt,
+            String zoneId,
+            LocalDateTime endsAt,
+            LocalDateTime firstOccurrenceAt) {
+        LocalDateTime secondOccurrenceAt =
+                nextOccurrenceAfter(scheduleType, startsAt, zoneId, firstOccurrenceAt);
+        if (!endsAt.isAfter(secondOccurrenceAt)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ARGUMENT,
+                    "结束时间必须晚于第二次计划发送时间，否则重复计划无法至少发送两次");
+        }
     }
 
     private ZonedDateTime monthlyOccurrence(ZonedDateTime base, long monthsFromStart) {

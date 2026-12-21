@@ -68,6 +68,7 @@ public class BrokerAccountMarketStatusSyncService {
             if (current.getSnapshotAt().isBefore(
                     LocalDateTime.now().minusSeconds(SNAPSHOT_MAX_AGE_SECONDS))) {
                 requestRefresh(userId, brokerAccountId, accountNo, brokerName, apiEnvironment);
+                return OrderValidityWindow.UNAVAILABLE;
             }
             return current.getMarketWindow();
         }

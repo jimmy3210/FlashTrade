@@ -4,8 +4,12 @@
       <template #header>
         <div class="card-header">
           <div>
-            <h2>发布通知</h2>
-            <p class="subtitle">一次性通知或按指定时区重复发送；停用后不再产生新通知。</p>
+            <h2>{{ editingCampaignId === null ? '发布通知' : '修改通知计划' }}</h2>
+            <p class="subtitle">
+              {{ editingCampaignId === null
+                ? '一次性通知或按指定时区重复发送；停用后不再产生新通知。'
+                : '修改仅影响后续发送；已送达用户收件箱的通知不会改变。' }}
+            </p>
           </div>
         </div>
       </template>
@@ -16,7 +20,7 @@
         :rules="rules"
         label-position="top"
         class="notification-form"
-        @submit.prevent="createCampaign"
+        @submit.prevent="saveCampaign"
       >
         <el-form-item label="标题（可选）" prop="title">
           <el-input v-model="form.title" maxlength="100" :disabled="saving" />
@@ -101,7 +105,7 @@
             />
           </el-form-item>
           <el-form-item label="时区">
-            <el-input :model-value="zoneId" disabled />
+            <el-input :model-value="form.zoneId" disabled />
           </el-form-item>
         </div>
         <el-alert
@@ -125,8 +129,16 @@
           <el-button :loading="targetsLoading" :disabled="saving" @click="loadTargets">
             重新加载对象
           </el-button>
-          <el-button type="primary" :loading="saving" :disabled="targetsLoading || !!targetsError" @click="createCampaign">
-            创建通知
+          <el-button v-if="editingCampaignId !== null" :disabled="saving" @click="cancelEditing">
+            取消修改
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="saving"
+            :disabled="targetsLoading || !!targetsError"
+            @click="saveCampaign"
+          >
+            {{ editingCampaignId === null ? '创建通知' : '保存修改' }}
           </el-button>
         </div>
       </el-form>
@@ -137,7 +149,9 @@
         <div class="card-header">
           <div>
             <h2>通知计划</h2>
-            <p class="subtitle">已发送通知保留在用户端最近一周列表；停用不会删除已送达记录。</p>
+            <p class="subtitle">
+              一次性计划向符合条件的用户创建通知后显示“已通知”；手动停用仍显示“已停用”。
+            </p>
           </div>
           <el-button :loading="loading" @click="loadCampaigns">刷新</el-button>
         </div>
@@ -161,15 +175,37 @@
         <el-table-column prop="nextRunAt" label="下次发送（UTC）" min-width="180">
           <template #default="{ row }: { row: Campaign }">{{ row.nextRunAt || '—' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="110">
           <template #default="{ row }: { row: Campaign }">
-            <el-tag :type="row.active ? 'success' : 'info'">{{ row.active ? '启用' : '已停用' }}</el-tag>
+            <el-tooltip
+              v-if="hasBeenNotified(row)"
+              :content="notificationStatusHint(row)"
+              placement="top"
+            >
+              <el-tag type="success">已通知</el-tag>
+            </el-tooltip>
+            <el-tooltip
+              v-else-if="hasNoRecipients(row)"
+              content="发送时间已到，但没有符合条件的用户收到通知记录。"
+              placement="top"
+            >
+              <el-tag type="warning">无接收对象</el-tag>
+            </el-tooltip>
+            <el-tooltip
+              v-else-if="!row.active"
+              content="计划当前不会继续调度，可能是管理员停用或发送周期结束。"
+              placement="top"
+            >
+              <el-tag type="info">已停用</el-tag>
+            </el-tooltip>
+            <el-tag v-else type="success">启用</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }: { row: Campaign }">
-            <el-button v-if="row.active" link type="danger" @click="deactivate(row)">停用</el-button>
-            <span v-else>—</span>
+            <el-button v-if="row.active" link type="primary" :disabled="saving" @click="editCampaign(row)">修改</el-button>
+            <el-button v-if="row.active" link type="danger" :disabled="saving" @click="deactivate(row)">停用</el-button>
+            <el-button link type="danger" :disabled="saving" @click="deleteCampaign(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -178,7 +214,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import request from '@/utils/request'
 import { loadAdminCompanies, type AdminCompanyOption } from '@/utils/adminCompanies'
@@ -207,6 +243,8 @@ interface Campaign {
   nextRunAt: string | null
   active: boolean
   createdAt: string
+  lastDispatchedAt: string | null
+  lastRecipientCount: number | null
 }
 
 interface NotificationForm {
@@ -217,10 +255,11 @@ interface NotificationForm {
   scheduleType: ScheduleType
   startsAt: string
   endsAt: string
+  zoneId: string
 }
 
 const formRef = ref<FormInstance>()
-const zoneId = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+const defaultZoneId = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const isSuperAdmin = ref(false)
 const targetsLoading = ref(false)
 const targetsError = ref('')
@@ -231,15 +270,22 @@ const loading = ref(false)
 const loadError = ref('')
 const saving = ref(false)
 const submitError = ref('')
-const form = reactive<NotificationForm>({
-  title: '',
-  content: '',
-  targetType: 'COMPANY',
-  targetId: null,
-  scheduleType: 'ONCE',
-  startsAt: localDateTimeValue(new Date(Date.now() + 60_000)),
-  endsAt: ''
-})
+const editingCampaignId = ref<number | null>(null)
+
+function initialFormValues(): NotificationForm {
+  return {
+    title: '',
+    content: '',
+    targetType: 'COMPANY',
+    targetId: null,
+    scheduleType: 'ONCE',
+    startsAt: localDateTimeValue(new Date(Date.now() + 60_000)),
+    endsAt: '',
+    zoneId: defaultZoneId
+  }
+}
+
+const form = reactive<NotificationForm>(initialFormValues())
 
 const rules: FormRules<NotificationForm> = {
   content: [{ required: true, whitespace: true, message: '请输入通知内容', trigger: ['blur', 'change'] }],
@@ -272,6 +318,21 @@ const scheduleLabel = (type: ScheduleType) => ({
   WEEKLY: '每周',
   MONTHLY: '每月'
 }[type])
+
+const hasBeenNotified = (campaign: Campaign) =>
+  campaign.scheduleType === 'ONCE'
+  && !campaign.active
+  && campaign.lastDispatchedAt !== null
+  && (campaign.lastRecipientCount ?? 0) > 0
+
+const hasNoRecipients = (campaign: Campaign) =>
+  campaign.scheduleType === 'ONCE'
+  && !campaign.active
+  && campaign.lastDispatchedAt !== null
+  && campaign.lastRecipientCount === 0
+
+const notificationStatusHint = (campaign: Campaign) =>
+  `已为 ${campaign.lastRecipientCount} 位用户创建通知记录。是否已阅读，请查看用户端收件箱。`
 
 const errorMessage = (error: unknown, fallback: string) => {
   if (error instanceof Error && error.message) return error.message
@@ -318,37 +379,83 @@ const loadCampaigns = async () => {
   }
 }
 
-const createCampaign = async () => {
+const saveCampaign = async () => {
   if (saving.value || !formRef.value) return
   try {
     await formRef.value.validate()
   } catch {
     return
   }
+  let startsAt: string
+  let endsAt: string | null
+  try {
+    startsAt = zonedDateTimeToIso(form.startsAt, form.zoneId)
+    endsAt = form.scheduleType === 'ONCE' || !form.endsAt
+      ? null
+      : zonedDateTimeToIso(form.endsAt, form.zoneId)
+  } catch (error: unknown) {
+    submitError.value = errorMessage(error, '所选时区的时间无效，请重新选择')
+    return
+  }
   saving.value = true
   submitError.value = ''
   try {
-    await request.post('/api/v1/admin/notifications', {
+    const payload = {
       title: form.title.trim() || null,
       content: form.content.trim(),
       targetType: form.targetType,
       targetId: form.targetType === 'ALL' ? null : form.targetId,
       scheduleType: form.scheduleType,
-      startsAt: new Date(form.startsAt).toISOString(),
-      endsAt: form.scheduleType === 'ONCE' || !form.endsAt
-        ? null
-        : new Date(form.endsAt).toISOString(),
-      zoneId
-    })
-    ElMessage.success('通知计划已创建')
-    form.content = ''
-    form.title = ''
+      startsAt,
+      endsAt,
+      zoneId: form.zoneId
+    }
+    if (editingCampaignId.value === null) {
+      await request.post('/api/v1/admin/notifications', payload)
+      ElMessage.success('通知计划已创建')
+      formRef.value.resetFields(['title', 'content'])
+    } else {
+      await request.put(`/api/v1/admin/notifications/${editingCampaignId.value}`, payload)
+      ElMessage.success('通知计划已更新')
+      await resetForm()
+    }
     await loadCampaigns()
   } catch (error: unknown) {
-    submitError.value = `${errorMessage(error, '创建通知失败')}；如请求超时，请先刷新通知计划确认结果，不要直接重复提交。`
+    const fallback = editingCampaignId.value === null ? '创建通知失败' : '更新通知计划失败'
+    submitError.value = `${errorMessage(error, fallback)}；如请求超时，请先刷新通知计划确认结果，不要直接重复提交。`
   } finally {
     saving.value = false
   }
+}
+
+async function editCampaign(campaign: Campaign) {
+  if (!campaign.active || saving.value) return
+  formRef.value?.resetFields()
+  await nextTick()
+  editingCampaignId.value = campaign.id
+  submitError.value = ''
+  form.title = campaign.title
+  form.content = campaign.content
+  form.targetType = campaign.targetType
+  form.targetId = campaign.targetId
+  form.scheduleType = campaign.scheduleType
+  form.startsAt = dateTimeValueInZone(campaign.startsAt, campaign.zoneId)
+  form.endsAt = campaign.endsAt
+    ? dateTimeValueInZone(campaign.endsAt, campaign.zoneId)
+    : ''
+  form.zoneId = campaign.zoneId
+}
+
+async function resetForm() {
+  editingCampaignId.value = null
+  formRef.value?.resetFields()
+  await nextTick()
+  Object.assign(form, initialFormValues())
+  submitError.value = ''
+}
+
+async function cancelEditing() {
+  await resetForm()
 }
 
 const deactivate = async (campaign: Campaign) => {
@@ -362,7 +469,8 @@ const deactivate = async (campaign: Campaign) => {
     return
   }
   try {
-    await request.delete(`/api/v1/admin/notifications/${campaign.id}`)
+    await request.patch(`/api/v1/admin/notifications/${campaign.id}/deactivate`)
+    if (editingCampaignId.value === campaign.id) await resetForm()
     await loadCampaigns()
     ElMessage.success('通知计划已停用')
   } catch (error: unknown) {
@@ -370,10 +478,104 @@ const deactivate = async (campaign: Campaign) => {
   }
 }
 
+const deleteCampaign = async (campaign: Campaign) => {
+  try {
+    await ElMessageBox.confirm(
+      '删除后，该计划将从列表中移除并停止后续发送；已送达用户收件箱的通知会保留。',
+      '删除通知计划',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger'
+      }
+    )
+  } catch {
+    return
+  }
+  try {
+    await request.delete(`/api/v1/admin/notifications/${campaign.id}`)
+    if (editingCampaignId.value === campaign.id) await resetForm()
+    await loadCampaigns()
+    ElMessage.success('通知计划已删除')
+  } catch (error: unknown) {
+    ElMessage.error(errorMessage(error, '删除通知计划失败，请刷新确认状态'))
+  }
+}
+
 function localDateTimeValue(date: Date) {
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
     + `T${pad(date.getHours())}:${pad(date.getMinutes())}:00`
+}
+
+function dateTimeFieldsInZone(date: Date, zoneId: string) {
+  const parts: Record<string, string> = {}
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zoneId,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  })
+  for (const part of formatter.formatToParts(date)) parts[part.type] = part.value
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+    minute: Number(parts.minute),
+    second: Number(parts.second)
+  }
+}
+
+function dateTimeValueInZone(value: string, zoneId: string) {
+  const fields = dateTimeFieldsInZone(new Date(value), zoneId)
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${fields.year}-${pad(fields.month)}-${pad(fields.day)}`
+    + `T${pad(fields.hour)}:${pad(fields.minute)}:${pad(fields.second)}`
+}
+
+function zonedDateTimeToIso(value: string, zoneId: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/.exec(value)
+  if (!match) throw new Error('请选择有效的开始或结束时间')
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = Number(match[6])
+  if (![year, month, day, hour, minute, second].every(Number.isFinite)
+      || month < 1 || month > 12 || day < 1 || day > 31
+      || hour > 23 || minute > 59 || second > 59) {
+    throw new Error('请选择有效的开始或结束时间')
+  }
+  const desiredUtc = Date.UTC(year, month - 1, day, hour, minute, second)
+  const normalizedDate = new Date(desiredUtc)
+  if (normalizedDate.getUTCFullYear() !== year
+      || normalizedDate.getUTCMonth() !== month - 1
+      || normalizedDate.getUTCDate() !== day) {
+    throw new Error('请选择有效的开始或结束时间')
+  }
+  let candidateUtc = desiredUtc
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const actual = dateTimeFieldsInZone(new Date(candidateUtc), zoneId)
+    const actualAsUtc = Date.UTC(
+      actual.year,
+      actual.month - 1,
+      actual.day,
+      actual.hour,
+      actual.minute,
+      actual.second
+    )
+    const adjustment = desiredUtc - actualAsUtc
+    if (adjustment === 0) return new Date(candidateUtc).toISOString()
+    candidateUtc += adjustment
+  }
+  throw new Error('所选时区在该时间不存在此本地时间，请选择其他时间')
 }
 
 onMounted(async () => {

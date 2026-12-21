@@ -59,6 +59,31 @@ class BrokerAccountMarketStatusSyncServiceTest {
     }
 
     @Test
+    void staleSnapshotIsNotReturnedAsTheCurrentMarketWindow() {
+        BrokerAccountMarketStatusSnapshotService snapshotService =
+                mock(BrokerAccountMarketStatusSnapshotService.class);
+        when(snapshotService.find(101L)).thenReturn(Optional.of(
+                snapshot(
+                        OrderValidityWindow.REGULAR,
+                        "SANDBOX",
+                        LocalDateTime.now().minusMinutes(2))));
+        Executor executor = mock(Executor.class);
+        BrokerAccountMarketStatusSyncService service = new BrokerAccountMarketStatusSyncService(
+                mock(BrokerAccountService.class),
+                mock(BrokerService.class),
+                snapshotService,
+                mock(UserRepository.class),
+                mock(SimpMessagingTemplate.class),
+                executor);
+
+        OrderValidityWindow window = service.getCurrentWindow(
+                12L, 101L, "account-12", "TASTYTRADE", "SANDBOX");
+
+        assertThat(window).isEqualTo(OrderValidityWindow.UNAVAILABLE);
+        verify(executor).execute(any(Runnable.class));
+    }
+
+    @Test
     void initialSyncFailureDoesNotCreateASuccessShapedSnapshot() {
         BrokerAccountService accountService = mock(BrokerAccountService.class);
         when(accountService.findActiveBoundTastytradeAccountForSync(12L, "account-12"))

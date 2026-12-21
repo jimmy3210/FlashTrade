@@ -10,18 +10,18 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Widget createApp() => ProviderScope(
+  Widget createApp({Future<void> Function()? onLogout}) => ProviderScope(
     overrides: [
       currentProfileProvider.overrideWith(
         (ref) async =>
             const TraderProfile(userId: 'trader-login-id', username: '交易用户'),
       ),
     ],
-    child: const MaterialApp(
+    child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: Locale('zh'),
-      home: SettingsDialog(),
+      home: SettingsDialog(onLogout: onLogout ?? _noLogout),
     ),
   );
 
@@ -47,18 +47,41 @@ void main() {
     expect(find.text('请再次输入新密码。'), findsOneWidget);
   });
 
-  testWidgets('profile shows an editable username without internal login ID', (
+  testWidgets('profile shows account details and an editable username', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(createApp());
     await tester.pumpAndSettle();
 
     expect(find.byType(TextFormField), findsOneWidget);
-    expect(find.text('交易用户'), findsOneWidget);
-    expect(find.text('用户名'), findsOneWidget);
-    expect(find.text('trader-login-id'), findsNothing);
-    expect(find.text('登录 ID'), findsNothing);
-    expect(find.textContaining('不可修改'), findsNothing);
+    expect(find.text('交易用户'), findsWidgets);
+    expect(find.text('用户名'), findsWidgets);
+    expect(find.text('trader-login-id'), findsOneWidget);
+    expect(find.text('账户 ID:'), findsOneWidget);
+    expect(find.text('交易账户'), findsOneWidget);
+    expect(find.text('当前会话'), findsOneWidget);
+    expect(find.text('已登录'), findsOneWidget);
+  });
+
+  testWidgets('profile offers current-session logout', (tester) async {
+    var logoutRequested = false;
+    await tester.pumpWidget(
+      createApp(
+        onLogout: () async {
+          logoutRequested = true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('退出登录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('退出登录'));
+    await tester.pumpAndSettle();
+
+    expect(logoutRequested, isTrue);
   });
 
   testWidgets('password form rejects mismatched confirmation', (tester) async {
@@ -83,9 +106,7 @@ void main() {
     expect(find.text('两次输入的新密码不一致。'), findsOneWidget);
   });
 
-  testWidgets('profile load error leaves only the section title', (
-    tester,
-  ) async {
+  testWidgets('profile load error shows a retry action', (tester) async {
     final requestOptions = RequestOptions(path: '/api/v1/auth/profile');
     await tester.pumpWidget(
       ProviderScope(
@@ -104,18 +125,20 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: Locale('zh'),
-          home: SettingsDialog(),
+          home: SettingsDialog(onLogout: _noLogout),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('用户信息'), findsNWidgets(2));
-    expect(find.text('无法加载用户资料，请检查网络后重试。'), findsNothing);
-    expect(find.text('重试'), findsNothing);
+    expect(find.text('用户信息'), findsOneWidget);
+    expect(find.text('无法加载用户资料，请检查网络后重试。'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
     expect(find.textContaining('HTTP'), findsNothing);
     expect(find.textContaining('traceId'), findsNothing);
     expect(find.textContaining('code='), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 }
+
+Future<void> _noLogout() async {}

@@ -196,6 +196,38 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not load your profile. Check your connection and retry.';
 
   @override
+  String get settingsProfileSubtitle =>
+      'Manage your account details and session security';
+
+  @override
+  String get settingsAccountId => 'Account ID';
+
+  @override
+  String get settingsTraderAccount => 'Trading account';
+
+  @override
+  String get settingsSessionTitle => 'Session and security';
+
+  @override
+  String get settingsSessionDescription =>
+      'View the current session status or sign out.';
+
+  @override
+  String get settingsCurrentSession => 'Current session';
+
+  @override
+  String get settingsSessionActive => 'Signed in';
+
+  @override
+  String get settingsLogoutCurrentSession => 'Sign out';
+
+  @override
+  String get settingsProfileLoading => 'Loading account information…';
+
+  @override
+  String get settingsProfileRetry => 'Retry';
+
+  @override
   String get notificationsTitle => 'Notifications';
 
   @override
@@ -253,13 +285,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get portfolioEmpty => 'No positions';
 
   @override
-  String get performanceTitle => 'Performance';
+  String get performanceTitle => 'Performance Overview';
 
   @override
   String get performanceMonth => 'Month';
-
-  @override
-  String get performanceDate => 'Date';
 
   @override
   String get performanceTotalPnl => 'Total P&L';
@@ -271,7 +300,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get performanceMarketValue => 'Account Market Value';
 
   @override
-  String get performanceEmpty => 'No performance data for this month.';
+  String get performanceEmpty =>
+      'No performance data for the last three months.';
 
   @override
   String get performanceLoadFailed =>
@@ -279,6 +309,47 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get performanceRefresh => 'Refresh performance';
+
+  @override
+  String get performanceRecentThreeMonths => 'Last 3 months';
+
+  @override
+  String get performancePeriod => 'Period';
+
+  @override
+  String get performanceLatestTotalPnl => 'Latest Total P&L';
+
+  @override
+  String get performanceLatestRealizedPnl => 'Latest Realized P&L';
+
+  @override
+  String get performanceMonthlyTrend => 'Month-end Total P&L Trend';
+
+  @override
+  String get performanceSnapshotDays => 'Snapshot Days';
+
+  @override
+  String get performanceMonthEndPnl => 'Period-end Total P&L';
+
+  @override
+  String get performanceMonthEndRealizedPnl => 'Period-end Realized P&L';
+
+  @override
+  String get performanceCopyReport => 'Copy Report';
+
+  @override
+  String get performanceReportCopied =>
+      'Performance data copied. Paste it into a spreadsheet.';
+
+  @override
+  String get performanceCopyRecentData => 'Copy Last 3 Months';
+
+  @override
+  String get performanceLatestSnapshot => 'Latest snapshot';
+
+  @override
+  String get performanceSnapshotMetricsNote =>
+      'Monthly values show each month\'s last account snapshot.';
 
   @override
   String get tradeTitle => 'Place Order';
@@ -556,6 +627,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get desktopMarketClosed => 'Closed';
+
+  @override
+  String get desktopMarketUnknown => 'Unknown';
 
   @override
   String get desktopAccountNotBound => 'Not bound';

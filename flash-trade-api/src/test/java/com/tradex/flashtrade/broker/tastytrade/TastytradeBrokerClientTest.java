@@ -243,10 +243,15 @@ class TastytradeBrokerClientTest {
     }
 
     @Test
-    void mockMarketWindowDoesNotCallTheBrokerSessionApi() {
-        assertThat(client.getOrderValidityWindow("account-1")).isEqualTo(OrderValidityWindow.DAY);
+    void mockMarketWindowUsesLocalMarketHoursWithoutCallingTheBrokerSessionApi() {
+        when(marketHours.resolveCurrentWindowForOrder())
+                .thenReturn(OrderValidityWindow.UNAVAILABLE);
 
-        verifyNoInteractions(restClient, marketHours);
+        assertThat(client.getOrderValidityWindow("account-1"))
+                .isEqualTo(OrderValidityWindow.UNAVAILABLE);
+
+        verify(marketHours).resolveCurrentWindowForOrder();
+        verifyNoInteractions(restClient);
     }
 
     @Test

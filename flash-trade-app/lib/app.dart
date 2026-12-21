@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:window_manager/window_manager.dart';
 import 'core/constants/app_colors.dart';
 import 'core/network/read_retry.dart';
+import 'core/theme/app_button_styles.dart';
 import 'features/auth/presentation/login_screen.dart';
 import 'features/auth/presentation/logout_action.dart';
 import 'features/auth/presentation/splash_screen.dart';
@@ -26,7 +27,6 @@ const _windowControlButtonExtent = 34.0;
 const _windowControlButtonGap = 8.0;
 const _windowControlsReservedWidth =
     _windowControlButtonExtent * 3 + _windowControlButtonGap * 2 + 8;
-
 // ─────────────────────────────────────────
 // ルーター定義
 // ─────────────────────────────────────────
@@ -144,27 +144,27 @@ class FlashTradeApp extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      ),
+      ).copyWith(overlayColor: appButtonInteractionOverlay),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      ),
+      ).copyWith(overlayColor: appButtonInteractionOverlay),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      ),
+      ).copyWith(overlayColor: appButtonInteractionOverlay),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      ),
+      ).copyWith(overlayColor: appButtonInteractionOverlay),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      ),
+      ).copyWith(overlayColor: appButtonInteractionOverlay),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: AppColors.cardBg,
@@ -566,7 +566,16 @@ class _DesktopShell extends ConsumerWidget {
                         children: [
                           IconButton(
                             tooltip: l10n.settingsTitle,
-                            onPressed: () => showSettingsDialog(context),
+                            onPressed: () => showSettingsDialog(
+                              context,
+                              onLogout: () async {
+                                Navigator.of(
+                                  context,
+                                  rootNavigator: true,
+                                ).pop();
+                                await logoutAndNavigate(context, ref);
+                              },
+                            ),
                             constraints: const BoxConstraints.tightFor(
                               width: 44,
                               height: 44,
@@ -647,7 +656,11 @@ class _DesktopWindowHeader extends StatelessWidget {
 
     final marketStatus = marketWindow.when(
       data: (window) => switch (window) {
-        OrderValidityWindow.day || OrderValidityWindow.regular => (
+        OrderValidityWindow.day => (
+          value: l10n.desktopMarketUnknown,
+          color: AppColors.textSecondary,
+        ),
+        OrderValidityWindow.regular => (
           value: l10n.desktopMarketOpen,
           color: AppColors.gain,
         ),

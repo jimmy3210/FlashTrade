@@ -8,14 +8,14 @@
 
 **响应格式状态**：当前后端及 Flutter/Web 自有客户端使用 `code/message/data` 响应封装；`code` 使用稳定业务码，HTTP 状态独立表达。HTTP 与 WebSocket JSON 对象字段统一使用 `snake_case`，错误 `data` 包含 `field_errors` 和服务端生成/验证的 `trace_id`。本文件中早期端点示例可能保留历史包装和旧字段名，实际响应以当前运行代码为准。
 
-## 当前实现增补（2026-11-30）
+## 当前实现增补（2026-12-20）
 
 以下端点和字段是当前已实现契约；本文件其余旧示例仍属于 V1.2 历史快照。
 
 - HTTP 和 WebSocket JSON 请求/响应字段均使用 `snake_case`；自有 Web/Flutter 客户端在网络边界转换字段。URL 查询参数不属于 JSON，保持各端点既有名称。
 - 交易用户使用 `users.user_id` 作为不可变、唯一的登录 ID；`users.user_name` 是可修改的表示名。交易用户登录请求字段为 `user_id`，不再使用 `user_name` 登录。管理端用户 DTO 中的数字 `user_id` 仍是数据库主键，登录标识另以 `login_id` 返回。
 - 交易用户资料：`GET /api/v1/auth/profile`；更新表示名：`PATCH /api/v1/auth/profile`，请求体为 `{"user_name":"新表示名"}`。修改密码：`POST /api/v1/auth/change-password`，验证当前密码后轮换令牌。
-- 管理员通知计划：`GET/POST /api/v1/admin/notifications`，`DELETE /api/v1/admin/notifications/{id}` 停用计划。支持 `ALL`、`COMPANY`、`USER` 对象，以及 `ONCE`、`DAILY`、`WEEKLY`、`MONTHLY` 频率；重复计划可设置结束时间和 IANA `zoneId`。全体广播仅限平台超级管理员，公司管理员只能操作当前公司 Scope 内对象。
+- 管理员通知计划：`GET/POST /api/v1/admin/notifications` 查询和创建；`PUT /api/v1/admin/notifications/{id}` 修改仍启用的计划；`PATCH /api/v1/admin/notifications/{id}/deactivate` 手动停用；`DELETE /api/v1/admin/notifications/{id}` 软删除计划并停止后续调度。删除后计划从管理列表隐藏，已送达用户收件箱的通知保留。支持 `ALL`、`COMPANY`、`USER` 对象，以及 `ONCE`、`DAILY`、`WEEKLY`、`MONTHLY` 频率；重复计划设置结束时间时，结束时间必须晚于第二次计划发送时间，否则请求被拒绝。全体广播仅限平台超级管理员，公司管理员只能操作当前公司 Scope 内对象。
 - 数据库日志保留策略：仅 `SUPER_ADMIN` 可管理 `OPERATION`、`LOGIN`、`API_CALL`、`SYSTEM_EVENT`。策略通过 `GET /api/v1/admin/log-retention-policies` 查询、`PUT /api/v1/admin/log-retention-policies/{log_type}` 更新，包含保留天数和分类有效开关；全局归档期限及执行窗口通过 `GET/PUT /api/v1/admin/log-retention-policies/schedule` 管理。V045 将已有策略设为有效但保留原天数，为缺失策略插入 365/180/90/180 天默认值；开发环境的 `R__09_seed_log_retention_policy.sql` 仅负责 seed/upsert 策略值，不代替 V045 schema 迁移。启用类别会在全局时区/窗口内分批归档，默认时区为纽约、窗口为 02:00–03:45。归档保留默认 360 天且须为 30 天倍数，到期后永久删除；未解决系统事件留在活动表。归档与活动表位于同一 MySQL，当前审计查询 API 不查询归档表。该策略只管数据库审计日志，不管服务器/Logback/容器日志文件；后者须单独配置轮转与保留。
 - 公司业务数据保留期限：`GET/PUT /api/v1/admin/companies/{companyId}/data-retention` 由公司管理员仅管理本公司，超级管理员可管理任意公司；服务端校验公司 Scope 并记录配置变更审计。V046 为现有和新公司设定 90 天默认值，只允许 90/120/180 天，保存后立即生效。清理任务在全局配置的执行窗口内按公司分批直接永久删除超期业务历史，不进入日志归档；该窗口默认纽约时间 02:00–03:45。活动/结果未知订单、未平仓或待核对持仓以及未完成对账关联的数据受保护。最新余额、市场状态和持仓读模型快照不删除；每日盈亏历史快照则至少保留到覆盖业绩 API 当前允许的自然月查询区间（当前月及之前两个月），因此在区间边界可能长于配置天数。
 - 交易用户收件箱：`GET /api/v1/notifications?limit=100`、`POST /api/v1/notifications/{id}/read`、`POST /api/v1/notifications/read-all`。后端按认证用户隔离数据，只返回最近 7 天；过期通知由定时任务清理。

@@ -449,6 +449,66 @@ abstract class AppLocalizations {
   /// **'无法加载用户资料，请检查网络后重试。'**
   String get settingsProfileLoadFailed;
 
+  /// No description provided for @settingsProfileSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理您的账户基础信息与会话安全'**
+  String get settingsProfileSubtitle;
+
+  /// No description provided for @settingsAccountId.
+  ///
+  /// In zh, this message translates to:
+  /// **'账户 ID'**
+  String get settingsAccountId;
+
+  /// No description provided for @settingsTraderAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'交易账户'**
+  String get settingsTraderAccount;
+
+  /// No description provided for @settingsSessionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话与安全'**
+  String get settingsSessionTitle;
+
+  /// No description provided for @settingsSessionDescription.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看当前会话状态，或退出当前登录。'**
+  String get settingsSessionDescription;
+
+  /// No description provided for @settingsCurrentSession.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前会话'**
+  String get settingsCurrentSession;
+
+  /// No description provided for @settingsSessionActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'已登录'**
+  String get settingsSessionActive;
+
+  /// No description provided for @settingsLogoutCurrentSession.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出登录'**
+  String get settingsLogoutCurrentSession;
+
+  /// No description provided for @settingsProfileLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在加载用户信息…'**
+  String get settingsProfileLoading;
+
+  /// No description provided for @settingsProfileRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试'**
+  String get settingsProfileRetry;
+
   /// No description provided for @notificationsTitle.
   ///
   /// In zh, this message translates to:
@@ -560,7 +620,7 @@ abstract class AppLocalizations {
   /// No description provided for @performanceTitle.
   ///
   /// In zh, this message translates to:
-  /// **'业绩查询'**
+  /// **'业绩一览'**
   String get performanceTitle;
 
   /// No description provided for @performanceMonth.
@@ -568,12 +628,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'月份'**
   String get performanceMonth;
-
-  /// No description provided for @performanceDate.
-  ///
-  /// In zh, this message translates to:
-  /// **'日期'**
-  String get performanceDate;
 
   /// No description provided for @performanceTotalPnl.
   ///
@@ -596,7 +650,7 @@ abstract class AppLocalizations {
   /// No description provided for @performanceEmpty.
   ///
   /// In zh, this message translates to:
-  /// **'所选月份暂无业绩数据。'**
+  /// **'最近三个月暂无业绩数据。'**
   String get performanceEmpty;
 
   /// No description provided for @performanceLoadFailed.
@@ -610,6 +664,84 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'刷新业绩'**
   String get performanceRefresh;
+
+  /// No description provided for @performanceRecentThreeMonths.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近3个月'**
+  String get performanceRecentThreeMonths;
+
+  /// No description provided for @performancePeriod.
+  ///
+  /// In zh, this message translates to:
+  /// **'统计时间'**
+  String get performancePeriod;
+
+  /// No description provided for @performanceLatestTotalPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新总盈亏'**
+  String get performanceLatestTotalPnl;
+
+  /// No description provided for @performanceLatestRealizedPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新已实现盈亏'**
+  String get performanceLatestRealizedPnl;
+
+  /// No description provided for @performanceMonthlyTrend.
+  ///
+  /// In zh, this message translates to:
+  /// **'月末总盈亏走势'**
+  String get performanceMonthlyTrend;
+
+  /// No description provided for @performanceSnapshotDays.
+  ///
+  /// In zh, this message translates to:
+  /// **'快照天数'**
+  String get performanceSnapshotDays;
+
+  /// No description provided for @performanceMonthEndPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'期末总盈亏'**
+  String get performanceMonthEndPnl;
+
+  /// No description provided for @performanceMonthEndRealizedPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'期末已实现盈亏'**
+  String get performanceMonthEndRealizedPnl;
+
+  /// No description provided for @performanceCopyReport.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制报告'**
+  String get performanceCopyReport;
+
+  /// No description provided for @performanceReportCopied.
+  ///
+  /// In zh, this message translates to:
+  /// **'业绩数据已复制，可粘贴到表格应用。'**
+  String get performanceReportCopied;
+
+  /// No description provided for @performanceCopyRecentData.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制最近3个月数据'**
+  String get performanceCopyRecentData;
+
+  /// No description provided for @performanceLatestSnapshot.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新快照'**
+  String get performanceLatestSnapshot;
+
+  /// No description provided for @performanceSnapshotMetricsNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'月度数据展示各月最后一条账户快照。'**
+  String get performanceSnapshotMetricsNote;
 
   /// No description provided for @tradeTitle.
   ///
@@ -1120,6 +1252,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'休市'**
   String get desktopMarketClosed;
+
+  /// No description provided for @desktopMarketUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'未知'**
+  String get desktopMarketUnknown;
 
   /// No description provided for @desktopAccountNotBound.
   ///
