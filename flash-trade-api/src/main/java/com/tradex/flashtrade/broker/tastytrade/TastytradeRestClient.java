@@ -1108,11 +1108,13 @@ public class TastytradeRestClient {
                 continue;
             }
             BigDecimal lastPrice = decimal(item, "last", "mark", "mid");
+            BigDecimal previousClose = decimal(item, "prev-close");
             BigDecimal bidPrice = decimal(item, "bid");
             BigDecimal askPrice = decimal(item, "ask");
             MarketData quote = MarketData.builder()
                     .symbol(symbol.toUpperCase())
                     .lastPrice(lastPrice)
+                    .previousClose(previousClose)
                     .bidPrice(bidPrice)
                     .askPrice(askPrice)
                     .timestamp(System.currentTimeMillis())

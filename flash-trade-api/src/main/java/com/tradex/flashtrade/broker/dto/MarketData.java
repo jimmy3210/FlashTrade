@@ -7,6 +7,7 @@ public class MarketData {
 
     private String     symbol;
     private BigDecimal lastPrice;
+    private BigDecimal previousClose;
     private BigDecimal bidPrice;
     private BigDecimal askPrice;
     private long       timestamp;   // 毫秒时间戳
@@ -18,6 +19,7 @@ public class MarketData {
     private MarketData(Builder b) {
         this.symbol    = b.symbol;
         this.lastPrice = b.lastPrice;
+        this.previousClose = b.previousClose;
         this.bidPrice  = b.bidPrice;
         this.askPrice  = b.askPrice;
         this.timestamp = b.timestamp;
@@ -29,6 +31,7 @@ public class MarketData {
 
     public String     getSymbol()    { return symbol; }
     public BigDecimal getLastPrice() { return lastPrice; }
+    public BigDecimal getPreviousClose() { return previousClose; }
     public BigDecimal getBidPrice()  { return bidPrice; }
     public BigDecimal getAskPrice()  { return askPrice; }
     public long       getTimestamp() { return timestamp; }
@@ -37,6 +40,7 @@ public class MarketData {
 
     public void setSymbol(String symbol)       { this.symbol = symbol; }
     public void setLastPrice(BigDecimal v)     { this.lastPrice = v; }
+    public void setPreviousClose(BigDecimal v) { this.previousClose = v; }
     public void setBidPrice(BigDecimal v)      { this.bidPrice = v; }
     public void setAskPrice(BigDecimal v)      { this.askPrice = v; }
     public void setTimestamp(long timestamp)   { this.timestamp = timestamp; }
@@ -46,6 +50,7 @@ public class MarketData {
     public static class Builder {
         private String     symbol;
         private BigDecimal lastPrice;
+        private BigDecimal previousClose;
         private BigDecimal bidPrice;
         private BigDecimal askPrice;
         private long       timestamp = System.currentTimeMillis();
@@ -54,6 +59,7 @@ public class MarketData {
 
         public Builder symbol(String v)       { this.symbol = v;    return this; }
         public Builder lastPrice(BigDecimal v){ this.lastPrice = v; return this; }
+        public Builder previousClose(BigDecimal v) { this.previousClose = v; return this; }
         public Builder bidPrice(BigDecimal v) { this.bidPrice = v;  return this; }
         public Builder askPrice(BigDecimal v) { this.askPrice = v;  return this; }
         public Builder timestamp(long v)      { this.timestamp = v; return this; }

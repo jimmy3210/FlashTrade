@@ -15,6 +15,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -54,6 +55,7 @@ class TastytradeMarketStreamServiceTest {
         handler.setAccessible(true);
         JsonNode data = new ObjectMapper().readTree("""
                 [
+                  ["Summary", ["Summary", "AAPL", 189.00]],
                   ["Quote", ["Quote", "AAPL", 190.10, 190.20, 100, 200]],
                   ["Trade", ["Trade", "AAPL", 190.15, 123, 1]]
                 ]
@@ -61,12 +63,83 @@ class TastytradeMarketStreamServiceTest {
         handler.invoke(service, data);
 
         var captor = org.mockito.ArgumentCaptor.forClass(MarketData.class);
-        verify(marketDataService, times(2)).put(captor.capture());
-        MarketData lastUpdate = captor.getAllValues().get(1);
+        verify(marketDataService, times(3)).put(captor.capture());
+        MarketData lastUpdate = captor.getAllValues().get(2);
         assertEquals(new BigDecimal("190.15"), lastUpdate.getLastPrice());
+        assertEquals(new BigDecimal("189.0"), lastUpdate.getPreviousClose());
         assertEquals(new BigDecimal("190.1"), lastUpdate.getBidPrice());
         assertEquals(new BigDecimal("190.2"), lastUpdate.getAskPrice());
-        verify(marketPushService, times(2)).pushMarketData(captor.capture());
+        verify(marketPushService, times(3)).pushMarketData(captor.capture());
+    }
+
+    @Test
+    void configuresAndSubscribesToSummaryPreviousClose() throws Exception {
+        TastytradeMarketStreamService service = sandboxService(
+                mock(TastytradeRestClient.class), mock(BrokerConfigService.class),
+                mock(MarketDataService.class), mock(MarketPushService.class));
+
+        Method feedSetupMethod = TastytradeMarketStreamService.class.getDeclaredMethod("feedSetup");
+        feedSetupMethod.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> setup = (Map<String, Object>) feedSetupMethod.invoke(service);
+        @SuppressWarnings("unchecked")
+        Map<String, List<String>> fields =
+                (Map<String, List<String>>) setup.get("acceptEventFields");
+        assertEquals(List.of("eventType", "eventSymbol", "prevDayClosePrice"),
+                fields.get("Summary"));
+
+        Method entriesMethod = TastytradeMarketStreamService.class.getDeclaredMethod(
+                "subscriptionEntries", Set.class);
+        entriesMethod.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        List<Map<String, String>> entries =
+                (List<Map<String, String>>) entriesMethod.invoke(service, Set.of("AAPL"));
+        assertEquals(Set.of("Quote", "Trade", "Summary"),
+                entries.stream().map(entry -> entry.get("type")).collect(Collectors.toSet()));
+    }
+
+    @Test
+    void keepsRestSnapshotPreviousCloseForSubsequentStreamEvents() throws Exception {
+        TastytradeRestClient restClient = mock(TastytradeRestClient.class);
+        MarketSchedulerService marketScheduler = mock(MarketSchedulerService.class);
+        MarketDataService marketDataService = mock(MarketDataService.class);
+        MarketPushService marketPushService = mock(MarketPushService.class);
+        MarketData snapshot = MarketData.builder()
+                .symbol("AAPL")
+                .lastPrice(new BigDecimal("190.00"))
+                .previousClose(new BigDecimal("189.00"))
+                .build();
+        when(restClient.getBatchMarketData(
+                "live-account", List.of("AAPL"), BrokerMode.PRODUCTION))
+                .thenReturn(Map.of("AAPL", snapshot));
+        TastytradeMarketStreamService service = new TastytradeMarketStreamService(
+                restClient, mock(BrokerConfigService.class), null, null,
+                marketDataService, marketPushService, marketScheduler, new ObjectMapper(),
+                mock(TastytradeDxLinkSessionRegistry.class), true);
+        setField(service, "streamMode", BrokerMode.PRODUCTION);
+        setField(service, "streamAccountNumber", "live-account");
+        @SuppressWarnings("unchecked")
+        Set<String> desiredSymbols = getField(service, "desiredSymbols");
+        desiredSymbols.add("AAPL");
+
+        Method snapshotPublisher = TastytradeMarketStreamService.class
+                .getDeclaredMethod("publishRestSnapshotIfSupported");
+        snapshotPublisher.setAccessible(true);
+        snapshotPublisher.invoke(service);
+
+        Method handler = TastytradeMarketStreamService.class.getDeclaredMethod(
+                "handleFeedData", JsonNode.class);
+        handler.setAccessible(true);
+        handler.invoke(service, new ObjectMapper().readTree("""
+                [["Trade", ["Trade", "AAPL", 191.00, 123, 1]]]
+                """));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(MarketData.class);
+        verify(marketScheduler, times(2)).publishTastytradeStreamQuote(captor.capture());
+        assertEquals(new BigDecimal("189.00"), captor.getAllValues().get(0).getPreviousClose());
+        assertEquals(new BigDecimal("189.00"), captor.getAllValues().get(1).getPreviousClose());
+        assertEquals(0, new BigDecimal("191.00")
+                .compareTo(captor.getAllValues().get(1).getLastPrice()));
     }
 
     @Test
@@ -171,7 +244,7 @@ class TastytradeMarketStreamServiceTest {
         TastytradeMarketStreamService service = sandboxService(
                 mock(TastytradeRestClient.class), configService,
                 mock(MarketDataService.class), mock(MarketPushService.class));
-        Set<String> symbols = IntStream.range(0, 5_001)
+        Set<String> symbols = IntStream.range(0, 3_334)
                 .mapToObj(index -> "S" + index)
                 .collect(Collectors.toSet());
 
@@ -187,10 +260,10 @@ class TastytradeMarketStreamServiceTest {
         TastytradeMarketStreamService service = sandboxService(
                 mock(TastytradeRestClient.class), configService,
                 mock(MarketDataService.class), mock(MarketPushService.class));
-        Set<String> firstSymbols = IntStream.range(0, 5_000)
+        Set<String> firstSymbols = IntStream.range(0, 3_333)
                 .mapToObj(index -> "A" + index)
                 .collect(Collectors.toSet());
-        Set<String> replacementSymbols = IntStream.range(0, 5_000)
+        Set<String> replacementSymbols = IntStream.range(0, 3_333)
                 .mapToObj(index -> "B" + index)
                 .collect(Collectors.toSet());
 

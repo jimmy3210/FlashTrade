@@ -193,14 +193,46 @@ class _QuickTradeWorkspaceScreenState
       position,
     ) {
       final asset = assetViewsBySymbol[position.symbol.toUpperCase()];
+      final quotePrice = _quoteFor(position.symbol)?.lastPrice;
+      final hasBrokerPrice =
+          position.currentPrice.isFinite && position.currentPrice > 0;
+      final hasBrokerMark =
+          hasBrokerPrice &&
+          (position.marketValue != 0 || position.quantity == 0);
+      final assetPrice = asset?.currentPrice;
+      final hasAssetPrice =
+          assetPrice != null && assetPrice.isFinite && assetPrice > 0;
+      final assetMarketValue = asset?.marketValue;
+      final hasAssetMark =
+          hasAssetPrice &&
+          assetMarketValue != null &&
+          (assetMarketValue != 0 || asset?.quantity == 0);
+      final hasQuotePrice =
+          quotePrice != null && quotePrice.isFinite && quotePrice > 0;
+      final useAssetMark = !hasBrokerMark && hasAssetMark;
+      final currentPrice = hasBrokerMark
+          ? position.currentPrice
+          : hasAssetPrice
+          ? assetPrice
+          : hasQuotePrice
+          ? quotePrice
+          : null;
       return _PositionRow(
         symbol: position.symbol,
         quantity: position.quantity,
         averageCost: position.averageCost,
-        currentPrice: position.currentPrice,
-        marketValue: position.marketValue,
-        unrealizedPnl: position.unrealizedPnl,
-        unrealizedPnlRate: position.unrealizedPnlRate,
+        currentPrice: currentPrice,
+        marketValue: hasBrokerMark
+            ? position.marketValue
+            : useAssetMark
+            ? assetMarketValue
+            : null,
+        unrealizedPnl: hasBrokerMark
+            ? position.unrealizedPnl
+            : asset?.unrealizedPnl ?? position.unrealizedPnl,
+        unrealizedPnlRate: hasBrokerMark
+            ? position.unrealizedPnlRate
+            : asset?.unrealizedPnlRate ?? position.unrealizedPnlRate,
         realizedPnl: asset?.realizedPnl,
         totalPnl: asset?.totalPnl,
         totalQuantity: asset?.totalQuantity,
@@ -1041,6 +1073,8 @@ class _QuickTradeWorkspaceScreenState
     if (!_isAccountBound(ref.read(currentAccountBoundProvider))) return;
     ref
       ..invalidate(ordersProvider)
+      ..invalidate(positionsProvider)
+      ..invalidate(realtimePortfolioSnapshotProvider)
       ..invalidate(assetViewProvider)
       ..invalidate(portfolioSyncStatusProvider)
       ..invalidate(watchlistProvider)
@@ -1092,6 +1126,12 @@ class _QuickTradeWorkspaceScreenState
     final accountStatus = ref.watch(currentAccountBoundProvider);
     final accountBound = _isAccountBound(accountStatus);
     if (accountBound) {
+      ref.listen(realtimePortfolioSnapshotProvider, (previous, current) {
+        if (current.positions != null &&
+            previous?.positions != current.positions) {
+          ref.invalidate(assetViewProvider);
+        }
+      });
       ref.listen(portfolioSyncStatusProvider, (previous, next) {
         final previousStatus = previous?.valueOrNull;
         final currentStatus = next.valueOrNull;
@@ -1162,10 +1202,10 @@ class _QuickTradeWorkspaceScreenState
     final accountBound = _isAccountBound(accountStatus);
     return Row(
       children: [
-        Expanded(flex: 15, child: _watchlistPanel()),
+        Expanded(flex: 16, child: _watchlistPanel()),
         const SizedBox(width: 2),
         Expanded(
-          flex: 85,
+          flex: 84,
           child: Column(
             children: [
               Expanded(
@@ -1437,9 +1477,13 @@ class _QuickTradeWorkspaceScreenState
       connectionNotice: ref.watch(connectionNoticeProvider),
     ),
     contentPadding: const EdgeInsets.fromLTRB(8, 14, 8, 0),
-    child: _buildTicket(
-      orderEntryBlocked: orderEntryBlocked,
-      accountBound: _isAccountBound(accountStatus),
+    child: SingleChildScrollView(
+      key: const ValueKey('quick-order-content-scroll'),
+      primary: false,
+      child: _buildTicket(
+        orderEntryBlocked: orderEntryBlocked,
+        accountBound: _isAccountBound(accountStatus),
+      ),
     ),
   );
 
@@ -1508,7 +1552,7 @@ class _QuickTradeWorkspaceScreenState
         if (_watchlistFilter.isEmpty)
           Container(
             key: const ValueKey('watchlist-list-header'),
-            height: 40,
+            height: 34,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             decoration: const BoxDecoration(
               border: Border(bottom: BorderSide(color: AppColors.border)),
@@ -1516,21 +1560,49 @@ class _QuickTradeWorkspaceScreenState
             child: const Row(
               children: [
                 Expanded(
+                  flex: 5,
                   child: Text(
                     '股票代码',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppColors.textSecondary,
-                      fontSize: 13,
+                      fontSize: 11,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-                Text(
-                  '现价',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                SizedBox(width: 4),
+                Expanded(
+                  flex: 4,
+                  child: Text(
+                    '最新价',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                SizedBox(width: 4),
+                Expanded(
+                  flex: 4,
+                  child: Text(
+                    '涨跌幅',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -1639,12 +1711,22 @@ class _QuickTradeWorkspaceScreenState
               final quote = items[index];
               final marketQuote = _quoteFor(quote.symbol);
               final selected = quote.symbol == _selectedSymbol;
+              final companyName = quote.companyName.trim();
+              final changePercent = quote.changePercent;
+              final changeColor = changePercent == null || changePercent == 0
+                  ? AppColors.textSecondary
+                  : changePercent > 0
+                  ? AppColors.loss
+                  : AppColors.gain;
+              final latestPriceColor = changePercent == null
+                  ? AppColors.textPrimary
+                  : changeColor;
               return InkWell(
                 onTap: () => _selectQuote(quote),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
-                    vertical: 10,
+                    vertical: 6,
                   ),
                   decoration: BoxDecoration(
                     color: selected
@@ -1664,46 +1746,79 @@ class _QuickTradeWorkspaceScreenState
                       Row(
                         children: [
                           Expanded(
+                            flex: 5,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  companyName.isEmpty
+                                      ? quote.symbol
+                                      : companyName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  quote.symbol,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.textSecondary,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            flex: 4,
                             child: Text(
-                              quote.symbol,
-                              style: const TextStyle(
-                                color: AppColors.textPrimary,
+                              marketQuote?.lastPrice?.toStringAsFixed(2) ??
+                                  quote.lastPrice?.toStringAsFixed(2) ??
+                                  '—',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                color: latestPriceColor,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
-                          Text(
-                            marketQuote?.lastPrice?.toStringAsFixed(2) ?? '—',
-                            style: const TextStyle(
-                              color: AppColors.textPrimary,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
+                          const SizedBox(width: 4),
                           Expanded(
-                            child: Text(
-                              quote.companyName.isNotEmpty
-                                  ? quote.companyName
-                                  : quote.exchange,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 12,
+                            flex: 4,
+                            child: Container(
+                              key: ValueKey('watchlist-change-${quote.symbol}'),
+                              height: 20,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: AppColors.quoteMetricBackground,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: Text(
+                                changePercent == null
+                                    ? '—'
+                                    : '${changePercent > 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}%',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color:
+                                      changePercent == null ||
+                                          changePercent == 0
+                                      ? AppColors.textSecondary
+                                      : changeColor,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ),
-                          if (quote.exchange.isNotEmpty)
-                            Text(
-                              quote.exchange,
-                              style: const TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 12,
-                              ),
-                            ),
                         ],
                       ),
                     ],
@@ -1874,17 +1989,11 @@ class _QuickTradeWorkspaceScreenState
                     ),
                   ),
                 )
-              : order.status == 'FILLED'
-              ? _filledOrderBadge()
-              : isCancelling
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
               : _isCancellableOrder(order)
               ? _compactOrderAction(
-                  onPressed: canCancel ? () => _cancelOrder(order) : null,
+                  onPressed: canCancel && !isCancelling
+                      ? () => _cancelOrder(order)
+                      : null,
                 )
               : const SizedBox.shrink(),
         );
@@ -2163,8 +2272,8 @@ class _QuickTradeWorkspaceScreenState
             const SizedBox(width: 8),
             Expanded(
               child: _quoteActionColumn(
-                label: 'BID',
-                value: quote?.bidPrice?.toStringAsFixed(2) ?? '—',
+                label: 'ASK',
+                value: quote?.askPrice?.toStringAsFixed(2) ?? '—',
                 actionLabel: '市价买',
                 side: 'BUY',
                 type: 'MARKET',
@@ -2175,8 +2284,8 @@ class _QuickTradeWorkspaceScreenState
             const SizedBox(width: 8),
             Expanded(
               child: _quoteActionColumn(
-                label: 'ASK',
-                value: quote?.askPrice?.toStringAsFixed(2) ?? '—',
+                label: 'BID',
+                value: quote?.bidPrice?.toStringAsFixed(2) ?? '—',
                 actionLabel: '市价卖',
                 side: 'SELL',
                 type: 'MARKET',
@@ -2346,7 +2455,6 @@ class _QuickTradeWorkspaceScreenState
           actionLabel: actionLabel,
           side: side,
           type: type,
-          color: color,
           orderEntryBlocked: orderEntryBlocked,
         ),
       ],
@@ -2378,7 +2486,6 @@ class _QuickTradeWorkspaceScreenState
           actionLabel: actionLabel,
           side: side,
           type: 'LIMIT',
-          color: color,
           orderEntryBlocked: orderEntryBlocked,
         ),
       ],
@@ -2520,9 +2627,9 @@ class _QuickTradeWorkspaceScreenState
     required String actionLabel,
     required String side,
     required String type,
-    required Color color,
     required bool orderEntryBlocked,
   }) {
+    final buttonColor = side == 'BUY' ? AppColors.loss : AppColors.gain;
     return SizedBox(
       width: double.infinity,
       height: 24,
@@ -2531,7 +2638,7 @@ class _QuickTradeWorkspaceScreenState
             ? null
             : () => _runQuickAction(side, type),
         style: FilledButton.styleFrom(
-          backgroundColor: color,
+          backgroundColor: buttonColor,
           foregroundColor: AppColors.textPrimary,
           padding: const EdgeInsets.symmetric(horizontal: 6),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
@@ -2712,8 +2819,8 @@ class _QuickTradeWorkspaceScreenState
             ),
             DataCell(Text(_formatQuantity(position.quantity.abs()))),
             DataCell(Text(position.averageCost.toStringAsFixed(2))),
-            DataCell(Text(position.currentPrice.toStringAsFixed(2))),
-            DataCell(Text(position.marketValue.toStringAsFixed(2))),
+            DataCell(Text(position.currentPrice?.toStringAsFixed(2) ?? '—')),
+            DataCell(Text(position.marketValue?.toStringAsFixed(2) ?? '—')),
             DataCell(
               _pnlCell(
                 position.unrealizedPnl,
@@ -2948,38 +3055,13 @@ class _QuickTradeWorkspaceScreenState
     );
   }
 
-  Widget _compactOrderAction({required VoidCallback? onPressed}) => Tooltip(
-    message: '撤单',
-    child: InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(3),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        decoration: BoxDecoration(
-          color: AppColors.loss.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(2),
-        ),
-        child: Text(
-          '撤单',
-          style: TextStyle(
-            color: onPressed == null ? AppColors.textSecondary : AppColors.loss,
-            fontSize: 11,
-          ),
-        ),
-      ),
-    ),
-  );
-
-  Widget _filledOrderBadge() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-    decoration: BoxDecoration(
-      color: AppColors.textSecondary.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(2),
-    ),
-    child: const Text(
-      '已成',
-      style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
-    ),
+  Widget _compactOrderAction({required VoidCallback? onPressed}) => IconButton(
+    tooltip: '撤单',
+    onPressed: onPressed,
+    icon: const Icon(Icons.cancel_outlined, size: 16),
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints.tightFor(width: 28, height: 28),
   );
 }
 
@@ -3745,8 +3827,8 @@ class _PositionRow {
   final String symbol;
   final double quantity;
   final double averageCost;
-  final double currentPrice;
-  final double marketValue;
+  final double? currentPrice;
+  final double? marketValue;
   final double unrealizedPnl;
   final double unrealizedPnlRate;
   final double? realizedPnl;

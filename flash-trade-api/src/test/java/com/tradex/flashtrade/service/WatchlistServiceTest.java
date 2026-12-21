@@ -1,7 +1,8 @@
 package com.tradex.flashtrade.service;
 
-import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
+import com.tradex.flashtrade.broker.dto.MarketData;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.entity.Stock;
 import com.tradex.flashtrade.entity.Watchlist;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -90,6 +92,41 @@ class WatchlistServiceTest {
         verify(brokerService).supportsWatchlistSync(BROKER, ACCOUNT_ID);
         verifyNoMoreInteractions(brokerService);
         verifyNoInteractions(watchlistSnapshotService);
+    }
+
+    @Test
+    void watchlistCalculatesChangePercentFromBrokerPreviousClose() {
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
+                .thenReturn(List.of(watchlist("AAPL", BROKER, BACKUP_TIME)));
+        when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock("AAPL")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL"))
+                .thenReturn(Optional.of(MarketData.builder()
+                        .symbol("AAPL")
+                        .lastPrice(new BigDecimal("110.00"))
+                        .previousClose(new BigDecimal("100.00"))
+                        .build()));
+
+        var result = watchlistService.getWatchlist(USERNAME);
+
+        assertThat(result.getFirst().lastPrice()).isEqualByComparingTo("110.00");
+        assertThat(result.getFirst().changePercent()).isEqualTo(10.0);
+    }
+
+    @Test
+    void watchlistLeavesChangePercentUnavailableWithoutValidPreviousClose() {
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
+                .thenReturn(List.of(watchlist("AAPL", BROKER, BACKUP_TIME)));
+        when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock("AAPL")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL"))
+                .thenReturn(Optional.of(MarketData.builder()
+                        .symbol("AAPL")
+                        .lastPrice(new BigDecimal("110.00"))
+                        .previousClose(BigDecimal.ZERO)
+                        .build()));
+
+        var result = watchlistService.getWatchlist(USERNAME);
+
+        assertThat(result.getFirst().changePercent()).isNull();
     }
 
     @Test

@@ -1539,7 +1539,7 @@ class TastytradeRestClientTest {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/market-data/by-type", exchange -> sendJson(exchange, """
                 {"data":{"items":[
-                  {"symbol":"AAPL","last":"10.00","bid":"9.99","ask":"10.01"}
+                  {"symbol":"AAPL","last":"10.00","prev-close":"9.50","bid":"9.99","ask":"10.01"}
                 ]}}
                 """));
         server.start();
@@ -1564,6 +1564,7 @@ class TastytradeRestClientTest {
                     "private-account", List.of("AAPL"), BrokerMode.SANDBOX);
 
             assertEquals(1, result.size());
+            assertEquals(new java.math.BigDecimal("9.50"), result.get("AAPL").getPreviousClose());
             String messages = appender.list.stream()
                     .map(ILoggingEvent::getFormattedMessage)
                     .collect(java.util.stream.Collectors.joining("\n"));

@@ -52,7 +52,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
     private static final int FEED_CHANNEL = 3;
     private static final String SETUP_VERSION = "0.1-DXF-JS/0.3.0";
     private static final int MAX_DXLINK_SUBSCRIPTIONS_PER_SESSION = 25_000;
-    private static final int SUBSCRIPTIONS_PER_SYMBOL = 2;
+    private static final int SUBSCRIPTIONS_PER_SYMBOL = 3;
     private static final int MAX_DXLINK_CHANGES_PER_MINUTE = 10_000;
     private static final int MAX_SYMBOLS_PER_SESSION =
             MAX_DXLINK_CHANGES_PER_MINUTE / SUBSCRIPTIONS_PER_SYMBOL;
@@ -215,11 +215,11 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         }
         if (normalized.size() > MAX_DXLINK_SUBSCRIPTIONS_PER_SESSION / SUBSCRIPTIONS_PER_SYMBOL) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "Tastytrade DXLink 每个会话最多支持 12500 个当前行情标的");
+                    "Tastytrade DXLink 每个会话最多支持 8333 个当前行情标的");
         }
         if (normalized.size() > MAX_SYMBOLS_PER_SESSION) {
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
-                    "Tastytrade DXLink 当前系统单会话最多订阅 5000 个行情标的");
+                    "Tastytrade DXLink 当前系统单会话最多订阅 3333 个行情标的");
         }
         if (feedReady) {
             recordSubscriptionChanges(countChangesBetween(normalized, sentSymbols));
@@ -298,7 +298,10 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         try {
             var snapshots = restClient.getBatchMarketData(
                     streamAccountNumber, List.copyOf(desiredSymbols), streamMode);
-            snapshots.values().forEach(marketScheduler::publishTastytradeStreamQuote);
+            snapshots.forEach((symbol, snapshot) -> {
+                latestData.put(symbol.toUpperCase(), snapshot);
+                marketScheduler.publishTastytradeStreamQuote(snapshot);
+            });
         } catch (RuntimeException exception) {
             log.warn("Tastytrade REST market snapshot unavailable before DXLink connection error_type={}",
                     exception.getClass().getSimpleName());
@@ -388,6 +391,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("Quote", List.of("eventType", "eventSymbol", "bidPrice", "askPrice", "bidSize", "askSize"));
         fields.put("Trade", List.of("eventType", "eventSymbol", "price", "dayVolume", "size"));
+        fields.put("Summary", List.of("eventType", "eventSymbol", "prevDayClosePrice"));
         return Map.of("type", "FEED_SETUP", "channel", FEED_CHANNEL,
                 "acceptAggregationPeriod", 0.1, "acceptDataFormat", "COMPACT",
                 "acceptEventFields", fields);
@@ -456,6 +460,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         for (String symbol : symbols) {
             entries.add(Map.of("type", "Quote", "symbol", symbol));
             entries.add(Map.of("type", "Trade", "symbol", symbol));
+            entries.add(Map.of("type", "Summary", "symbol", symbol));
         }
         return entries;
     }
@@ -476,6 +481,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
 
             MarketData previous = latestData.get(symbol.toUpperCase());
             BigDecimal last = previous == null ? null : previous.getLastPrice();
+            BigDecimal previousClose = previous == null ? null : previous.getPreviousClose();
             BigDecimal bid = previous == null ? null : previous.getBidPrice();
             BigDecimal ask = previous == null ? null : previous.getAskPrice();
             long quoteTimestamp = previous == null ? 0 : previous.getTimestamp();
@@ -491,12 +497,17 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
                 BigDecimal updatedLast = decimal(event.get(2));
                 if (updatedLast == null) continue;
                 last = updatedLast;
+            } else if ("Summary".equals(eventType)) {
+                BigDecimal updatedPreviousClose = decimal(event.get(2));
+                if (updatedPreviousClose == null) continue;
+                previousClose = updatedPreviousClose;
             } else {
                 continue;
             }
             MarketData marketData = MarketData.builder()
                     .symbol(symbol.toUpperCase())
                     .lastPrice(last)
+                    .previousClose(previousClose)
                     .bidPrice(bid)
                     .askPrice(ask)
                     .timestamp(quoteTimestamp)

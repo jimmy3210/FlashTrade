@@ -190,6 +190,11 @@ class BrokerSyncServiceTest {
         verify(persistenceService).saveTastytradePositions(
                 user, "sandbox-account", 101L, portfolio);
         verify(positionPushService).pushFreshPositions(12L, "sandbox-account", portfolio);
+        var calls = inOrder(persistenceService, positionPushService);
+        calls.verify(persistenceService).saveTastytradePositions(
+                user, "sandbox-account", 101L, portfolio);
+        calls.verify(positionPushService)
+                .pushFreshPositions(12L, "sandbox-account", portfolio);
         verify(messagingTemplate, never())
                 .convertAndSendToUser(anyString(), eq("/queue/positions"), any());
     }
@@ -247,13 +252,17 @@ class BrokerSyncServiceTest {
         queuedTasks.remove(0).run();
         verify(brokerService).getPortfolioFresh("TASTYTRADE", "mock-account");
         verify(brokerService, never()).getPortfolio("TASTYTRADE", "mock-account");
-        verify(positionPushService).pushFreshPositions(12L, "mock-account", portfolio);
         verify(persistenceService, never()).saveTastytradePositions(
                 any(), anyString(), any(), any());
         assertThat(queuedTasks).hasSize(1);
         queuedTasks.remove(0).run();
         verify(persistenceService).saveTastytradePositions(
                 user, "mock-account", 101L, portfolio);
+        var calls = inOrder(persistenceService, positionPushService);
+        calls.verify(persistenceService).saveTastytradePositions(
+                user, "mock-account", 101L, portfolio);
+        calls.verify(positionPushService)
+                .pushFreshPositions(12L, "mock-account", portfolio);
     }
 
     @Test
@@ -519,10 +528,10 @@ class BrokerSyncServiceTest {
 
         var calls = inOrder(brokerService, positionPushService, persistenceService);
         calls.verify(brokerService).getPortfolioFresh("TASTYTRADE", "sandbox-account");
-        calls.verify(positionPushService)
-                .pushFreshPositions(12L, "sandbox-account", portfolio);
         calls.verify(persistenceService).saveTastytradePositions(
                 user, "sandbox-account", 101L, portfolio);
+        calls.verify(positionPushService)
+                .pushFreshPositions(12L, "sandbox-account", portfolio);
     }
 
     @Test

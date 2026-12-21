@@ -645,18 +645,20 @@ public class BrokerSyncService {
             try {
                 var portfolio = brokerService.getPortfolioFresh(
                         mapping.getBrokerName(), mapping.getAccountId());
-                try {
-                    positionPushService.pushFreshPositions(
-                            user.getId(), mapping.getAccountId(), portfolio);
-                } catch (RuntimeException exception) {
-                    log.warn("Fresh Tastytrade position push failed userId={} errorType={}",
-                            user.getId(), exception.getClass().getSimpleName());
-                }
                 return CompletableFuture.runAsync(
                         () -> snapshotPersistenceService.saveTastytradePositions(
                                 user, mapping.getAccountId(),
                                 mapping.getBrokerAccountId(), portfolio),
-                        executor).whenComplete((ignored, exception) -> {
+                        executor).thenRun(() -> {
+                            try {
+                                positionPushService.pushFreshPositions(
+                                        user.getId(), mapping.getAccountId(), portfolio);
+                            } catch (RuntimeException exception) {
+                                log.warn(
+                                        "Fresh Tastytrade position push failed userId={} errorType={}",
+                                        user.getId(), exception.getClass().getSimpleName());
+                            }
+                        }).whenComplete((ignored, exception) -> {
                             if (exception != null) {
                                 snapshotPersistenceService.markFailed(
                                         mapping.getBrokerAccountId(),

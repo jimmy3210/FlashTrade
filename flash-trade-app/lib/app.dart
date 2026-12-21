@@ -822,6 +822,7 @@ class _DesktopWindowHeader extends StatelessWidget {
               ),
               padding: EdgeInsets.zero,
               icon: Badge(
+                backgroundColor: AppColors.notificationBadge,
                 isLabelVisible: unreadNotificationCount > 0,
                 label: Text(
                   unreadNotificationCount > 99

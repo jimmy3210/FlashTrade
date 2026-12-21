@@ -7,6 +7,7 @@ class WatchlistItem {
     this.lastPrice,
     this.bidPrice,
     this.askPrice,
+    this.changePercent,
     this.source,
     this.sourceUpdatedAt,
   });
@@ -18,6 +19,7 @@ class WatchlistItem {
   final double? lastPrice;
   final double? bidPrice;
   final double? askPrice;
+  final double? changePercent;
   final String? source;
   final int? sourceUpdatedAt;
 
@@ -30,6 +32,7 @@ class WatchlistItem {
       lastPrice: (json['lastPrice'] as num?)?.toDouble(),
       bidPrice: (json['bidPrice'] as num?)?.toDouble(),
       askPrice: (json['askPrice'] as num?)?.toDouble(),
+      changePercent: (json['changePercent'] as num?)?.toDouble(),
       source: json['source'] as String?,
       sourceUpdatedAt: (json['sourceUpdatedAt'] as num?)?.toInt(),
     );

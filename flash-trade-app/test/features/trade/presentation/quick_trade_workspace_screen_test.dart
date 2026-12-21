@@ -159,11 +159,12 @@ void main() {
       find.byKey(const ValueKey('watchlist-search-input')),
     );
 
-    expect(searchField.width, lessThan(120));
+    expect(searchField.width, greaterThan(120));
+    expect(searchField.width, lessThan(150));
     expect(searchField.right, closeTo(watchlist.right - 6, 0.1));
     expect(
       watchlist.width / (watchlist.width + orders.width + orderEntry.width),
-      closeTo(0.15, 0.01),
+      closeTo(0.16, 0.01),
     );
     expect(orders.left - watchlist.right, closeTo(2, 0.1));
     expect(orderEntry.left - orders.right, closeTo(2, 0.1));
@@ -773,7 +774,11 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: watchlistHeader, matching: find.text('现价')),
+      find.descendant(of: watchlistHeader, matching: find.text('最新价')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: watchlistHeader, matching: find.text('涨跌幅')),
       findsOneWidget,
     );
     expect(
@@ -874,7 +879,13 @@ void main() {
       final sellButton = tester.widget<FilledButton>(
         find.widgetWithText(FilledButton, label),
       );
-      expect(sellButton.style?.backgroundColor?.resolve({}), AppColors.loss);
+      expect(sellButton.style?.backgroundColor?.resolve({}), AppColors.gain);
+    }
+    for (final label in ['市价买', '限价买']) {
+      final buyButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, label),
+      );
+      expect(buyButton.style?.backgroundColor?.resolve({}), AppColors.loss);
     }
     expect(find.text('已实现盈亏'), findsNWidgets(2));
     expect(find.text('总净利'), findsNWidgets(2));
@@ -911,6 +922,142 @@ void main() {
       find.descendant(
         of: positionsPanel,
         matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shows compact watchlist rows without bid and ask prices', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1192, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        watchlistLoader: (_) async => const [
+          WatchlistItem(
+            symbol: 'AAPL',
+            companyName: '苹果公司',
+            exchange: 'NASDAQ',
+            active: true,
+            lastPrice: 100,
+            bidPrice: 99.9,
+            askPrice: 100.1,
+            changePercent: 0.97,
+          ),
+          WatchlistItem(
+            symbol: 'MSFT',
+            companyName: '微软',
+            exchange: 'NASDAQ',
+            active: true,
+            lastPrice: 400,
+            changePercent: -3.2,
+          ),
+          WatchlistItem(
+            symbol: 'JTAI',
+            companyName: 'JTAI',
+            exchange: 'NASDAQ',
+            active: true,
+            lastPrice: 0.27,
+            changePercent: 0,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final watchlistPanel = find.byKey(const ValueKey('trade-panel-自选股'));
+    expect(
+      find.descendant(of: watchlistPanel, matching: find.text('苹果公司')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: watchlistPanel, matching: find.text('AAPL')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: watchlistPanel, matching: find.text('NASDAQ')),
+      findsNothing,
+    );
+    final watchlistHeader = find.byKey(const ValueKey('watchlist-list-header'));
+    for (final label in ['股票代码', '最新价', '涨跌幅']) {
+      final heading = tester.widget<Text>(
+        find.descendant(of: watchlistHeader, matching: find.text(label)),
+      );
+      expect(heading.maxLines, 1);
+      expect(heading.softWrap, isFalse);
+    }
+    final gainPrice = tester.widget<Text>(
+      find.descendant(of: watchlistPanel, matching: find.text('100.00')),
+    );
+    expect(gainPrice.style?.color, AppColors.loss);
+    final gainText = tester.widget<Text>(
+      find.descendant(of: watchlistPanel, matching: find.text('+0.97%')),
+    );
+    expect(gainText.style?.color, AppColors.loss);
+    expect(
+      tester
+          .widget<Container>(
+            find.byKey(const ValueKey('watchlist-change-AAPL')),
+          )
+          .decoration,
+      isA<BoxDecoration>().having(
+        (decoration) => decoration.color,
+        'background color',
+        AppColors.quoteMetricBackground,
+      ),
+    );
+    final lossPrice = tester.widget<Text>(
+      find.descendant(of: watchlistPanel, matching: find.text('400.00')),
+    );
+    expect(lossPrice.style?.color, AppColors.gain);
+    final lossBadge = find.byKey(const ValueKey('watchlist-change-MSFT'));
+    expect(
+      tester.widget<Container>(lossBadge).decoration,
+      isA<BoxDecoration>().having(
+        (decoration) => decoration.color,
+        'background color',
+        AppColors.quoteMetricBackground,
+      ),
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(of: lossBadge, matching: find.text('-3.20%')),
+          )
+          .style
+          ?.color,
+      AppColors.gain,
+    );
+    final zeroBadge = find.byKey(const ValueKey('watchlist-change-JTAI'));
+    expect(
+      find.descendant(of: zeroBadge, matching: find.text('0.00%')),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<Container>(zeroBadge).decoration,
+      isA<BoxDecoration>().having(
+        (decoration) => decoration.color,
+        'background color',
+        AppColors.quoteMetricBackground,
+      ),
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(of: zeroBadge, matching: find.text('0.00%')),
+          )
+          .style
+          ?.color,
+      AppColors.textSecondary,
+    );
+    expect(
+      find.descendant(
+        of: watchlistPanel,
+        matching: find.text('B 99.90 · A 100.10'),
       ),
       findsNothing,
     );
@@ -1201,7 +1348,17 @@ void main() {
     await tester.pumpWidget(
       _workspace(
         _TradingAdapter(),
-        positions: [_position(), _secondPosition()],
+        positions: [
+          const PositionResponse(
+            symbol: 'AAPL',
+            quantity: 10,
+            averageCost: 95,
+            currentPrice: 0,
+            marketValue: 0,
+            unrealizedPnl: 0,
+          ),
+          _secondPosition(),
+        ],
         assetViews: const [
           AssetViewResponse(
             symbol: 'AAPL',
@@ -1245,6 +1402,14 @@ void main() {
     await tester.pumpAndSettle();
 
     final positionsTable = find.byKey(const ValueKey('positions-table'));
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('100.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('1000.00')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: positionsTable, matching: find.text('+5.00')),
       findsOneWidget,
@@ -1345,7 +1510,7 @@ void main() {
     expect(tester.getCenter(warning).dx, lessThan(tester.getCenter(button).dx));
   });
 
-  testWidgets('keeps broker position values when a streamed quote changes', (
+  testWidgets('keeps valid broker position values when a quote changes', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
@@ -1394,7 +1559,13 @@ void main() {
     expect(find.text('待成交'), findsOneWidget);
     expect(find.text('部分成交'), findsOneWidget);
     expect(find.text('已成交'), findsWidgets);
-    expect(find.text('已成'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('orders-table')),
+        matching: find.text('已成'),
+      ),
+      findsNothing,
+    );
     expect(find.text('已撤销'), findsOneWidget);
     expect(
       find.descendant(
@@ -1412,6 +1583,30 @@ void main() {
       find.byKey(const ValueKey('position-effect-selector')),
       findsNothing,
     );
+  });
+
+  testWidgets('refreshes the asset view after a realtime position update', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var assetViewLoadCount = 0;
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        onAssetViewLoaded: () => assetViewLoadCount++,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(assetViewLoadCount, 1);
+
+    final context = tester.element(find.byType(QuickTradeWorkspaceScreen));
+    final container = ProviderScope.containerOf(context);
+    container.read(realtimePortfolioSnapshotProvider.notifier).state =
+        RealtimePortfolioSnapshot(positions: [_position()]);
+    await tester.pumpAndSettle();
+
+    expect(assetViewLoadCount, 2);
   });
 
   testWidgets(
@@ -2013,6 +2208,47 @@ void main() {
     },
   );
 
+  testWidgets('uses ask for market buys and bid for market sells', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final adapter = _TradingAdapter();
+    await tester.pumpWidget(_workspace(adapter));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('更改订单').first);
+
+    expect(
+      tester.getRect(find.widgetWithText(FilledButton, '市价买')).left,
+      lessThan(tester.getRect(find.widgetWithText(FilledButton, '市价卖')).left),
+    );
+    expect(
+      tester.getRect(find.widgetWithText(FilledButton, '限价买')).left,
+      lessThan(tester.getRect(find.widgetWithText(FilledButton, '限价卖')).left),
+    );
+    expect(
+      tester.getRect(find.text('ASK')).left,
+      lessThan(tester.getRect(find.text('BID')).left),
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, '市价买'));
+    await tester.pumpAndSettle();
+    expect(find.text('买入 (BUY)'), findsWidgets);
+    expect(find.text('(100 × 100.10 USD)'), findsOneWidget);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, '市价卖'));
+    await tester.pumpAndSettle();
+    expect(find.text('卖出 (SELL)'), findsWidgets);
+    expect(find.text('(100 × 99.90 USD)'), findsOneWidget);
+    expect(adapter.requests, isEmpty);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('does not confirm an order when its validity is unavailable', (
     tester,
   ) async {
@@ -2045,6 +2281,51 @@ void main() {
     expect(find.byKey(const ValueKey('quick-order-notice')), findsNothing);
   });
 
+  testWidgets('scrolls quick-order feedback in a short desktop viewport', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1192, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final adapter = _TradingAdapter()..orderValidityValue = 'UNAVAILABLE';
+
+    await tester.pumpWidget(_workspace(adapter, orders: const []));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('trade-quantity-input')),
+      '2',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('trade-buy-limit-input')),
+      '100.25',
+    );
+    await tester.ensureVisible(find.text('限价买'));
+    await tester.tap(find.text('限价买'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('quick-order-notice')), findsOneWidget);
+    final contentScroll = find.byKey(
+      const ValueKey('quick-order-content-scroll'),
+    );
+    final scrollable = find.descendant(
+      of: contentScroll,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable &&
+            (widget.axisDirection == AxisDirection.down ||
+                widget.axisDirection == AxisDirection.up),
+      ),
+    );
+    expect(scrollable, findsOneWidget);
+    final scrollPosition = tester.state<ScrollableState>(scrollable).position;
+    expect(scrollPosition.maxScrollExtent, greaterThan(0));
+
+    await tester.drag(contentScroll, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(scrollPosition.pixels, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('submits a confirmed cancel request for the selected order', (
     tester,
   ) async {
@@ -2059,13 +2340,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final cancelButton = find.descendant(
+    final cancelButton = find.ancestor(
       of: find.byTooltip('撤单'),
-      matching: find.byType(InkWell),
+      matching: find.byType(IconButton),
     );
     await tester.ensureVisible(cancelButton);
     await tester.pumpAndSettle();
-    tester.widget<InkWell>(cancelButton).onTap!();
+    tester.widget<IconButton>(cancelButton).onPressed!();
     await tester.pumpAndSettle();
 
     expect(find.text('确认撤单'), findsWidgets);
@@ -2098,12 +2379,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final cancelButton = find.descendant(
+    final cancelButton = find.ancestor(
       of: find.byTooltip('撤单'),
-      matching: find.byType(InkWell),
+      matching: find.byType(IconButton),
     );
     await tester.ensureVisible(cancelButton);
-    tester.widget<InkWell>(cancelButton).onTap!();
+    tester.widget<IconButton>(cancelButton).onPressed!();
     await tester.pumpAndSettle();
     await tester.tap(find.text('确认撤单').last);
     await tester.pump();
@@ -2112,6 +2393,25 @@ void main() {
     expect(
       adapter.requests.where((request) => request.method == 'DELETE'),
       hasLength(1),
+    );
+    final pendingCancelButton = find.ancestor(
+      of: find.byTooltip('撤单'),
+      matching: find.byType(IconButton),
+    );
+    expect(tester.widget<IconButton>(pendingCancelButton).onPressed, isNull);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('orders-table')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('orders-table')),
+        matching: find.text('撤单'),
+      ),
+      findsNothing,
     );
     final limitBuyButton = tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, '限价买').first,
@@ -2555,6 +2855,7 @@ Widget _workspace(
   Future<List<PositionResponse>> Function(int loadCount)? positionsLoader,
   void Function()? onOrdersLoaded,
   void Function()? onPositionsLoaded,
+  void Function()? onAssetViewLoaded,
   void Function()? onSyncStatusLoaded,
   PortfolioSyncStatusResponse? syncStatus,
 }) {
@@ -2586,9 +2887,10 @@ Widget _workspace(
         return positionsLoader?.call(positionLoadCount) ??
             Future.value(positions ?? [_position()]);
       }),
-      assetViewProvider.overrideWith(
-        (ref) async => assetViews ?? const <AssetViewResponse>[],
-      ),
+      assetViewProvider.overrideWith((ref) async {
+        onAssetViewLoaded?.call();
+        return assetViews ?? const <AssetViewResponse>[];
+      }),
       portfolioSyncStatusProvider.overrideWith((ref) async {
         onSyncStatusLoaded?.call();
         return syncStatus ??

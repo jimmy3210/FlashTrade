@@ -1,7 +1,9 @@
 package com.tradex.flashtrade.service;
 
-import java.time.ZoneOffset;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -427,7 +429,6 @@ public class WatchlistService {
                 : marketDataService.get(userId, marketAccountId, stock.getStockCode());
         if (opt.isPresent()) {
             var md = opt.get();
-            Double change = null; // 若需计算变化率，可在数据源处提供
             return new WatchlistItemResponse(
                 stock.getStockCode(),
                 stock.getStockName(),
@@ -436,7 +437,7 @@ public class WatchlistService {
                 md.getLastPrice(),
                 md.getBidPrice(),
                 md.getAskPrice(),
-                change,
+                changePercent(md.getLastPrice(), md.getPreviousClose()),
                 md.getTimestamp(),
                 source,
                 sourceUpdatedAt);
@@ -448,5 +449,15 @@ public class WatchlistService {
             stock.getExchange(),
             stock.isActive(),
             null, null, null, null, 0L, source, sourceUpdatedAt);
+    }
+
+    private Double changePercent(BigDecimal lastPrice, BigDecimal previousClose) {
+        if (lastPrice == null || previousClose == null || previousClose.signum() <= 0) {
+            return null;
+        }
+        return lastPrice.subtract(previousClose)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(previousClose, 8, RoundingMode.HALF_UP)
+                .doubleValue();
     }
 }

@@ -13,8 +13,10 @@ class AppColors {
   static const Color disabledInputBorder = Color(0xFF292929);
   static const Color textPrimary = Color(0xFFFFFFFF);
   static const Color textSecondary = Color(0xFF8A8A8A);
-  static const Color gain = Color(0xFF00C853);
-  static const Color loss = Color(0xFFFF3D00);
+  static const Color gain = Color(0xFF00A357);
+  static const Color loss = Color(0xFFE02D48);
+  static const Color quoteMetricBackground = Color(0xFF13161C);
+  static const Color notificationBadge = Color(0xFFE53751);
   static const Color accent = Color(0xFF4A90E2);
   static const Color market = Color(0xFFB388FF);
   static const Color warning = Color(0xFFFFC107);
