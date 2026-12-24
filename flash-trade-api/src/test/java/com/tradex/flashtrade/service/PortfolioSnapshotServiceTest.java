@@ -145,7 +145,7 @@ class PortfolioSnapshotServiceTest {
         assertThat(orders.getFirst().getFailureReason())
                 .isEqualTo("MARKET_CLOSED_OPENING_MARKET_ORDER");
         assertThat(orders.getFirst().getFailureReasonDetail())
-                .isEqualTo("美股开盘期间才能提交开仓市价单");
+                .isEqualTo("开仓市价单仅支持美股常规交易时段；盘前、盘后和夜盘请使用限价单");
     }
 
     @Test

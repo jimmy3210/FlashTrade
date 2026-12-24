@@ -90,7 +90,7 @@ public class WatchlistService {
             scheduleBrokerWatchlistSync(userId, currentAccount);
         }
         List<WatchlistItemResponse> localResponses = localResponses(userId, currentAccount, null);
-        Map<String, Double> brokerChanges = localResponses.stream()
+        Map<String, Double> brokerChanges = brokerSyncSupported && localResponses.stream()
                 .anyMatch(response -> response.changePercent() == null)
                 ? brokerChangePercents(currentAccount)
                 : Map.of();
@@ -129,9 +129,7 @@ public class WatchlistService {
             WatchlistItemResponse response, Double brokerChangePercent) {
         Double changePercent = response.changePercent() != null
                 ? response.changePercent()
-                : brokerChangePercent != null
-                ? brokerChangePercent
-                : 0.0;
+                : brokerChangePercent;
         return new WatchlistItemResponse(
                 response.symbol(),
                 response.companyName(),

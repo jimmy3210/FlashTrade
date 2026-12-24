@@ -278,8 +278,8 @@ class AuthSessionIntegrationTest {
                 .andExpect(status().isUnauthorized());
 
         when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.of(testUser));
-        when(passwordEncoder.matches("new-password", "test-password-hash")).thenReturn(false);
-        when(passwordEncoder.encode("new-password")).thenReturn("updated-password-hash");
+        when(passwordEncoder.matches("New-password1!", "test-password-hash")).thenReturn(false);
+        when(passwordEncoder.encode("New-password1!")).thenReturn("updated-password-hash");
 
         String oldAccessToken = jwtTokenProvider.generateAccessToken(
                 USERNAME, JwtTokenProvider.TRADER_AUDIENCE, 0);
@@ -289,7 +289,7 @@ class AuthSessionIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + oldAccessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"current_password":"test-password","new_password":"new-password"}
+                                {"current_password":"test-password","new_password":"New-password1!"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("SUCCESS"))

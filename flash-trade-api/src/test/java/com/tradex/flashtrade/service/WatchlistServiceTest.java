@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.entity.Stock;
@@ -127,6 +128,22 @@ class WatchlistServiceTest {
         var result = watchlistService.getWatchlist(USERNAME);
 
         assertThat(result.getFirst().changePercent()).isNull();
+    }
+
+    @Test
+    void watchlistUsesBrokerChangePercentWhenMarketDataHasNoPreviousClose() {
+        when(brokerService.supportsWatchlistSync(BROKER, ACCOUNT_ID)).thenReturn(true);
+        when(brokerService.getWatchlist(BROKER, ACCOUNT_ID))
+                .thenReturn(List.of(new BrokerWatchlistItem(BROKER, "FlashTrade", "AAPL", 2.5)));
+        when(watchlistRepository.findByUserIdOrderBySortOrderAsc(USER_ID))
+                .thenReturn(List.of(watchlist("AAPL", BROKER, BACKUP_TIME)));
+        when(stockRepository.findByStockCode("AAPL")).thenReturn(Optional.of(stock("AAPL")));
+        when(marketDataService.get(USER_ID, MARKET_ACCOUNT_ID, "AAPL")).thenReturn(Optional.empty());
+
+        var result = watchlistService.getWatchlist(USERNAME);
+
+        assertThat(result.getFirst().changePercent()).isEqualTo(2.5);
+        verify(brokerService).getWatchlist(BROKER, ACCOUNT_ID);
     }
 
     @Test
