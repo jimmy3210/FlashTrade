@@ -11,5 +11,7 @@ public record WatchlistItemResponse(
         BigDecimal bidPrice,
         BigDecimal askPrice,
         Double changePercent,
-        long timestamp) {
+        long timestamp,
+        String source,
+        Long sourceUpdatedAt) {
 }

@@ -1,0 +1,53 @@
+package com.tradex.flashtrade.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
+import com.tradex.flashtrade.config.BrokerMode;
+import com.tradex.flashtrade.exception.BusinessException;
+import com.tradex.flashtrade.exception.ErrorCode;
+
+class BrokerConfigServiceTest {
+
+    @Test
+    void tastytradeAccountEnvironmentsAreIndependentOfDeploymentConfiguration() {
+        BrokerConfigService service = new BrokerConfigService(new TastytradeProperties());
+
+        assertEquals(java.util.List.of("MOCK", "SANDBOX", "LIVE"),
+                service.getBrokerConfig("TASTYTRADE").getAvailableAccountEnvironments());
+        service.requireAccountMode("TASTYTRADE", BrokerMode.MOCK);
+        service.requireAccountMode("TASTYTRADE", BrokerMode.SANDBOX);
+        service.requireAccountMode("TASTYTRADE", BrokerMode.PRODUCTION);
+        assertEquals(BrokerMode.MOCK, service.getEffectiveMode("TASTYTRADE"));
+    }
+
+    @Test
+    void otherBrokersRemainMockOnlyUntilAccountEnvironmentSupportIsImplemented() {
+        BrokerConfigService service = new BrokerConfigService(new TastytradeProperties());
+
+        assertTrue(service.getBrokerConfig("SCHWAB").getAvailableAccountEnvironments().isEmpty());
+        service.requireAccountMode("SCHWAB", BrokerMode.MOCK);
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.requireAccountMode("SCHWAB", BrokerMode.PRODUCTION));
+        assertEquals(ErrorCode.BROKER_UNAVAILABLE, exception.getErrorCode());
+    }
+
+    @Test
+    void rejectsNonCanonicalTastytradeOriginsAndDoesNotOfferTheirEnvironment() {
+        TastytradeProperties properties = new TastytradeProperties();
+        properties.setSandboxBaseUrl("https://attacker.example/");
+        BrokerConfigService service = new BrokerConfigService(properties);
+
+        assertFalse(service.getBrokerConfig("TASTYTRADE")
+                .getAvailableAccountEnvironments().contains("SANDBOX"));
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.requireAccountMode("TASTYTRADE", BrokerMode.SANDBOX));
+        assertEquals(ErrorCode.BROKER_UNAVAILABLE, exception.getErrorCode());
+    }
+
+}

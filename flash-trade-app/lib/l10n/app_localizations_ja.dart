@@ -24,22 +24,29 @@ class AppLocalizationsJa extends AppLocalizations {
   String get navOrders => '履歴';
 
   @override
+  String get navPerformance => '実績';
+
+  @override
   String get loginTitle => 'FlashTrade';
 
   @override
   String get loginSubtitle => 'ログイン';
 
   @override
-  String get loginUsername => 'ユーザー名';
+  String get loginUsername => 'ログイン ID';
 
   @override
   String get loginPassword => 'パスワード';
 
   @override
+  String get loginRememberUsername => 'ユーザー名を記憶';
+
+  @override
   String get loginButton => 'ログイン';
 
   @override
-  String get loginDemoHint => 'ローカルテストでは組み込みの管理者アカウント (admin / admin123) を使用してください。デモ自動入力は削除されました。';
+  String get loginDemoHint =>
+      'ローカルテストでは管理者ユーザー名 ft_x7pL2mK9 と、ローカル環境で設定したパスワードを使用してください。デモ自動入力は削除されました。';
 
   @override
   String get loginErrorEmpty => 'ユーザー名とパスワードを入力してください';
@@ -78,7 +85,181 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeLogout => 'ログアウト';
 
   @override
+  String get logoutServerRevocationUnconfirmed =>
+      '端末の認証情報は消去しましたが、サーバー側のセッション失効は確認できませんでした。';
+
+  @override
   String get homeRefresh => '更新';
+
+  @override
+  String get networkUnavailable => 'ネットワークに接続されていません。接続して再試行してください。';
+
+  @override
+  String get serverConnectionFailed =>
+      'サーバーに接続できません。ネットワークを確認するか、管理者にお問い合わせください。';
+
+  @override
+  String get serverConnecting => 'サーバーに接続中…';
+
+  @override
+  String get marketStreamReconnecting =>
+      'リアルタイム相場の接続が切れました。再接続中ですが、他の機能は引き続き利用できます。';
+
+  @override
+  String get settingsTitle => '設定';
+
+  @override
+  String get settingsClose => '設定を閉じる';
+
+  @override
+  String get settingsChangePasswordTitle => 'パスワードを変更';
+
+  @override
+  String get settingsPasswordLengthHint => 'パスワードは12～100文字で、12～36文字を推奨します。';
+
+  @override
+  String get settingsPasswordAdvice =>
+      '• 大文字、小文字、数字、記号をそれぞれ含めてください。\n• 12～36文字を推奨します。\n• 氏名、誕生日、電話番号などの個人情報は使用しないでください。';
+
+  @override
+  String get settingsCurrentPassword => '現在のパスワード';
+
+  @override
+  String get settingsNewPassword => '新しいパスワード';
+
+  @override
+  String get settingsConfirmPassword => '新しいパスワード（確認）';
+
+  @override
+  String get settingsCurrentPasswordRequired => '現在のパスワードを入力してください。';
+
+  @override
+  String get settingsNewPasswordRequired => '新しいパスワードを入力してください。';
+
+  @override
+  String get settingsConfirmPasswordRequired => '新しいパスワードを再入力してください。';
+
+  @override
+  String get settingsPasswordsDoNotMatch => '新しいパスワードが一致しません。';
+
+  @override
+  String get settingsPasswordUnchanged => '新しいパスワードは現在のパスワードと異なるものにしてください。';
+
+  @override
+  String get settingsCurrentPasswordIncorrect => '現在のパスワードが正しくありません。';
+
+  @override
+  String get settingsPasswordChangeSuccess => 'パスワードを更新しました。';
+
+  @override
+  String get settingsPasswordChangeFailed =>
+      'パスワードを変更できませんでした。入力内容を確認して再試行してください。';
+
+  @override
+  String get settingsPasswordChangeUnconfirmed =>
+      'パスワードの変更を確認できませんでした。新しいパスワードでログインをお試しください。';
+
+  @override
+  String get settingsSavePassword => '新しいパスワードを保存';
+
+  @override
+  String get settingsShowPasswords => 'パスワードを表示';
+
+  @override
+  String get settingsHidePasswords => 'パスワードを非表示';
+
+  @override
+  String get settingsDisplayNameTitle => 'ユーザー情報';
+
+  @override
+  String get settingsBasicProfile => '基本プロフィール';
+
+  @override
+  String get settingsDisplayName => 'ユーザー名';
+
+  @override
+  String get settingsDisplayNameRequired => 'ユーザー名を入力してください。';
+
+  @override
+  String get settingsDisplayNameTooLong => 'ユーザー名は50文字以内で入力してください。';
+
+  @override
+  String get settingsSaveDisplayName => 'ユーザー名を保存';
+
+  @override
+  String get settingsDisplayNameSuccess => 'ユーザー名を更新しました。';
+
+  @override
+  String get settingsDisplayNameFailed => 'ユーザー名を更新できませんでした。再試行してください。';
+
+  @override
+  String get settingsProfileLoadFailed => 'プロフィールを読み込めません。接続を確認して再試行してください。';
+
+  @override
+  String get settingsProfileSubtitle => 'アカウント情報とセッションの安全性を管理します';
+
+  @override
+  String get settingsAccountId => 'アカウント ID';
+
+  @override
+  String get settingsTraderAccount => '取引アカウント';
+
+  @override
+  String get settingsSessionTitle => 'セッションとセキュリティ';
+
+  @override
+  String get settingsSessionDescription => '現在のセッションを確認するか、サインアウトします。';
+
+  @override
+  String get settingsCurrentSession => '現在のセッション';
+
+  @override
+  String get settingsSessionActive => 'ログイン中';
+
+  @override
+  String get settingsLogoutCurrentSession => 'サインアウト';
+
+  @override
+  String get settingsProfileLoading => 'アカウント情報を読み込み中…';
+
+  @override
+  String get settingsProfileRetry => '再試行';
+
+  @override
+  String get notificationsTitle => '通知';
+
+  @override
+  String get notificationsRecentHint => '過去7日間の通知のみ表示します。';
+
+  @override
+  String get notificationsEmpty => '過去7日間の通知はありません。';
+
+  @override
+  String get notificationsLoadFailed => '通知を読み込めません。接続を確認して再試行してください。';
+
+  @override
+  String get notificationsRetry => '再試行';
+
+  @override
+  String get notificationsRefresh => '通知を更新';
+
+  @override
+  String get notificationsClose => '通知を閉じる';
+
+  @override
+  String get notificationsRead => '既読';
+
+  @override
+  String get notificationsUnread => '未読';
+
+  @override
+  String get notificationsMarkRead => '既読にする';
+
+  @override
+  String get notificationsMarkAllRead => 'すべて既読にする';
+
+  @override
+  String get notificationsActionFailed => '通知状態を更新できません。更新して状態を確認してください。';
 
   @override
   String get portfolioTitle => 'ポートフォリオ';
@@ -97,6 +278,93 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get portfolioEmpty => 'ポジションがありません';
+
+  @override
+  String get performanceTitle => '実績一覧';
+
+  @override
+  String get performanceMonth => '月';
+
+  @override
+  String get performanceDaily => '日次';
+
+  @override
+  String get performanceDate => '日付';
+
+  @override
+  String get performanceTotalPnl => '損益合計';
+
+  @override
+  String get performanceRealizedPnl => '実現損益';
+
+  @override
+  String get performanceMarketValue => '口座時価評価額';
+
+  @override
+  String get performanceEmpty => '過去3か月の実績データはありません。';
+
+  @override
+  String get performanceLoadFailed => '実績データを読み込めません。後でもう一度お試しください。';
+
+  @override
+  String get performanceRefresh => '実績を更新';
+
+  @override
+  String get performanceRecentThreeMonths => '直近3か月';
+
+  @override
+  String get performanceRecentOneMonth => '直近1か月';
+
+  @override
+  String get performanceRecentTwoMonths => '直近2か月';
+
+  @override
+  String get performanceDateRange => '日付範囲';
+
+  @override
+  String get performanceQuery => '検索';
+
+  @override
+  String get performanceReset => 'リセット';
+
+  @override
+  String get performancePeriod => '集計期間';
+
+  @override
+  String get performanceLatestTotalPnl => '最新の総損益';
+
+  @override
+  String get performanceLatestRealizedPnl => '最新の実現損益';
+
+  @override
+  String get performanceMonthlyTrend => '月末総損益の推移';
+
+  @override
+  String get performanceDailyTrend => '日次総損益の推移';
+
+  @override
+  String get performanceSnapshotDays => 'スナップショット日数';
+
+  @override
+  String get performanceMonthEndPnl => '期末総損益';
+
+  @override
+  String get performanceMonthEndRealizedPnl => '期末実現損益';
+
+  @override
+  String get performanceDownloadReport => 'CSVをダウンロード';
+
+  @override
+  String get performanceReportDownloaded => '実績CSVをダウンロードしました。';
+
+  @override
+  String get performanceDownloadRecentData => '直近3か月のCSVをダウンロード';
+
+  @override
+  String get performanceLatestSnapshot => '最新スナップショット';
+
+  @override
+  String get performanceSnapshotMetricsNote => '月次の値は各月の最終口座スナップショットです。';
 
   @override
   String get tradeTitle => '発注';
@@ -266,6 +534,70 @@ class AppLocalizationsJa extends AppLocalizations {
   String get desktopPositions => '保有ポジション';
 
   @override
+  String get closeAllPositionsButton => '全ポジション決済';
+
+  @override
+  String get closeAllPositionsPreviewTitle => '決済プランの確認';
+
+  @override
+  String get closeAllPositionsWarning =>
+      '以下は現在のポジションに基づくプランです。確認すると各注文を成行 DAY で送信します。受付は約定を意味しません。結果が未確認の場合は再送信しないでください。';
+
+  @override
+  String closeAllPositionsConfirm(int count) {
+    return '$count 件の決済注文を送信';
+  }
+
+  @override
+  String get closeAllPositionsCancel => 'キャンセル';
+
+  @override
+  String get closeAllPositionsDismiss => '閉じる';
+
+  @override
+  String get closeAllPositionsEffectClose => '決済';
+
+  @override
+  String get closeAllPositionsEmpty => '決済可能なポジションはありません';
+
+  @override
+  String get closeAllPositionsLoading => '処理中…';
+
+  @override
+  String get closeAllPositionsResultTitle => '決済注文の送信結果';
+
+  @override
+  String get closeAllPositionsStatusAccepted => '受付済み（約定未確認）';
+
+  @override
+  String get closeAllPositionsStatusUnknown => '確認待ち';
+
+  @override
+  String get closeAllPositionsStatusNotSubmitted => '未送信';
+
+  @override
+  String get closeAllPositionsStatusRejected => '未送信 / 拒否';
+
+  @override
+  String get closeAllPositionsPreviewFailed =>
+      '完全な決済プレビューを取得できませんでした。注文は送信されていません。';
+
+  @override
+  String get closeAllPositionsExecutionUnknown => '送信結果は未確認です。再送信しないでください。';
+
+  @override
+  String closeAllPositionsOrderLine(
+    String symbol,
+    String positionEffect,
+    String side,
+    int quantity,
+    String orderType,
+    String timeInForce,
+  ) {
+    return '$symbol · $positionEffect $side $quantity · $orderType / $timeInForce';
+  }
+
+  @override
   String get desktopDailyPnl => '日次損益';
 
   @override
@@ -293,6 +625,30 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get desktopCash => 'キャッシュ';
+
+  @override
+  String get desktopMarketPreMarket => 'プレマーケット';
+
+  @override
+  String get desktopMarketOpen => '取引中';
+
+  @override
+  String get desktopMarketAfterHours => '時間外';
+
+  @override
+  String get desktopMarketOvernight => '夜間';
+
+  @override
+  String get desktopMarketClosed => '休場';
+
+  @override
+  String get desktopMarketUnknown => '不明';
+
+  @override
+  String get desktopAccountNotBound => '未接続';
+
+  @override
+  String get desktopHeaderDataUnavailable => '利用不可';
 
   @override
   String get desktopWatchList => 'ウォッチリスト';
@@ -402,7 +758,30 @@ class AppLocalizationsJa extends AppLocalizations {
   String get desktopConnected => '接続済';
 
   @override
+  String get desktopIndexDataUnavailable => '指数データはありません';
+
+  @override
   String get errorLoadFailed => 'データを取得できませんでした';
+
+  @override
+  String get portfolioSnapshotSyncRunning =>
+      'バックグラウンドで同期中です。最新の保存済みスナップショットを表示しています';
+
+  @override
+  String get portfolioSnapshotSyncFailed => '同期に失敗しました。最新の保存済みスナップショットを表示しています';
+
+  @override
+  String portfolioSnapshotSyncFailedAt(Object time) {
+    return '同期に失敗しました。$time 時点の最後に成功したスナップショットを表示しています';
+  }
+
+  @override
+  String get portfolioSnapshotNotSynced => 'アカウントの初回同期を待っています';
+
+  @override
+  String portfolioSnapshotUpdatedAt(String time) {
+    return 'スナップショット更新日時: $time';
+  }
 
   @override
   String get errorRetry => '再試行';

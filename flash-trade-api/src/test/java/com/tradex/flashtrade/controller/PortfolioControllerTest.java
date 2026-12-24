@@ -2,10 +2,20 @@ package com.tradex.flashtrade.controller;
 
 import com.tradex.flashtrade.dto.portfolio.OrderResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
+import com.tradex.flashtrade.dto.portfolio.PortfolioSyncStatusResponse;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.exception.GlobalExceptionHandler;
+import com.tradex.flashtrade.config.SecurityConfig;
+import com.tradex.flashtrade.config.ApiJsonConfig;
+import com.tradex.flashtrade.security.JwtTokenProvider;
+import com.tradex.flashtrade.security.UserDetailsServiceImpl;
+import com.tradex.flashtrade.service.PositionAggregatorService;
 import com.tradex.flashtrade.service.PortfolioService;
+import com.tradex.flashtrade.service.PortfolioSnapshotService;
+import com.tradex.flashtrade.service.TokenBlacklistService;
+import com.tradex.flashtrade.service.TradeExecutionService;
+import com.tradex.flashtrade.service.UserLookupService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,10 +23,9 @@ import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfi
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.test.context.support.WithMockUser;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -31,7 +40,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     value = PortfolioController.class,
     excludeAutoConfiguration = {SecurityAutoConfiguration.class, SecurityFilterAutoConfiguration.class}
 )
-@Import(GlobalExceptionHandler.class)
+@Import({GlobalExceptionHandler.class, ApiJsonConfig.class, SecurityConfig.class})
+@WithMockUser(username = "trader01")
 class PortfolioControllerTest {
 
     @Autowired
@@ -39,6 +49,20 @@ class PortfolioControllerTest {
 
     @MockitoBean
     private PortfolioService portfolioService;
+    @MockitoBean
+    private PositionAggregatorService positionAggregatorService;
+    @MockitoBean
+    private TradeExecutionService tradeExecutionService;
+    @MockitoBean
+    private PortfolioSnapshotService portfolioSnapshotService;
+    @MockitoBean
+    private UserLookupService userLookupService;
+    @MockitoBean
+    private JwtTokenProvider jwtTokenProvider;
+    @MockitoBean
+    private UserDetailsServiceImpl userDetailsService;
+    @MockitoBean
+    private TokenBlacklistService tokenBlacklistService;
 
     // ============================================================
     // GET /api/portfolio/positions
@@ -60,11 +84,14 @@ class PortfolioControllerTest {
                 .updatedAt(LocalDateTime.now())
                 .build();
 
-        when(portfolioService.getPositions(any())).thenReturn(List.of(pos));
+        when(portfolioSnapshotService.getPositions(anyString(), isNull(), isNull())).thenReturn(List.of(pos));
+        when(userLookupService.getUserIdByUsername(anyString())).thenReturn(7L);
+        when(positionAggregatorService.deductOpenPlatformFees(eq(7L), eq("ACC001"), anyList()))
+                .thenAnswer(invocation -> invocation.getArgument(2));
 
         mockMvc.perform(get("/api/v1/portfolio/positions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
                 .andExpect(jsonPath("$.data[0].symbol").value("AAPL"))
                 .andExpect(jsonPath("$.data[0].quantity").value(100.0000));
     }
@@ -72,11 +99,11 @@ class PortfolioControllerTest {
     @Test
     @DisplayName("GET /api/portfolio/positions - 无持仓时返回空数组")
     void getPositions_emptyList() throws Exception {
-        when(portfolioService.getPositions(any())).thenReturn(List.of());
+        when(portfolioSnapshotService.getPositions(anyString(), isNull(), isNull())).thenReturn(List.of());
 
         mockMvc.perform(get("/api/v1/portfolio/positions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
                 .andExpect(jsonPath("$.data").isEmpty());
     }
 
@@ -99,12 +126,11 @@ class PortfolioControllerTest {
                 .createdAt(LocalDateTime.now())
                 .build();
 
-        when(portfolioService.getOrders(any(), isNull(), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(order)));
+        when(portfolioSnapshotService.getOrders(anyString())).thenReturn(List.of(order));
 
         mockMvc.perform(get("/api/v1/orders"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.content[0].symbol").value("AAPL"))
                 .andExpect(jsonPath("$.data.content[0].status").value("FILLED"));
     }
@@ -112,13 +138,46 @@ class PortfolioControllerTest {
     @Test
     @DisplayName("GET /api/orders - 带 status 参数时过滤订单")
     void getOrders_withStatus() throws Exception {
-        when(portfolioService.getOrders(any(), eq(OrderStatus.PENDING), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of()));
+        OrderResponse pendingOrder = OrderResponse.builder()
+                .symbol("AAPL")
+                .side(OrderSide.BUY)
+                .status(OrderStatus.PENDING)
+                .build();
+        when(portfolioSnapshotService.getOrders(anyString())).thenReturn(List.of(pendingOrder));
 
         mockMvc.perform(get("/api/v1/orders").param("status", "PENDING"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content").isEmpty());
+                .andExpect(jsonPath("$.data.content[0].status").value("PENDING"));
 
-        verify(portfolioService).getOrders(any(), eq(OrderStatus.PENDING), any(Pageable.class));
+        verify(portfolioSnapshotService).getOrders(anyString());
+    }
+
+    @Test
+    @DisplayName("GET /api/portfolio/sync-status - 返回订单与持仓快照状态")
+    void getSyncStatus_success() throws Exception {
+        when(portfolioSnapshotService.getSyncStatus(anyString())).thenReturn(
+                new PortfolioSyncStatusResponse(
+                        "TASTYTRADE",
+                        new PortfolioSyncStatusResponse.SyncState("SUCCESS", null, null, null),
+                        new PortfolioSyncStatusResponse.SyncState("RUNNING", null, null, null)));
+
+        mockMvc.perform(get("/api/v1/portfolio/sync-status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.broker_name").value("TASTYTRADE"))
+                .andExpect(jsonPath("$.data.orders.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.positions.status").value("RUNNING"));
+    }
+
+    @Test
+    @DisplayName("GET /api/portfolio/asset-view - 未绑定券商账户时返回空数组")
+    void getAssetView_withoutBoundAccountReturnsEmptyList() throws Exception {
+        when(portfolioSnapshotService.hasCurrentBoundAccount(anyString())).thenReturn(false);
+
+        mockMvc.perform(get("/api/v1/portfolio/asset-view"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        verifyNoInteractions(positionAggregatorService, tradeExecutionService);
     }
 }

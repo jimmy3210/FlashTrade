@@ -1,0 +1,22 @@
+CREATE TABLE `login_log` (
+  `id` bigint NOT NULL AUTO_INCREMENT COMMENT '日志ID',
+  `user_name` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '用户名',
+  `user_id` bigint DEFAULT NULL COMMENT '用户ID（登录成功时）',
+  `login_status` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '登录状态：SUCCESS/FAILED',
+  `failed_reason` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '失败原因：INVALID_PASSWORD/USER_DISABLED等',
+  `request_ip` varchar(45) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '请求IP地址',
+  `request_path` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '登录路径',
+  `user_agent` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '用户代理',
+  `device_info` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '设备信息',
+  `login_method` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '登录方式：PASSWORD/OAUTH/LDAP等',
+  `login_time` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '登录时间',
+  `session_id` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '会话ID',
+  `identity_type` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'UNKNOWN',
+  PRIMARY KEY (`id`),
+  KEY `idx_user_name` (`user_name`),
+  KEY `idx_user_id` (`user_id`),
+  KEY `idx_login_status` (`login_status`),
+  KEY `idx_login_time` (`login_time`),
+  KEY `idx_request_ip` (`request_ip`),
+  KEY `idx_login_identity` (`identity_type`,`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='登录审计日志表';

@@ -24,6 +24,9 @@ public class Watchlist {
     @Column(name = "broker_name", length = 50)
     private String brokerName;
 
+    @Column(name = "broker_synced_at")
+    private LocalDateTime brokerSyncedAt;
+
     @Column(nullable = false, length = 20)
     private String symbol;
 
@@ -60,6 +63,14 @@ public class Watchlist {
 
     public void setBrokerName(String brokerName) {
         this.brokerName = brokerName;
+    }
+
+    public LocalDateTime getBrokerSyncedAt() {
+        return brokerSyncedAt;
+    }
+
+    public void setBrokerSyncedAt(LocalDateTime brokerSyncedAt) {
+        this.brokerSyncedAt = brokerSyncedAt;
     }
 
     public String getSymbol() {

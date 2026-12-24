@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.security;
 
 import com.tradex.flashtrade.service.TokenBlacklistService;
+import com.tradex.flashtrade.security.AdminUserDetailsService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,6 +21,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider jwtTokenProvider;
     private final UserDetailsServiceImpl userDetailsService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AdminUserDetailsService adminUserDetailsService;
     private final TokenBlacklistService tokenBlacklistService;
 
     public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider,
@@ -41,14 +44,40 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 && !tokenBlacklistService.isBlacklisted(token)) {
 
             String username = jwtTokenProvider.getUsernameFromToken(token);
-            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+            String audience = jwtTokenProvider.getAudience(token);
+            String tokenType = jwtTokenProvider.getTokenType(token);
+            String requestPath = request.getRequestURI();
+            boolean webRequest = requestPath.startsWith("/api/v1/auth/web")
+                    || "/api/v1/auth/me".equals(requestPath)
+                    || requestPath.startsWith("/api/v1/admin")
+                    || requestPath.startsWith("/admin")
+                    || requestPath.startsWith("/users")
+                    || requestPath.startsWith("/positions");
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            userDetails, null, userDetails.getAuthorities());
-            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+            if (!"access".equals(tokenType)
+                    || (webRequest && !JwtTokenProvider.ADMIN_AUDIENCE.equals(audience))
+                    || (!webRequest && !JwtTokenProvider.TRADER_AUDIENCE.equals(audience))) {
+                filterChain.doFilter(request, response);
+                return;
+            }
 
-            SecurityContextHolder.getContext().setAuthentication(authentication);
+            if (JwtTokenProvider.ADMIN_AUDIENCE.equals(audience)
+                    && adminUserDetailsService == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+            UserDetails userDetails = JwtTokenProvider.ADMIN_AUDIENCE.equals(audience)
+                    ? adminUserDetailsService.loadUserByUsername(username)
+                    : userDetailsService.loadUserByUsername(username);
+
+            if (!(userDetails instanceof JwtUserDetails jwtUserDetails)
+                    || jwtTokenProvider.getAuthVersion(token) == jwtUserDetails.getAuthVersion()) {
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(
+                                userDetails, null, userDetails.getAuthorities());
+                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+            }
         }
 
         filterChain.doFilter(request, response);

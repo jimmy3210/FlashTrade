@@ -20,7 +20,7 @@ import lombok.NoArgsConstructor;
  */
 @Entity
 @Table(name = "login_log", indexes = {
-    @Index(name = "idx_username", columnList = "username"),
+    @Index(name = "idx_user_name", columnList = "user_name"),
     @Index(name = "idx_user_id", columnList = "user_id"),
     @Index(name = "idx_login_status", columnList = "login_status"),
     @Index(name = "idx_login_time", columnList = "login_time"),
@@ -36,11 +36,15 @@ public class LoginLog {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     
-    @Column(nullable = false, length = 100)
+    @Column(name = "user_name", nullable = false, length = 100)
     private String username;
     
     @Column(name = "user_id")
     private Long userId;
+
+    @Column(name = "identity_type", nullable = false, length = 16)
+    @Builder.Default
+    private String identityType = "UNKNOWN";
     
     @Column(name = "login_status", nullable = false, length = 20)
     private String loginStatus;

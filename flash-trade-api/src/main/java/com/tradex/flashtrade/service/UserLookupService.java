@@ -12,10 +12,10 @@ public class UserLookupService {
         this.userRepository = userRepository;
     }
 
-    public Long getUserIdByUsername(String username) {
-        return userRepository.findByUsername(username)
+    public Long getUserIdByUsername(String userId) {
+        return userRepository.findByUserId(userId)
                 .orElseThrow(() -> new org.springframework.security.core.userdetails
-                        .UsernameNotFoundException("用户不存在: " + username))
+                        .UsernameNotFoundException("交易用户不存在"))
                 .getId();
     }
 }

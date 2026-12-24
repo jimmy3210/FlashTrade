@@ -7,9 +7,9 @@ import jakarta.validation.constraints.NotNull;
 @Schema(description = "创建 / 更新券商账户请求")
 public class BrokerAccountRequest {
 
-    @Schema(description = "用户 ID")
+    @Schema(description = "所属公司 ID")
     @NotNull
-    private Long userId;
+    private Long companyId;
 
     @Schema(description = "券商名称或编码")
     @NotBlank
@@ -28,11 +28,19 @@ public class BrokerAccountRequest {
     @Schema(description = "开发者账号 ID，可选")
     private Long devAccountId;
 
-    @Schema(description = "API 环境，LIVE 或 SANDBOX")
+    @Schema(description = "账户 API 环境；Tastytrade 支持 MOCK/SANDBOX/LIVE，其他券商当前仅支持 MOCK")
     private String apiEnvironment;
 
-    public Long getUserId() { return userId; }
-    public void setUserId(Long userId) { this.userId = userId; }
+    @Schema(description = "Tastytrade OAuth Client Secret；仅创建/更新 Tastytrade 外部环境账户时使用",
+            accessMode = Schema.AccessMode.WRITE_ONLY)
+    private String tastytradeClientSecret;
+
+    @Schema(description = "Tastytrade personal Grant Refresh Token；仅创建/更新 Tastytrade 外部环境账户时使用",
+            accessMode = Schema.AccessMode.WRITE_ONLY)
+    private String tastytradeRefreshToken;
+
+    public Long getCompanyId() { return companyId; }
+    public void setCompanyId(Long companyId) { this.companyId = companyId; }
 
     public String getBrokerName() { return brokerName; }
     public void setBrokerName(String brokerName) { this.brokerName = brokerName; }
@@ -51,4 +59,14 @@ public class BrokerAccountRequest {
 
     public String getApiEnvironment() { return apiEnvironment; }
     public void setApiEnvironment(String apiEnvironment) { this.apiEnvironment = apiEnvironment; }
+
+    public String getTastytradeClientSecret() { return tastytradeClientSecret; }
+    public void setTastytradeClientSecret(String tastytradeClientSecret) {
+        this.tastytradeClientSecret = tastytradeClientSecret;
+    }
+
+    public String getTastytradeRefreshToken() { return tastytradeRefreshToken; }
+    public void setTastytradeRefreshToken(String tastytradeRefreshToken) {
+        this.tastytradeRefreshToken = tastytradeRefreshToken;
+    }
 }

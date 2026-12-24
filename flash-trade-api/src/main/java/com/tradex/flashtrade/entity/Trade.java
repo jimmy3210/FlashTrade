@@ -16,6 +16,9 @@ public class Trade {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    @Column(name = "broker_account_id")
+    private Long brokerAccountId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "order_id")
     private Order order;
@@ -38,6 +41,12 @@ public class Trade {
 
     @Column(nullable = false, precision = 10, scale = 4)
     private BigDecimal commission = BigDecimal.ZERO;
+
+    @Column(name = "platform_fee_rate_per_share", precision = 12, scale = 8)
+    private BigDecimal platformFeeRatePerShare;
+
+    @Column(name = "platform_fee", precision = 18, scale = 8)
+    private BigDecimal platformFee;
 
     @Column(name = "broker_name", nullable = false, length = 50)
     private String brokerName;
@@ -64,6 +73,9 @@ public class Trade {
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }
 
+    public Long getBrokerAccountId() { return brokerAccountId; }
+    public void setBrokerAccountId(Long brokerAccountId) { this.brokerAccountId = brokerAccountId; }
+
     public Order getOrder() { return order; }
     public void setOrder(Order order) { this.order = order; }
 
@@ -84,6 +96,14 @@ public class Trade {
 
     public BigDecimal getCommission() { return commission; }
     public void setCommission(BigDecimal commission) { this.commission = commission; }
+
+    public BigDecimal getPlatformFeeRatePerShare() { return platformFeeRatePerShare; }
+    public void setPlatformFeeRatePerShare(BigDecimal platformFeeRatePerShare) {
+        this.platformFeeRatePerShare = platformFeeRatePerShare;
+    }
+
+    public BigDecimal getPlatformFee() { return platformFee; }
+    public void setPlatformFee(BigDecimal platformFee) { this.platformFee = platformFee; }
 
     public String getBrokerName() { return brokerName; }
     public void setBrokerName(String brokerName) { this.brokerName = brokerName; }

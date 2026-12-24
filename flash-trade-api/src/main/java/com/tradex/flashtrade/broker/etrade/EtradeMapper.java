@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -101,10 +102,22 @@ public class EtradeMapper {
                 .side(normalizeAction(order.getOrderAction()))
                 .quantity(order.getOrderedQuantity() != null ? BigDecimal.valueOf(order.getOrderedQuantity()) : null)
                 .price(order.getLimitPrice() != null ? BigDecimal.valueOf(order.getLimitPrice()) : null)
-                .status(order.getStatus())
+                .status(normalizeOrderStatus(order.getStatus()))
                 .createdAt(epochMillisToUtc(order.getPlacedTime()))
                 .filledAt(epochMillisToUtc(order.getExecutedTime()))
                 .build();
+    }
+
+    private String normalizeOrderStatus(String status) {
+        if (status == null) return null;
+        return switch (status.trim().toUpperCase(Locale.ROOT)) {
+            case "OPEN", "CANCEL_REQUESTED" -> "PENDING";
+            case "EXECUTED" -> "FILLED";
+            case "CANCELLED", "CANCELED" -> "CANCELLED";
+            case "EXPIRED" -> "EXPIRED";
+            case "REJECTED" -> "REJECTED";
+            default -> status.trim().toUpperCase(Locale.ROOT);
+        };
     }
 
     private String extractSymbol(EtradeOrder order) {

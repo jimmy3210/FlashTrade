@@ -225,10 +225,13 @@ public class SchwabMapper {
         if (status == null) return null;
         return switch (status.toUpperCase()) {
             case "FILLED"              -> "FILLED";
-            case "CANCELED", "EXPIRED" -> "CANCELLED";
+            case "CANCELED", "CANCELLED" -> "CANCELLED";
+            case "EXPIRED"              -> "EXPIRED";
             case "REJECTED"            -> "REJECTED";
-            case "WORKING", "QUEUED",
-                 "ACCEPTED"            -> "PENDING";
+            case "PARTIALLY_FILLED"    -> "PARTIALLY_FILLED";
+            case "WORKING", "QUEUED", "ACCEPTED",
+                 "PENDING_ACTIVATION", "AWAITING_PARENT_ORDER",
+                 "AWAITING_CONDITION"  -> "PENDING";
             default                    -> status;
         };
     }

@@ -131,6 +131,12 @@ abstract class AppLocalizations {
   /// **'订单'**
   String get navOrders;
 
+  /// No description provided for @navPerformance.
+  ///
+  /// In zh, this message translates to:
+  /// **'业绩'**
+  String get navPerformance;
+
   /// No description provided for @loginTitle.
   ///
   /// In zh, this message translates to:
@@ -146,7 +152,7 @@ abstract class AppLocalizations {
   /// No description provided for @loginUsername.
   ///
   /// In zh, this message translates to:
-  /// **'用户名'**
+  /// **'登录 ID'**
   String get loginUsername;
 
   /// No description provided for @loginPassword.
@@ -154,6 +160,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'密码'**
   String get loginPassword;
+
+  /// No description provided for @loginRememberUsername.
+  ///
+  /// In zh, this message translates to:
+  /// **'记住用户名'**
+  String get loginRememberUsername;
 
   /// No description provided for @loginButton.
   ///
@@ -164,7 +176,7 @@ abstract class AppLocalizations {
   /// No description provided for @loginDemoHint.
   ///
   /// In zh, this message translates to:
-  /// **'本地测试请使用种子管理员账号：admin / admin123。前端不再提供 Demo 自动填充。'**
+  /// **'本地测试请使用种子管理员用户名 ft_x7pL2mK9，并输入本地环境配置的密码。前端不再提供示例账号自动填充。'**
   String get loginDemoHint;
 
   /// No description provided for @loginErrorEmpty.
@@ -239,11 +251,347 @@ abstract class AppLocalizations {
   /// **'退出登录'**
   String get homeLogout;
 
+  /// No description provided for @logoutServerRevocationUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已清除本机凭证，但服务器会话撤销未确认。'**
+  String get logoutServerRevocationUnconfirmed;
+
   /// No description provided for @homeRefresh.
   ///
   /// In zh, this message translates to:
   /// **'刷新'**
   String get homeRefresh;
+
+  /// No description provided for @networkUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'未检测到网络连接，请连接网络后重试。'**
+  String get networkUnavailable;
+
+  /// No description provided for @serverConnectionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'仍无法连接服务器，请检查网络或联系管理员。'**
+  String get serverConnectionFailed;
+
+  /// No description provided for @serverConnecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接服务器…'**
+  String get serverConnecting;
+
+  /// No description provided for @marketStreamReconnecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'实时行情连接中断，正在尝试重连；其他功能仍可继续使用。'**
+  String get marketStreamReconnecting;
+
+  /// No description provided for @settingsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'设置'**
+  String get settingsTitle;
+
+  /// No description provided for @settingsClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭设置'**
+  String get settingsClose;
+
+  /// No description provided for @settingsChangePasswordTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'修改密码'**
+  String get settingsChangePasswordTitle;
+
+  /// No description provided for @settingsPasswordLengthHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'密码至少 12 位，最多 100 位；推荐 12 至 36 位。'**
+  String get settingsPasswordLengthHint;
+
+  /// No description provided for @settingsPasswordAdvice.
+  ///
+  /// In zh, this message translates to:
+  /// **'• 至少包含一个大写字母、一个小写字母、一个数字和一个特殊字符。\n• 推荐密码长度为 12 至 36 个字符。\n• 不要使用姓名、生日、手机号等个人信息。'**
+  String get settingsPasswordAdvice;
+
+  /// No description provided for @settingsCurrentPassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前密码'**
+  String get settingsCurrentPassword;
+
+  /// No description provided for @settingsNewPassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'新密码'**
+  String get settingsNewPassword;
+
+  /// No description provided for @settingsConfirmPassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认新密码'**
+  String get settingsConfirmPassword;
+
+  /// No description provided for @settingsCurrentPasswordRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入当前密码。'**
+  String get settingsCurrentPasswordRequired;
+
+  /// No description provided for @settingsNewPasswordRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入新密码。'**
+  String get settingsNewPasswordRequired;
+
+  /// No description provided for @settingsConfirmPasswordRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请再次输入新密码。'**
+  String get settingsConfirmPasswordRequired;
+
+  /// No description provided for @settingsPasswordsDoNotMatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'两次输入的新密码不一致。'**
+  String get settingsPasswordsDoNotMatch;
+
+  /// No description provided for @settingsPasswordUnchanged.
+  ///
+  /// In zh, this message translates to:
+  /// **'新密码不能与当前密码相同。'**
+  String get settingsPasswordUnchanged;
+
+  /// No description provided for @settingsCurrentPasswordIncorrect.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前密码不正确。'**
+  String get settingsCurrentPasswordIncorrect;
+
+  /// No description provided for @settingsPasswordChangeSuccess.
+  ///
+  /// In zh, this message translates to:
+  /// **'密码已修改。'**
+  String get settingsPasswordChangeSuccess;
+
+  /// No description provided for @settingsPasswordChangeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'密码修改失败，请检查输入后重试。'**
+  String get settingsPasswordChangeFailed;
+
+  /// No description provided for @settingsPasswordChangeUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时无法确认密码是否修改成功，请使用新密码尝试登录。'**
+  String get settingsPasswordChangeUnconfirmed;
+
+  /// No description provided for @settingsSavePassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存新密码'**
+  String get settingsSavePassword;
+
+  /// No description provided for @settingsShowPasswords.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示密码'**
+  String get settingsShowPasswords;
+
+  /// No description provided for @settingsHidePasswords.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏密码'**
+  String get settingsHidePasswords;
+
+  /// No description provided for @settingsDisplayNameTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户信息'**
+  String get settingsDisplayNameTitle;
+
+  /// No description provided for @settingsBasicProfile.
+  ///
+  /// In zh, this message translates to:
+  /// **'基本资料'**
+  String get settingsBasicProfile;
+
+  /// No description provided for @settingsDisplayName.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户名'**
+  String get settingsDisplayName;
+
+  /// No description provided for @settingsDisplayNameRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入用户名。'**
+  String get settingsDisplayNameRequired;
+
+  /// No description provided for @settingsDisplayNameTooLong.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户名最多 50 个字符。'**
+  String get settingsDisplayNameTooLong;
+
+  /// No description provided for @settingsSaveDisplayName.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存用户名'**
+  String get settingsSaveDisplayName;
+
+  /// No description provided for @settingsDisplayNameSuccess.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户名已更新。'**
+  String get settingsDisplayNameSuccess;
+
+  /// No description provided for @settingsDisplayNameFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户名更新失败，请重试。'**
+  String get settingsDisplayNameFailed;
+
+  /// No description provided for @settingsProfileLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法加载用户资料，请检查网络后重试。'**
+  String get settingsProfileLoadFailed;
+
+  /// No description provided for @settingsProfileSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理您的账户基础信息与会话安全'**
+  String get settingsProfileSubtitle;
+
+  /// No description provided for @settingsAccountId.
+  ///
+  /// In zh, this message translates to:
+  /// **'账户 ID'**
+  String get settingsAccountId;
+
+  /// No description provided for @settingsTraderAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'交易账户'**
+  String get settingsTraderAccount;
+
+  /// No description provided for @settingsSessionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话与安全'**
+  String get settingsSessionTitle;
+
+  /// No description provided for @settingsSessionDescription.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看当前会话状态，或退出当前登录。'**
+  String get settingsSessionDescription;
+
+  /// No description provided for @settingsCurrentSession.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前会话'**
+  String get settingsCurrentSession;
+
+  /// No description provided for @settingsSessionActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'已登录'**
+  String get settingsSessionActive;
+
+  /// No description provided for @settingsLogoutCurrentSession.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出登录'**
+  String get settingsLogoutCurrentSession;
+
+  /// No description provided for @settingsProfileLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在加载用户信息…'**
+  String get settingsProfileLoading;
+
+  /// No description provided for @settingsProfileRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试'**
+  String get settingsProfileRetry;
+
+  /// No description provided for @notificationsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息通知'**
+  String get notificationsTitle;
+
+  /// No description provided for @notificationsRecentHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅显示最近 7 天的通知。'**
+  String get notificationsRecentHint;
+
+  /// No description provided for @notificationsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近 7 天没有通知。'**
+  String get notificationsEmpty;
+
+  /// No description provided for @notificationsLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'通知加载失败，请检查连接后重试。'**
+  String get notificationsLoadFailed;
+
+  /// No description provided for @notificationsRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试'**
+  String get notificationsRetry;
+
+  /// No description provided for @notificationsRefresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新通知'**
+  String get notificationsRefresh;
+
+  /// No description provided for @notificationsClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭通知'**
+  String get notificationsClose;
+
+  /// No description provided for @notificationsRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'已读'**
+  String get notificationsRead;
+
+  /// No description provided for @notificationsUnread.
+  ///
+  /// In zh, this message translates to:
+  /// **'未读'**
+  String get notificationsUnread;
+
+  /// No description provided for @notificationsMarkRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'标记已读'**
+  String get notificationsMarkRead;
+
+  /// No description provided for @notificationsMarkAllRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部标记已读'**
+  String get notificationsMarkAllRead;
+
+  /// No description provided for @notificationsActionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新通知状态失败，请刷新后确认。'**
+  String get notificationsActionFailed;
 
   /// No description provided for @portfolioTitle.
   ///
@@ -280,6 +628,180 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'暂无持仓'**
   String get portfolioEmpty;
+
+  /// No description provided for @performanceTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'业绩查询'**
+  String get performanceTitle;
+
+  /// No description provided for @performanceMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'月份'**
+  String get performanceMonth;
+
+  /// No description provided for @performanceDaily.
+  ///
+  /// In zh, this message translates to:
+  /// **'每日'**
+  String get performanceDaily;
+
+  /// No description provided for @performanceDate.
+  ///
+  /// In zh, this message translates to:
+  /// **'日期'**
+  String get performanceDate;
+
+  /// No description provided for @performanceTotalPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'总盈亏'**
+  String get performanceTotalPnl;
+
+  /// No description provided for @performanceRealizedPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'已实现盈亏'**
+  String get performanceRealizedPnl;
+
+  /// No description provided for @performanceMarketValue.
+  ///
+  /// In zh, this message translates to:
+  /// **'账户市值'**
+  String get performanceMarketValue;
+
+  /// No description provided for @performanceEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近三个月暂无业绩数据。'**
+  String get performanceEmpty;
+
+  /// No description provided for @performanceLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'业绩数据加载失败，请稍后重试。'**
+  String get performanceLoadFailed;
+
+  /// No description provided for @performanceRefresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新业绩'**
+  String get performanceRefresh;
+
+  /// No description provided for @performanceRecentThreeMonths.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近3个月'**
+  String get performanceRecentThreeMonths;
+
+  /// No description provided for @performanceRecentOneMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近1个月'**
+  String get performanceRecentOneMonth;
+
+  /// No description provided for @performanceRecentTwoMonths.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近2个月'**
+  String get performanceRecentTwoMonths;
+
+  /// No description provided for @performanceDateRange.
+  ///
+  /// In zh, this message translates to:
+  /// **'按日期范围'**
+  String get performanceDateRange;
+
+  /// No description provided for @performanceQuery.
+  ///
+  /// In zh, this message translates to:
+  /// **'查询'**
+  String get performanceQuery;
+
+  /// No description provided for @performanceReset.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置'**
+  String get performanceReset;
+
+  /// No description provided for @performancePeriod.
+  ///
+  /// In zh, this message translates to:
+  /// **'统计时间'**
+  String get performancePeriod;
+
+  /// No description provided for @performanceLatestTotalPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新总盈亏'**
+  String get performanceLatestTotalPnl;
+
+  /// No description provided for @performanceLatestRealizedPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新已实现盈亏'**
+  String get performanceLatestRealizedPnl;
+
+  /// No description provided for @performanceMonthlyTrend.
+  ///
+  /// In zh, this message translates to:
+  /// **'月末总盈亏走势'**
+  String get performanceMonthlyTrend;
+
+  /// No description provided for @performanceDailyTrend.
+  ///
+  /// In zh, this message translates to:
+  /// **'每日总盈亏走势'**
+  String get performanceDailyTrend;
+
+  /// No description provided for @performanceSnapshotDays.
+  ///
+  /// In zh, this message translates to:
+  /// **'快照天数'**
+  String get performanceSnapshotDays;
+
+  /// No description provided for @performanceMonthEndPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'期末总盈亏'**
+  String get performanceMonthEndPnl;
+
+  /// No description provided for @performanceMonthEndRealizedPnl.
+  ///
+  /// In zh, this message translates to:
+  /// **'期末已实现盈亏'**
+  String get performanceMonthEndRealizedPnl;
+
+  /// No description provided for @performanceDownloadReport.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载 CSV'**
+  String get performanceDownloadReport;
+
+  /// No description provided for @performanceReportDownloaded.
+  ///
+  /// In zh, this message translates to:
+  /// **'业绩 CSV 已下载。'**
+  String get performanceReportDownloaded;
+
+  /// No description provided for @performanceDownloadRecentData.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载最近3个月 CSV'**
+  String get performanceDownloadRecentData;
+
+  /// No description provided for @performanceLatestSnapshot.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新快照'**
+  String get performanceLatestSnapshot;
+
+  /// No description provided for @performanceSnapshotMetricsNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'月度数据展示各月最后一条账户快照。'**
+  String get performanceSnapshotMetricsNote;
 
   /// No description provided for @tradeTitle.
   ///
@@ -598,6 +1120,115 @@ abstract class AppLocalizations {
   /// **'持仓'**
   String get desktopPositions;
 
+  /// No description provided for @closeAllPositionsButton.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键平仓'**
+  String get closeAllPositionsButton;
+
+  /// No description provided for @closeAllPositionsPreviewTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认平仓计划'**
+  String get closeAllPositionsPreviewTitle;
+
+  /// No description provided for @closeAllPositionsWarning.
+  ///
+  /// In zh, this message translates to:
+  /// **'以下计划基于当前持仓，确认后将按市价 DAY 逐笔提交。提交受理不代表已成交；若结果未确认，请勿重复提交。'**
+  String get closeAllPositionsWarning;
+
+  /// No description provided for @closeAllPositionsConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认提交 {count} 笔平仓订单'**
+  String closeAllPositionsConfirm(int count);
+
+  /// No description provided for @closeAllPositionsCancel.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消'**
+  String get closeAllPositionsCancel;
+
+  /// No description provided for @closeAllPositionsDismiss.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get closeAllPositionsDismiss;
+
+  /// No description provided for @closeAllPositionsEffectClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'平仓'**
+  String get closeAllPositionsEffectClose;
+
+  /// No description provided for @closeAllPositionsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前没有可平持仓'**
+  String get closeAllPositionsEmpty;
+
+  /// No description provided for @closeAllPositionsLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'处理中…'**
+  String get closeAllPositionsLoading;
+
+  /// No description provided for @closeAllPositionsResultTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'平仓订单提交结果'**
+  String get closeAllPositionsResultTitle;
+
+  /// No description provided for @closeAllPositionsStatusAccepted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已受理（未确认成交）'**
+  String get closeAllPositionsStatusAccepted;
+
+  /// No description provided for @closeAllPositionsStatusUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待订单确认结果'**
+  String get closeAllPositionsStatusUnknown;
+
+  /// No description provided for @closeAllPositionsStatusNotSubmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'未提交'**
+  String get closeAllPositionsStatusNotSubmitted;
+
+  /// No description provided for @closeAllPositionsStatusRejected.
+  ///
+  /// In zh, this message translates to:
+  /// **'未提交/已拒绝'**
+  String get closeAllPositionsStatusRejected;
+
+  /// No description provided for @closeAllPositionsPreviewFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法获取完整的平仓预览，未提交订单。'**
+  String get closeAllPositionsPreviewFailed;
+
+  /// No description provided for @closeAllPositionsExecutionUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'提交结果尚未确认，请勿重复提交。'**
+  String get closeAllPositionsExecutionUnknown;
+
+  /// No description provided for @closeAllPositionsOrderLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'{symbol} · {positionEffect} {side} {quantity} · {orderType} / {timeInForce}'**
+  String closeAllPositionsOrderLine(
+    String symbol,
+    String positionEffect,
+    String side,
+    int quantity,
+    String orderType,
+    String timeInForce,
+  );
+
   /// No description provided for @desktopDailyPnl.
   ///
   /// In zh, this message translates to:
@@ -631,7 +1262,7 @@ abstract class AppLocalizations {
   /// No description provided for @desktopSearchStocksHint.
   ///
   /// In zh, this message translates to:
-  /// **'搜索股票'**
+  /// **'搜索股票代码'**
   String get desktopSearchStocksHint;
 
   /// No description provided for @desktopMarket.
@@ -651,6 +1282,54 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'现金'**
   String get desktopCash;
+
+  /// No description provided for @desktopMarketPreMarket.
+  ///
+  /// In zh, this message translates to:
+  /// **'盘前'**
+  String get desktopMarketPreMarket;
+
+  /// No description provided for @desktopMarketOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'盘中'**
+  String get desktopMarketOpen;
+
+  /// No description provided for @desktopMarketAfterHours.
+  ///
+  /// In zh, this message translates to:
+  /// **'盘后'**
+  String get desktopMarketAfterHours;
+
+  /// No description provided for @desktopMarketOvernight.
+  ///
+  /// In zh, this message translates to:
+  /// **'夜盘'**
+  String get desktopMarketOvernight;
+
+  /// No description provided for @desktopMarketClosed.
+  ///
+  /// In zh, this message translates to:
+  /// **'休市'**
+  String get desktopMarketClosed;
+
+  /// No description provided for @desktopMarketUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'未知'**
+  String get desktopMarketUnknown;
+
+  /// No description provided for @desktopAccountNotBound.
+  ///
+  /// In zh, this message translates to:
+  /// **'未绑定'**
+  String get desktopAccountNotBound;
+
+  /// No description provided for @desktopHeaderDataUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'不可用'**
+  String get desktopHeaderDataUnavailable;
 
   /// No description provided for @desktopWatchList.
   ///
@@ -862,11 +1541,47 @@ abstract class AppLocalizations {
   /// **'已连接'**
   String get desktopConnected;
 
+  /// No description provided for @desktopIndexDataUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'指数行情暂无数据'**
+  String get desktopIndexDataUnavailable;
+
   /// No description provided for @errorLoadFailed.
   ///
   /// In zh, this message translates to:
   /// **'数据加载失败'**
   String get errorLoadFailed;
+
+  /// No description provided for @portfolioSnapshotSyncRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台同步中；当前显示最近一次保存的快照'**
+  String get portfolioSnapshotSyncRunning;
+
+  /// No description provided for @portfolioSnapshotSyncFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步失败；当前显示最近一次保存的快照'**
+  String get portfolioSnapshotSyncFailed;
+
+  /// No description provided for @portfolioSnapshotSyncFailedAt.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步失败；当前显示最近成功快照（{time}）'**
+  String portfolioSnapshotSyncFailedAt(Object time);
+
+  /// No description provided for @portfolioSnapshotNotSynced.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在等待账户首次同步'**
+  String get portfolioSnapshotNotSynced;
+
+  /// No description provided for @portfolioSnapshotUpdatedAt.
+  ///
+  /// In zh, this message translates to:
+  /// **'快照更新时间：{time}'**
+  String portfolioSnapshotUpdatedAt(String time);
 
   /// No description provided for @errorRetry.
   ///

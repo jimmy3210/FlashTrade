@@ -1,0 +1,4 @@
+name: flashtrade
+
+include:
+  - path: ./flash-trade-api/docker/docker-compose.yml

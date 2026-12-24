@@ -1,5 +1,7 @@
 package com.tradex.flashtrade.dto.broker;
 
+import java.util.List;
+
 public class BrokerConfigResponse {
 
     private String brokerName;
@@ -7,6 +9,7 @@ public class BrokerConfigResponse {
     private String baseUrl;
     private boolean mockEnabled;
     private String updatedAt;
+    private List<String> availableAccountEnvironments = List.of();
 
     public BrokerConfigResponse() {
     }
@@ -59,5 +62,13 @@ public class BrokerConfigResponse {
 
     public void setUpdatedAt(String updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public List<String> getAvailableAccountEnvironments() {
+        return availableAccountEnvironments;
+    }
+
+    public void setAvailableAccountEnvironments(List<String> availableAccountEnvironments) {
+        this.availableAccountEnvironments = availableAccountEnvironments;
     }
 }

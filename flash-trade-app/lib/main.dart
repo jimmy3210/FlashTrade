@@ -11,6 +11,7 @@ void main() async {
 
   const WindowOptions windowOptions = WindowOptions(
     size: Size(1400, 900),
+    minimumSize: Size(1400, 900),
     center: true,
     backgroundColor: Colors.transparent,
     skipTaskbar: false,

@@ -17,8 +17,26 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     Page<Order> findByUserIdAndStatusOrderByCreatedAtDesc(
             Long userId, OrderStatus status, Pageable pageable);
 
+    Page<Order> findByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, Pageable pageable);
+
+    Page<Order> findByUserIdAndAccountIdAndBrokerNameAndStatusOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, OrderStatus status, Pageable pageable);
+
     /** 不分页：获取全部委托（用于 paginated=false） */
     List<Order> findByUserIdOrderByCreatedAtDesc(Long userId);
+
+    List<Order> findByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName);
+
+    List<Order> findByUserIdAndAccountIdAndBrokerNameAndStatusOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, OrderStatus status);
+
+    List<Order> findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, List<OrderStatus> statuses);
+
+    Optional<Order> findFirstByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName, List<OrderStatus> statuses);
 
     /** 不分页：指定状态获取全部委托 */
     List<Order> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, OrderStatus status);
@@ -26,10 +44,17 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     Optional<Order> findByExternalOrderIdAndBrokerName(
             String externalOrderId, String brokerName);
 
+    Optional<Order> findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
+            Long userId, String accountId, String brokerName, String externalOrderId);
+
+    Optional<Order> findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
+            Long userId, String accountId, String brokerName, String clientOrderId);
+
+    Optional<Order> findFirstByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+            Long userId, String accountId, String brokerName);
+
     /** 聚合用：按用户 + 账户 + 状态列表查询委托 */
     List<Order> findByUserIdAndAccountIdAndStatusInOrderByCreatedAtDesc(
             Long userId, String accountId, List<OrderStatus> statuses);
 
-    /** 幂等查询：按 clientOrderId 查是否已存在 */
-    Optional<Order> findByExternalOrderId(String externalOrderId);
 }

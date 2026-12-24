@@ -1,6 +1,6 @@
-# Tastytrade 完整 API 参考
+# Tastytrade API 参考（旧版摘要）
 
-> 本文件按官方 OpenAPI 规范整理，覆盖当前 tastytrade 可用的主要 REST API 组。目的是帮助开发者在实装时快速判断“哪个 API 实现哪个功能”。
+> 本文件为旧版、不完整的摘要，已由[内部版 1.0 全量摘要](api-reference-v1.0.md)取代。请勿依据本文判断当前 API 覆盖范围；本文保留仅为兼容旧链接。
 
 ---
 

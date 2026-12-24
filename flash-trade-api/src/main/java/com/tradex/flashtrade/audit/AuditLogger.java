@@ -14,6 +14,7 @@ import com.tradex.flashtrade.repository.ApiCallLogRepository;
 import com.tradex.flashtrade.repository.LoginLogRepository;
 import com.tradex.flashtrade.repository.OperationLogRepository;
 import com.tradex.flashtrade.repository.SystemEventLogRepository;
+import com.tradex.flashtrade.security.AuthService;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -29,6 +30,7 @@ public class AuditLogger {
     @Autowired private LoginLogRepository loginLogRepository;
     @Autowired private ApiCallLogRepository apiCallLogRepository;
     @Autowired private SystemEventLogRepository systemEventLogRepository;
+    @Autowired(required = false) private AuthService securityAuthService;
     
     /**
      * 记录操作日志
@@ -41,6 +43,7 @@ public class AuditLogger {
         try {
                 OperationLog operationLog = OperationLog.builder()
                 .operatorId(operatorId)
+                .identityType(currentIdentityType())
                 .operatorUsername(operatorUsername)
                 .operation(operation)
                 .targetType(targetType)
@@ -76,6 +79,7 @@ public class AuditLogger {
             LoginLog loginLog = LoginLog.builder()
                 .username(username)
                 .userId(userId)
+                .identityType(normalizeIdentityType(loginMethodIdentity(loginMethod)))
                 .loginStatus(loginStatus)
                 .failedReason(failedReason)
                 .requestIp(requestIp)
@@ -107,11 +111,16 @@ public class AuditLogger {
                           Integer responseCode, Long responseTimeMs,
                           String requestIp, String userAgent, boolean isCritical) {
         try {
+            String identityType = normalizeIdentityType(
+                    securityAuthService == null
+                                    ? null
+                                    : securityAuthService.getCurrentIdentityType());
             // 异步记录，避免影响响应时间
             new Thread(() -> {
                 try {
                     ApiCallLog apiCallLog = ApiCallLog.builder()
                         .userId(userId)
+                                .identityType(identityType)
                         .username(username)
                         .httpMethod(httpMethod)
                         .endpoint(endpoint)
@@ -142,6 +151,34 @@ public class AuditLogger {
         }
     }
     
+    private String currentIdentityType() {
+        if (securityAuthService == null) {
+            return "UNKNOWN";
+        }
+        return normalizeIdentityType(securityAuthService.getCurrentIdentityType());
+    }
+
+    private String normalizeIdentityType(String identityType) {
+        if ("ADMIN".equals(identityType) || "TRADER".equals(identityType)) {
+            return identityType;
+        }
+        return "UNKNOWN";
+    }
+
+    private String loginMethodIdentity(String loginMethod) {
+        if (loginMethod == null) {
+            return null;
+        }
+        String normalized = loginMethod.toUpperCase();
+        if (normalized.contains("WEB") || normalized.contains("ADMIN")) {
+            return "ADMIN";
+        }
+        if (normalized.contains("TRADER") || normalized.contains("PASSWORD")) {
+            return "TRADER";
+        }
+        return null;
+    }
+
     /**
      * 记录系统事件日志
      */

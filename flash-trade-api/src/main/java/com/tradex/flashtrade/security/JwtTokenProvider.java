@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Date;
+import java.util.UUID;
 
 /**
  * JWT 生成 / 验证组件
@@ -26,6 +27,9 @@ import java.util.Date;
 @Component
 @RefreshScope
 public class JwtTokenProvider {
+
+    public static final String ADMIN_AUDIENCE = "flash-trade-admin";
+    public static final String TRADER_AUDIENCE = "flash-trade-trader";
 
     private static final Logger logger = LoggerFactory.getLogger(JwtTokenProvider.class);
 
@@ -55,17 +59,39 @@ public class JwtTokenProvider {
     }
 
     public String generateAccessToken(String username) {
-        return buildToken(username, jwtExpirationMs);
+        return generateAccessToken(username, TRADER_AUDIENCE);
+    }
+
+    public String generateAccessToken(String username, String audience) {
+        return generateAccessToken(username, audience, 0);
+    }
+
+    public String generateAccessToken(String username, String audience, int authVersion) {
+        return buildToken(username, audience, "access", jwtExpirationMs, authVersion);
     }
 
     public String generateRefreshToken(String username) {
-        return buildToken(username, refreshExpirationMs);
+        return generateRefreshToken(username, TRADER_AUDIENCE);
     }
 
-    private String buildToken(String subject, long expirationMs) {
+    public String generateRefreshToken(String username, String audience) {
+        return generateRefreshToken(username, audience, 0);
+    }
+
+    public String generateRefreshToken(String username, String audience, int authVersion) {
+        return buildToken(username, audience, "refresh", refreshExpirationMs, authVersion);
+    }
+
+    private String buildToken(
+            String subject, String audience, String tokenType, long expirationMs, int authVersion) {
         Date now = new Date();
         return Jwts.builder()
                 .subject(subject)
+                .audience().add(audience).and()
+                .claim("typ", tokenType)
+                .claim("identity_type", ADMIN_AUDIENCE.equals(audience) ? "ADMIN" : "TRADER")
+                .claim("ver", authVersion)
+                .id(UUID.randomUUID().toString())
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + expirationMs))
                 .signWith(getSigningKey())
@@ -74,6 +100,23 @@ public class JwtTokenProvider {
 
     public String getUsernameFromToken(String token) {
         return parseClaims(token).getSubject();
+    }
+
+    public String getAudience(String token) {
+        Claims claims = parseClaims(token);
+        if (claims.getAudience() == null || claims.getAudience().isEmpty()) {
+            return null;
+        }
+        return claims.getAudience().iterator().next();
+    }
+
+    public String getTokenType(String token) {
+        return parseClaims(token).get("typ", String.class);
+    }
+
+    public int getAuthVersion(String token) {
+        Integer version = parseClaims(token).get("ver", Integer.class);
+        return version == null ? 0 : version;
     }
 
     public boolean validateToken(String token) {

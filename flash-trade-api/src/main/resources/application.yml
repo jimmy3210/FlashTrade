@@ -1,5 +1,35 @@
 # Spring Boot 配置基础文件
 # 激活的 profile 由环境变量 SPRING_PROFILES_ACTIVE 控制，默认使用 dev
+app:
+  fees:
+    default-per-share: ${APP_FEES_DEFAULT_PER_SHARE:0.004}
+  tastytrade:
+    base-url: ${TASTYTRADE_PRODUCTION_BASE_URL:https://api.tastyworks.com}
+    sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}
+    order-dry-run-enabled: ${TASTYTRADE_ORDER_DRY_RUN_ENABLED:false}
+    request-limit:
+      global-read-per-second: ${TASTYTRADE_RATE_LIMIT_GLOBAL_READ_PER_SECOND:10}
+      account-read-per-second: ${TASTYTRADE_RATE_LIMIT_ACCOUNT_READ_PER_SECOND:5}
+      market-data-per-second: ${TASTYTRADE_RATE_LIMIT_MARKET_DATA_PER_SECOND:3}
+      authentication-per-second: ${TASTYTRADE_RATE_LIMIT_AUTHENTICATION_PER_SECOND:2}
+      order-read-interval-seconds: ${TASTYTRADE_RATE_LIMIT_ORDER_READ_INTERVAL_SECONDS:3}
+      positions-read-interval-seconds: ${TASTYTRADE_RATE_LIMIT_POSITIONS_READ_INTERVAL_SECONDS:3}
+      max-wait-millis: ${TASTYTRADE_RATE_LIMIT_MAX_WAIT_MILLIS:5000}
+      retry-base-delay-millis: ${TASTYTRADE_RATE_LIMIT_RETRY_BASE_DELAY_MILLIS:1000}
+    market-stream:
+      enabled: ${TASTYTRADE_MARKET_STREAM_ENABLED:false}
+    account-stream:
+      enabled: ${TASTYTRADE_ACCOUNT_STREAM_ENABLED:false}
+  security:
+    # Empty by default: forwarding headers are ignored until trusted proxy CIDRs are configured.
+    trusted-proxies: ${APP_SECURITY_TRUSTED_PROXIES:}
+    broker-dev-account:
+      encryption-key-file: ${BROKER_DEV_ACCOUNT_ENCRYPTION_KEY_FILE:/run/secrets/broker_dev_account_encryption_key}
+    bootstrap-super-admin:
+      enabled: ${BOOTSTRAP_SUPER_ADMIN_ENABLED:false}
+      username: ${BOOTSTRAP_SUPER_ADMIN_USERNAME:}
+      password-file: ${BOOTSTRAP_SUPER_ADMIN_PASSWORD_FILE:}
+
 spring:
   application:
     name: FlashTradeAPI
@@ -42,6 +72,8 @@ springdoc:
 # flashtrade.fix.enabled=true にすることで FIX 機能が有効化される
 # ============================================================
 flashtrade:
+  mock:
+    base-url: ${FLASH_TRADE_MOCK_BASE_URL:http://localhost:8090}
   fix:
     enabled: false          # 本番/開発で true に変更（または profiles で上書き）
     log-directory: logs/fix
@@ -73,4 +105,3 @@ flashtrade:
       enabled: false        # dev/test profile では true に設定
       port: 9876
       fix-version: "FIX.4.2"
-

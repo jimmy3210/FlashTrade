@@ -49,6 +49,7 @@
 import { ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import request from "@/utils/request";
+import { validatePasswordPolicy } from "@/utils/passwordPolicy";
 
 const router = useRouter();
 const users = ref<any[]>([]);
@@ -97,6 +98,11 @@ const toggle = async (u: any) => {
 const changePwd = async (u: any) => {
   const pwd = prompt(`请输入 ${u.userId} 的新密码`);
   if (!pwd) return;
+  const policyError = validatePasswordPolicy(pwd);
+  if (policyError) {
+    alert(policyError);
+    return;
+  }
 
   await request.post(`/users/${u.userId}/password`, {
     password: pwd

@@ -27,10 +27,9 @@ app:
 
   tastytrade:
     # 系统内部统一命名为 Tastytrade
-    # 真实域名仍可能保留 legacy URL：https://api.cert.tastyworks.com
-    # 这是同一平台的官方历史接口域名，不是不同券商
     mock-enabled: true
-    base-url: ${TASTYTRADE_BASE_URL:https://api.cert.tastyworks.com}
+    base-url: ${TASTYTRADE_PRODUCTION_BASE_URL:https://api.tastyworks.com}
+    sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}
 
   websocket:
     push-interval-ms: 10000  # 开发环境缩短为 10 秒方便调试

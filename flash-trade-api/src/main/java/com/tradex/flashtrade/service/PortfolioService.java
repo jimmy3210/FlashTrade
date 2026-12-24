@@ -1,14 +1,13 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.dto.portfolio.OrderResponse;
-import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.dto.portfolio.TradeResponse;
+import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.entity.Order;
+import com.tradex.flashtrade.entity.OrderFailureReason;
 import com.tradex.flashtrade.entity.OrderStatus;
-import com.tradex.flashtrade.entity.Position;
 import com.tradex.flashtrade.entity.Trade;
 import com.tradex.flashtrade.repository.OrderRepository;
-import com.tradex.flashtrade.repository.PositionRepository;
 import com.tradex.flashtrade.repository.TradeRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,69 +15,68 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @Transactional(readOnly = true)
 public class PortfolioService {
 
-    private final PositionRepository positionRepository;
     private final OrderRepository    orderRepository;
     private final TradeRepository    tradeRepository;
     private final UserLookupService  userLookupService;
+    private final BrokerAccountService brokerAccountService;
 
-    public PortfolioService(PositionRepository positionRepository,
-                            OrderRepository orderRepository,
+    public PortfolioService(OrderRepository orderRepository,
                             TradeRepository tradeRepository,
-                            UserLookupService userLookupService) {
-        this.positionRepository = positionRepository;
+                            UserLookupService userLookupService,
+                            BrokerAccountService brokerAccountService) {
         this.orderRepository    = orderRepository;
         this.tradeRepository    = tradeRepository;
         this.userLookupService  = userLookupService;
-    }
-
-    public List<PositionResponse> getPositions(String username) {
-        return getPositions(username, null, null);
-    }
-
-    public List<PositionResponse> getPositions(String username, String accountId, String symbol) {
-        Long userId = userLookupService.getUserIdByUsername(username);
-        List<Position> positions;
-        if (accountId != null && !accountId.isBlank() && symbol != null && !symbol.isBlank()) {
-            positions = positionRepository
-                    .findByUserIdAndAccountIdAndSymbolOrderBySymbolAsc(userId, accountId, symbol.toUpperCase());
-        } else if (accountId != null && !accountId.isBlank()) {
-            positions = positionRepository.findByUserIdAndAccountId(userId, accountId);
-        } else if (symbol != null && !symbol.isBlank()) {
-            positions = positionRepository
-                    .findByUserIdAndSymbolOrderBySymbolAsc(userId, symbol.toUpperCase());
-        } else {
-            positions = positionRepository.findByUserIdOrderBySymbolAsc(userId);
-        }
-        return positions.stream().map(this::toPositionResponse).toList();
+        this.brokerAccountService = brokerAccountService;
     }
 
     /** 带分页的委托列表 */
     public Page<OrderResponse> getOrders(String username, OrderStatus status, Pageable pageable) {
         Long userId = userLookupService.getUserIdByUsername(username);
-        Page<Order> orders = (status == null)
-                ? orderRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable)
-                : orderRepository.findByUserIdAndStatusOrderByCreatedAtDesc(userId, status, pageable);
+        Optional<BrokerAccountDto> currentAccount = currentAccount(userId);
+        if (currentAccount.isEmpty()) {
+            return Page.empty(pageable);
+        }
+        BrokerAccountDto account = currentAccount.get();
+        Page<Order> orders = status == null
+                ? orderRepository.findByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+                        userId, account.getAccountNo(), account.getBrokerCode(), pageable)
+                : orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusOrderByCreatedAtDesc(
+                        userId, account.getAccountNo(), account.getBrokerCode(), status, pageable);
         return orders.map(this::toOrderResponse);
     }
 
     /** 不分页的委托列表（全量） */
     public List<OrderResponse> getAllOrders(String username, OrderStatus status) {
         Long userId = userLookupService.getUserIdByUsername(username);
-        List<Order> orders = (status == null)
-                ? orderRepository.findByUserIdOrderByCreatedAtDesc(userId)
-                : orderRepository.findByUserIdAndStatusOrderByCreatedAtDesc(userId, status);
+        Optional<BrokerAccountDto> currentAccount = currentAccount(userId);
+        if (currentAccount.isEmpty()) {
+            return List.of();
+        }
+        BrokerAccountDto account = currentAccount.get();
+        List<Order> orders = status == null
+                ? orderRepository.findByUserIdAndAccountIdAndBrokerNameOrderByCreatedAtDesc(
+                        userId, account.getAccountNo(), account.getBrokerCode())
+                : orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusOrderByCreatedAtDesc(
+                        userId, account.getAccountNo(), account.getBrokerCode(), status);
         return orders.stream().map(this::toOrderResponse).toList();
     }
 
     /** 成約一覧（全件） */
     public List<TradeResponse> getTrades(String username) {
         Long userId = userLookupService.getUserIdByUsername(username);
-        return tradeRepository.findByUserIdOrderByTradedAtDesc(userId).stream()
+        return currentAccount(userId)
+                .map(account -> tradeRepository
+                        .findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtDesc(
+                                userId, account.getAccountNo(), account.getBrokerCode()))
+                .orElseGet(List::of)
+                .stream()
                 .map(this::toTradeResponse)
                 .toList();
     }
@@ -86,27 +84,26 @@ public class PortfolioService {
     /** 成交列表（含券商筛选） */
     public List<TradeResponse> getTradesByBroker(String username, String brokerName) {
         Long userId = userLookupService.getUserIdByUsername(username);
-        return tradeRepository.findByUserIdAndBrokerNameOrderByTradedAtDesc(userId, brokerName).stream()
+        Optional<BrokerAccountDto> account = currentAccount(userId);
+        if (account.isEmpty()
+                || !account.get().getBrokerCode().equalsIgnoreCase(brokerName)) {
+            return List.of();
+        }
+        return tradeRepository.findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtDesc(
+                        userId, account.get().getAccountNo(), account.get().getBrokerCode()).stream()
                 .map(this::toTradeResponse)
                 .toList();
     }
 
-    // ---- mapping helpers ----
-
-    public PositionResponse toPositionResponse(Position p) {
-        return PositionResponse.builder()
-                .id(p.getId())
-                .accountId(p.getAccountId())
-                .symbol(p.getSymbol())
-                .quantity(p.getQuantity())
-                .averageCost(p.getAverageCost())
-                .currentPrice(p.getCurrentPrice())
-                .marketValue(p.getMarketValue())
-                .unrealizedPnl(p.getUnrealizedPnl())
-                .brokerName(p.getBrokerName())
-                .updatedAt(p.getUpdatedAt())
-                .build();
+    private Optional<BrokerAccountDto> currentAccount(Long userId) {
+        return brokerAccountService.findCurrentAccountForUser(userId)
+                .filter(account -> userId.equals(account.getCurrentBindingUserId()))
+                .filter(account -> account.getAccountNo() != null
+                        && account.getBrokerCode() != null
+                        && !account.getBrokerCode().isBlank());
     }
+
+    // ---- mapping helpers ----
 
     private OrderResponse toOrderResponse(Order o) {
         return OrderResponse.builder()
@@ -114,13 +111,21 @@ public class PortfolioService {
                 .accountId(o.getAccountId())
                 .symbol(o.getSymbol())
                 .side(o.getSide())
+                .positionEffect(o.getPositionEffect())
                 .quantity(o.getQuantity())
+                .filledQuantity(o.getFilledQuantity())
                 .price(o.getPrice())
                 .status(o.getStatus())
+                .orderSource(o.getOrderSource())
+                .orderType(o.getOrderType())
+                .timeInForce(o.getTimeInForce())
+                .stopPrice(o.getStopPrice())
                 .brokerName(o.getBrokerName())
                 .externalOrderId(o.getExternalOrderId())
                 .createdAt(o.getCreatedAt())
                 .filledAt(o.getFilledAt())
+                .failureReason(o.getFailureReason())
+                .failureReasonDetail(OrderFailureReason.detailForCode(o.getFailureReason()))
                 .build();
     }
 
@@ -133,6 +138,8 @@ public class PortfolioService {
                 .quantity(t.getQuantity())
                 .price(t.getPrice())
                 .commission(t.getCommission())
+                .platformFee(t.getPlatformFee())
+                .platformFeeRatePerShare(t.getPlatformFeeRatePerShare())
                 .brokerName(t.getBrokerName())
                 .externalTradeId(t.getExternalTradeId())
                 .orderId(t.getOrder() != null ? t.getOrder().getId() : null)

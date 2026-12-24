@@ -1,0 +1,20 @@
+CREATE TABLE `t_daily_pnl_stock` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `broker_account_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '券商账户 ID',
+  `broker_name` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '券商标识',
+  `symbol` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码',
+  `snapshot_date` date NOT NULL COMMENT '快照日期',
+  `net_quantity` decimal(20,8) NOT NULL DEFAULT '0.00000000' COMMENT '当日在仓净数量',
+  `total_quantity` decimal(20,8) NOT NULL DEFAULT '0.00000000' COMMENT '当日成交总数量（买+卖）',
+  `avg_cost` decimal(18,4) NOT NULL DEFAULT '0.0000' COMMENT '加权平均成本',
+  `realized_pnl` decimal(18,4) NOT NULL DEFAULT '0.0000' COMMENT '当日已实现盈亏',
+  `unrealized_pnl` decimal(18,4) NOT NULL DEFAULT '0.0000' COMMENT '收盘时未实现盈亏',
+  `last_price` decimal(18,4) DEFAULT NULL COMMENT '收盘价',
+  `market_value` decimal(18,4) DEFAULT NULL COMMENT '收盘市值',
+  `cost_value` decimal(18,4) DEFAULT NULL COMMENT '持仓成本',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_daily_pnl_stock` (`broker_account_id`,`symbol`,`snapshot_date`),
+  KEY `idx_snapshot_date` (`snapshot_date`),
+  KEY `idx_symbol_date` (`symbol`,`snapshot_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='每日个股盈亏快照';

@@ -2,7 +2,7 @@
 
 ## 目的
 
-本计划文档用于把当前系统中三大模块：`flash-trade-api`、`flash-trade-app`、`flash-trade-web` 对齐成一个统一的 QuickTrade V1 平台。要求：
+本计划文档用于把当前系统中三大模块：`flash-trade-api`、`flash-trade-app`、`flash-trade-web` 对齐成一个统一的 FlashTrade V1 平台。要求：
 
 - `flash-trade-app` 现有功能完整保留并接入统一后端接口；
 - `flash-trade-web` 现有功能完整保留，但需要映射成本系统的业务模型；
@@ -39,13 +39,13 @@
 ## 保留原则
 
 - `flash-trade-app` 现有功能不删减。任何功能调整只能增加或优化，不可砍掉已存在业务模块。
-- `flash-trade-web` 现有功能全部保留，并映射到当前 QuickTrade 系统模型。若部分功能名或路径与系统有差异，优先以业务等价方式对齐。
+- `flash-trade-web` 现有功能全部保留，并映射到当前 FlashTrade 系统模型。若部分功能名或路径与系统有差异，优先以业务等价方式对齐。
 - `flash-trade-api` 作为统一接口层，要兼容 App 的交易、行情与账户接口，同时兼容 Web 的管理/用户接口。
 
 ## 参考文档
 
-- `docs/QuickTrade V1设计文档（copliot整理）/03-功能清单.md`
-- `docs/QuickTrade V1设计文档（copliot整理）/09-接口设计说明.md`
+- `docs/FlashTrade V1设计文档（copliot整理）/03-功能清单.md`
+- `docs/FlashTrade V1设计文档（copliot整理）/09-接口设计说明.md`
 - `flash-trade-app/lib/features/desktop/desktop_dashboard.dart`
 - `flash-trade-app/lib/app.dart`
 - `flash-trade-app/lib/features/*`
@@ -77,6 +77,19 @@
 - 圆角风格统一：卡片 10~16px，按钮/输入框 10px
 - 统一文本等级：标题、字段值、提示语风格一致
 - 统一图标与交互按钮风格：浅色图标、hover/active 风格一致
+
+## 交易终端布局基线
+
+桌面 Dashboard 采用常见证券交易终端的信息层级，并按现有页面能力渐进实现：
+
+- 顶栏：产品导航、标的搜索、市场/连接状态和账户摘要；后端未提供的状态或数值显示“—”，不得使用静态示例冒充实时数据。
+- 左侧：自选列表和标的选择。
+- 主工作区：标的报价/持仓信息与订单入口并列；报价、买卖价、成交量等只有在有对应数据源时展示。
+- 下方工作区：持仓、订单和账户摘要，明确区分持仓市值、未实现盈亏、现金余额和购买力。
+- 行情图表可预留视觉区域，但在行情数据及图表能力接入前须显示未接入状态，不呈现虚构曲线或伪交互控件。
+- 移动端继续使用适配屏幕的导航和页面，不强行压缩桌面多栏布局。
+
+前端只调用 FlashTrade 后端 API。当前阶段使用本地/隔离 Mock；只维护后续券商接入所需的统一契约和扩展边界，实际外部 API Adapter 留到核心闭环与验收之后开发。
 
 ## 开发阶段
 
@@ -149,6 +162,7 @@
 
 - 登录后可进入 Dashboard
 - Dashboard 展示 Watchlist、行情、买卖力、账户信息、持仓/订单汇总、底部状态
+- Dashboard 桌面布局符合上述交易终端信息层级；无数据的行情/账户字段明确展示为未提供，不显示伪造值
 - 订单下单成功后 Order 列表能看到新订单
 - Portfolio 页面显示持仓与资产汇总
 - Orders 页面可过滤 pending/filled

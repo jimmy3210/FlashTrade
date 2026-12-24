@@ -39,8 +39,12 @@ public class ApiCallLog {
     
     @Column(name = "user_id")
     private Long userId;
+
+    @Column(name = "identity_type", nullable = false, length = 16)
+    @Builder.Default
+    private String identityType = "UNKNOWN";
     
-    @Column(length = 100)
+    @Column(name = "user_name", length = 100)
     private String username;
     
     @Column(name = "http_method", nullable = false, length = 10)
