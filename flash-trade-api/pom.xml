@@ -33,7 +33,7 @@
         <logstash-logback.version>9.0</logstash-logback.version>
         <jacoco.version>0.8.16</jacoco.version>
         <!-- FIX Protocol -->
-        <quickfixj.version>2.3.1</quickfixj.version>
+        <quickfixj.version>3.0.2</quickfixj.version>
     </properties>
 
     <dependencyManagement>
