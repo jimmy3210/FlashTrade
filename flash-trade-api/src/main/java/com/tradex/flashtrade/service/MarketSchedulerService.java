@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import com.tradex.flashtrade.broker.BrokerClient;
 import com.tradex.flashtrade.broker.dto.MarketData;
+import com.tradex.flashtrade.broker.tastytrade.TastytradeMarketStreamService;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.exception.BrokerApiException;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -34,6 +35,7 @@ public class MarketSchedulerService {
     private static final int DEFAULT_MAX_SYMBOLS = 30;
     private static final long MARKET_DIAGNOSTIC_INTERVAL_NANOS = 30_000_000_000L;
     private static final long MARKET_FETCH_FAILURE_BACKOFF_NANOS = 30_000_000_000L;
+    private static final long TASTYTRADE_REST_FALLBACK_INTERVAL_NANOS = 5_000_000_000L;
 
     private final ConcurrentHashMap<UserSymbolKey, MarketSubscription> subscriptions =
             new ConcurrentHashMap<>();
@@ -47,21 +49,26 @@ public class MarketSchedulerService {
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<AccountKey, Long> nextFetchAttemptNanos =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<AccountKey, Long> nextTastytradeFallbackFetchNanos =
+            new ConcurrentHashMap<>();
     private final AtomicBoolean noActiveSubscriptionsReported = new AtomicBoolean();
     private final AtomicInteger tickCount = new AtomicInteger();
 
     private final Map<String, BrokerClient> brokerMap;
     private final MarketDataService marketDataService;
     private final ObjectProvider<MarketPushService> marketPushService;
+    private final ObjectProvider<TastytradeMarketStreamService> tastytradeMarketStreamService;
     private final JdbcTemplate jdbc;
 
     public MarketSchedulerService(
             List<BrokerClient> brokerClients,
             MarketDataService marketDataService,
             ObjectProvider<MarketPushService> marketPushService,
+            ObjectProvider<TastytradeMarketStreamService> tastytradeMarketStreamService,
             JdbcTemplate jdbc) {
         this.marketDataService = marketDataService;
         this.marketPushService = marketPushService;
+        this.tastytradeMarketStreamService = tastytradeMarketStreamService;
         this.jdbc = jdbc;
         this.brokerMap = brokerClients.stream()
                 .collect(Collectors.toMap(
@@ -124,6 +131,7 @@ public class MarketSchedulerService {
             lastBatchDiagnosticMillis.remove(accountKey);
             lastFailureLogMillis.remove(accountKey);
             nextFetchAttemptNanos.remove(accountKey);
+            nextTastytradeFallbackFetchNanos.remove(accountKey);
         }
     }
 
@@ -213,14 +221,27 @@ public class MarketSchedulerService {
         noActiveSubscriptionsReported.set(false);
 
         boolean fetchLowPriority = tickCount.incrementAndGet() % 3 == 0;
+        boolean hasExternalTastytradeSubscriptions = subscriptions.values().stream()
+                .anyMatch(this::isExternalTastytradeSubscription);
+        TastytradeMarketStreamService tastytradeMarketStream = hasExternalTastytradeSubscriptions
+                ? tastytradeMarketStreamService.getIfAvailable()
+                : null;
         Map<AccountKey, List<MarketSubscription>> byAccount = subscriptions.values().stream()
                 .collect(Collectors.groupingBy(subscription ->
                         new AccountKey(subscription.brokerName, subscription.accountId)));
 
         for (List<MarketSubscription> accountSubscriptions : byAccount.values()) {
             MarketSubscription subscribedAccount = accountSubscriptions.getFirst();
-            if ("TASTYTRADE".equals(subscribedAccount.brokerName)
-                    && !"MOCK".equalsIgnoreCase(subscribedAccount.apiEnvironment)) {
+            boolean externalTastytrade =
+                    isExternalTastytradeSubscription(subscribedAccount);
+            boolean accountEnvironmentStreamActive = externalTastytrade
+                    && tastytradeMarketStream != null
+                    && tastytradeMarketStream.isStreaming(subscribedAccount.apiEnvironment);
+            if (accountEnvironmentStreamActive) {
+                continue;
+            }
+            if (externalTastytrade
+                    && !supportsTastytradeRestFallback(subscribedAccount.apiEnvironment)) {
                 continue;
             }
             List<MarketSubscription> selected = accountSubscriptions.stream()
@@ -241,6 +262,11 @@ public class MarketSchedulerService {
             Long nextAttempt = nextFetchAttemptNanos.get(accountKey);
             if ((nextAttempt != null && System.nanoTime() < nextAttempt)
                     || !fetchingAccounts.add(accountKey)) {
+                continue;
+            }
+            if (externalTastytrade && !accountEnvironmentStreamActive
+                    && !isTastytradeFallbackFetchDue(accountKey, System.nanoTime())) {
+                fetchingAccounts.remove(accountKey);
                 continue;
             }
 
@@ -294,6 +320,27 @@ public class MarketSchedulerService {
                 fetchingAccounts.remove(accountKey);
             }
         }
+    }
+
+    private boolean isExternalTastytradeSubscription(MarketSubscription subscription) {
+        return "TASTYTRADE".equals(subscription.brokerName)
+                && !"MOCK".equalsIgnoreCase(subscription.apiEnvironment);
+    }
+
+    private boolean supportsTastytradeRestFallback(String apiEnvironment) {
+        return "LIVE".equals(normalizeTastytradeEnvironment(apiEnvironment));
+    }
+
+    private boolean isTastytradeFallbackFetchDue(AccountKey accountKey, long nowNanos) {
+        AtomicBoolean due = new AtomicBoolean();
+        nextTastytradeFallbackFetchNanos.compute(accountKey, (ignored, nextFetchNanos) -> {
+            if (nextFetchNanos == null || nowNanos >= nextFetchNanos) {
+                due.set(true);
+                return nowNanos + TASTYTRADE_REST_FALLBACK_INTERVAL_NANOS;
+            }
+            return nextFetchNanos;
+        });
+        return due.get();
     }
 
     private int loadMaxSymbols(String brokerName) {

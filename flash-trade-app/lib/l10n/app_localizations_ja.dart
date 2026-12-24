@@ -115,7 +115,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsChangePasswordTitle => 'パスワードを変更';
 
   @override
-  String get settingsPasswordLengthHint => 'パスワードは6～100文字で入力してください。';
+  String get settingsPasswordLengthHint => 'パスワードは12～100文字で、12～36文字を推奨します。';
+
+  @override
+  String get settingsPasswordAdvice =>
+      '• 大文字、小文字、数字、記号をそれぞれ含めてください。\n• 12～36文字を推奨します。\n• 氏名、誕生日、電話番号などの個人情報は使用しないでください。';
 
   @override
   String get settingsCurrentPassword => '現在のパスワード';
@@ -166,6 +170,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settingsDisplayNameTitle => 'ユーザー情報';
+
+  @override
+  String get settingsBasicProfile => '基本プロフィール';
 
   @override
   String get settingsDisplayName => 'ユーザー名';
@@ -279,6 +286,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get performanceMonth => '月';
 
   @override
+  String get performanceDaily => '日次';
+
+  @override
+  String get performanceDate => '日付';
+
+  @override
   String get performanceTotalPnl => '損益合計';
 
   @override
@@ -300,6 +313,21 @@ class AppLocalizationsJa extends AppLocalizations {
   String get performanceRecentThreeMonths => '直近3か月';
 
   @override
+  String get performanceRecentOneMonth => '直近1か月';
+
+  @override
+  String get performanceRecentTwoMonths => '直近2か月';
+
+  @override
+  String get performanceDateRange => '日付範囲';
+
+  @override
+  String get performanceQuery => '検索';
+
+  @override
+  String get performanceReset => 'リセット';
+
+  @override
   String get performancePeriod => '集計期間';
 
   @override
@@ -312,6 +340,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get performanceMonthlyTrend => '月末総損益の推移';
 
   @override
+  String get performanceDailyTrend => '日次総損益の推移';
+
+  @override
   String get performanceSnapshotDays => 'スナップショット日数';
 
   @override
@@ -321,13 +352,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get performanceMonthEndRealizedPnl => '期末実現損益';
 
   @override
-  String get performanceCopyReport => 'レポートをコピー';
+  String get performanceDownloadReport => 'CSVをダウンロード';
 
   @override
-  String get performanceReportCopied => '実績データをコピーしました。表計算アプリに貼り付けてください。';
+  String get performanceReportDownloaded => '実績CSVをダウンロードしました。';
 
   @override
-  String get performanceCopyRecentData => '直近3か月のデータをコピー';
+  String get performanceDownloadRecentData => '直近3か月のCSVをダウンロード';
 
   @override
   String get performanceLatestSnapshot => '最新スナップショット';

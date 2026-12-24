@@ -112,7 +112,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsChangePasswordTitle => '修改密码';
 
   @override
-  String get settingsPasswordLengthHint => '密码长度须为 6 至 100 个字符。';
+  String get settingsPasswordLengthHint => '密码至少 12 位，最多 100 位；推荐 12 至 36 位。';
+
+  @override
+  String get settingsPasswordAdvice =>
+      '• 至少包含一个大写字母、一个小写字母、一个数字和一个特殊字符。\n• 推荐密码长度为 12 至 36 个字符。\n• 不要使用姓名、生日、手机号等个人信息。';
 
   @override
   String get settingsCurrentPassword => '当前密码';
@@ -161,6 +165,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsDisplayNameTitle => '用户信息';
+
+  @override
+  String get settingsBasicProfile => '基本资料';
 
   @override
   String get settingsDisplayName => '用户名';
@@ -268,10 +275,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get portfolioEmpty => '暂无持仓';
 
   @override
-  String get performanceTitle => '业绩一览';
+  String get performanceTitle => '业绩查询';
 
   @override
   String get performanceMonth => '月份';
+
+  @override
+  String get performanceDaily => '每日';
+
+  @override
+  String get performanceDate => '日期';
 
   @override
   String get performanceTotalPnl => '总盈亏';
@@ -295,6 +308,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get performanceRecentThreeMonths => '最近3个月';
 
   @override
+  String get performanceRecentOneMonth => '最近1个月';
+
+  @override
+  String get performanceRecentTwoMonths => '最近2个月';
+
+  @override
+  String get performanceDateRange => '按日期范围';
+
+  @override
+  String get performanceQuery => '查询';
+
+  @override
+  String get performanceReset => '重置';
+
+  @override
   String get performancePeriod => '统计时间';
 
   @override
@@ -307,6 +335,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get performanceMonthlyTrend => '月末总盈亏走势';
 
   @override
+  String get performanceDailyTrend => '每日总盈亏走势';
+
+  @override
   String get performanceSnapshotDays => '快照天数';
 
   @override
@@ -316,13 +347,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get performanceMonthEndRealizedPnl => '期末已实现盈亏';
 
   @override
-  String get performanceCopyReport => '复制报告';
+  String get performanceDownloadReport => '下载 CSV';
 
   @override
-  String get performanceReportCopied => '业绩数据已复制，可粘贴到表格应用。';
+  String get performanceReportDownloaded => '业绩 CSV 已下载。';
 
   @override
-  String get performanceCopyRecentData => '复制最近3个月数据';
+  String get performanceDownloadRecentData => '下载最近3个月 CSV';
 
   @override
   String get performanceLatestSnapshot => '最新快照';
@@ -863,7 +894,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get settingsChangePasswordTitle => '修改密碼';
 
   @override
-  String get settingsPasswordLengthHint => '密碼長度須為 6 至 100 個字元。';
+  String get settingsPasswordLengthHint => '密碼至少 12 位，最多 100 位；建議 12 至 36 位。';
+
+  @override
+  String get settingsPasswordAdvice =>
+      '• 至少包含一個大寫字母、一個小寫字母、一個數字和一個特殊字元。\n• 建議密碼長度為 12 至 36 個字元。\n• 不要使用姓名、生日、手機號碼等個人資訊。';
 
   @override
   String get settingsCurrentPassword => '目前密碼';
@@ -912,6 +947,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get settingsDisplayNameTitle => '使用者資訊';
+
+  @override
+  String get settingsBasicProfile => '基本資料';
 
   @override
   String get settingsDisplayName => '使用者名稱';
@@ -1019,10 +1057,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get portfolioEmpty => '暫無持倉';
 
   @override
-  String get performanceTitle => '業績一覽';
+  String get performanceTitle => '業績查詢';
 
   @override
   String get performanceMonth => '月份';
+
+  @override
+  String get performanceDaily => '每日';
+
+  @override
+  String get performanceDate => '日期';
 
   @override
   String get performanceTotalPnl => '總盈虧';
@@ -1046,6 +1090,21 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get performanceRecentThreeMonths => '最近3個月';
 
   @override
+  String get performanceRecentOneMonth => '最近1個月';
+
+  @override
+  String get performanceRecentTwoMonths => '最近2個月';
+
+  @override
+  String get performanceDateRange => '按日期範圍';
+
+  @override
+  String get performanceQuery => '查詢';
+
+  @override
+  String get performanceReset => '重置';
+
+  @override
   String get performancePeriod => '統計時間';
 
   @override
@@ -1058,6 +1117,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get performanceMonthlyTrend => '月末總盈虧走勢';
 
   @override
+  String get performanceDailyTrend => '每日總盈虧走勢';
+
+  @override
   String get performanceSnapshotDays => '快照天數';
 
   @override
@@ -1067,13 +1129,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get performanceMonthEndRealizedPnl => '期末已實現盈虧';
 
   @override
-  String get performanceCopyReport => '複製報告';
+  String get performanceDownloadReport => '下載 CSV';
 
   @override
-  String get performanceReportCopied => '業績資料已複製，可貼到試算表應用程式。';
+  String get performanceReportDownloaded => '業績 CSV 已下載。';
 
   @override
-  String get performanceCopyRecentData => '複製最近3個月資料';
+  String get performanceDownloadRecentData => '下載最近3個月 CSV';
 
   @override
   String get performanceLatestSnapshot => '最新快照';

@@ -257,7 +257,7 @@ public class TastytradeRequestRateLimiter {
                 log.warn("Tastytrade REST locally throttled operation={} lane={} wait_ms={}",
                         operation, lane, waitMillis);
                 throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
-                        "Tastytrade 请求繁忙，请稍后重试");
+                        "请求繁忙，请稍后重试");
             }
             try {
                 Thread.sleep(waitMillis);

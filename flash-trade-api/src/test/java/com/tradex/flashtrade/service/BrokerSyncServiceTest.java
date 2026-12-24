@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import com.tradex.flashtrade.broker.dto.BrokerOrder;
+import com.tradex.flashtrade.broker.dto.BrokerTrade;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.config.BrokerSyncProperties;
 import com.tradex.flashtrade.config.BrokerSyncProperties.AccountMapping;
@@ -73,6 +74,67 @@ class BrokerSyncServiceTest {
         public Instant instant() {
             return instant;
         }
+    }
+
+    @Test
+    void snapshotsUserRateAndFeeOnNewBrokerTradeWithoutReplacingBrokerCommission() {
+        BrokerAccountDto account = new BrokerAccountDto();
+        account.setId(101L);
+        account.setCurrentBindingUserId(12L);
+        account.setAccountNo("broker-account");
+        account.setBrokerCode("SCHWAB");
+        account.setStatus("ACTIVE");
+        BrokerAccountService brokerAccountService = mock(BrokerAccountService.class);
+        when(brokerAccountService.findCurrentAccountForUser(12L)).thenReturn(Optional.of(account));
+
+        User user = new User();
+        user.setId(12L);
+        user.setPlatformFeePerShare(new java.math.BigDecimal("0.0025"));
+        UserRepository userRepository = mock(UserRepository.class);
+        when(userRepository.findById(12L)).thenReturn(Optional.of(user));
+
+        BrokerTrade brokerTrade = BrokerTrade.builder()
+                .externalTradeId("trade-1")
+                .symbol("AAPL")
+                .side("BUY")
+                .quantity(new java.math.BigDecimal("10000"))
+                .price(new java.math.BigDecimal("100"))
+                .commission(new java.math.BigDecimal("1.25"))
+                .tradedAt(LocalDateTime.of(2026, 12, 22, 10, 0))
+                .build();
+        BrokerService brokerService = mock(BrokerService.class);
+        when(brokerService.supportsIncrementalTradeSync("SCHWAB")).thenReturn(true);
+        when(brokerService.getOrders("SCHWAB", "broker-account")).thenReturn(List.of());
+        when(brokerService.getTradesSince("SCHWAB", "broker-account", null))
+                .thenReturn(List.of(brokerTrade));
+
+        TradeRepository tradeRepository = mock(TradeRepository.class);
+        BrokerSyncService syncService = new BrokerSyncService(
+                new BrokerSyncProperties(),
+                brokerService,
+                brokerAccountService,
+                mock(PortfolioSnapshotPersistenceService.class),
+                mock(BrokerAccountBalanceSyncService.class),
+                userRepository,
+                mock(OrderRepository.class),
+                tradeRepository,
+                mock(PositionLifecycleService.class),
+                mock(SimpMessagingTemplate.class),
+                mock(PositionPushService.class),
+                Runnable::run);
+        AccountMapping mapping = new AccountMapping();
+        mapping.setUserId(12L);
+        mapping.setBrokerName("SCHWAB");
+        mapping.setAccountId("broker-account");
+
+        syncService.syncAccount(mapping);
+
+        org.mockito.ArgumentCaptor<Trade> savedTrade = org.mockito.ArgumentCaptor.forClass(Trade.class);
+        verify(tradeRepository).save(savedTrade.capture());
+        assertThat(savedTrade.getValue().getPlatformFeeRatePerShare())
+                .isEqualByComparingTo("0.0025");
+        assertThat(savedTrade.getValue().getPlatformFee()).isEqualByComparingTo("25");
+        assertThat(savedTrade.getValue().getCommission()).isEqualByComparingTo("1.25");
     }
 
     @Test

@@ -42,7 +42,9 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   bool _isSubmitting = false;
   bool _isSavingProfile = false;
   bool _displayNameEdited = false;
-  bool _obscurePasswords = true;
+  bool _obscureCurrentPassword = true;
+  bool _obscureNewPassword = true;
+  bool _obscureConfirmPassword = true;
   String? _errorMessage;
   String? _profileErrorMessage;
 
@@ -201,8 +203,8 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
 
     final l10n = AppLocalizations.of(context);
     final screenSize = MediaQuery.of(context).size;
-    final width = math.max(320.0, math.min(1000.0, screenSize.width * 0.72));
-    final height = math.max(280.0, math.min(720.0, screenSize.height * 0.8));
+    final width = math.min(720.0, math.max(320.0, screenSize.width - 48));
+    final height = math.min(560.0, math.max(420.0, screenSize.height - 80));
     final isCompact = screenSize.width < 700;
 
     return Theme(
@@ -220,13 +222,18 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 8, 12),
+                padding: const EdgeInsets.fromLTRB(18, 8, 8, 8),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Expanded(
                       child: Text(
                         l10n.settingsTitle,
-                        style: Theme.of(context).textTheme.titleLarge,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
                     ),
                     IconButton(
@@ -328,7 +335,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 620),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: child,
         ),
       ),
@@ -394,7 +401,10 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
         children: [
           Text(
             l10n.settingsDisplayNameTitle,
-            style: Theme.of(context).textTheme.titleLarge,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: 5),
           Text(
@@ -405,36 +415,15 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
             ),
           ),
           const SizedBox(height: 18),
-          _accountCard(profile, l10n),
-          const SizedBox(height: 18),
           Text(
-            l10n.settingsDisplayName,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
+            l10n.settingsBasicProfile,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 6),
-          TextFormField(
-            controller: _displayNameController,
-            maxLength: 50,
-            enabled: !_isSavingProfile,
-            decoration: InputDecoration(
-              labelText: l10n.settingsDisplayName,
-              prefixIcon: const Icon(Icons.person_outline),
-              counterText: '',
-            ),
-            validator: (value) {
-              if (value == null || value.trim().isEmpty) {
-                return l10n.settingsDisplayNameRequired;
-              }
-              if (value.trim().length > 50) {
-                return l10n.settingsDisplayNameTooLong;
-              }
-              return null;
-            },
-            onChanged: (_) => _displayNameEdited = true,
-          ),
+          const SizedBox(height: 8),
+          _basicProfileCard(l10n),
           if (_profileErrorMessage != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -442,22 +431,6 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
               style: const TextStyle(color: AppColors.loss),
             ),
           ],
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _isSavingProfile ? null : _saveDisplayName,
-            style: FilledButton.styleFrom(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-            child: _isSavingProfile
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(l10n.settingsSaveDisplayName),
-          ),
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 18),
             child: Divider(height: 1, color: AppColors.border),
@@ -484,7 +457,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
     );
   }
 
-  Widget _accountCard(TraderProfile profile, AppLocalizations l10n) {
+  Widget _basicProfileCard(AppLocalizations l10n) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -509,64 +482,42 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  profile.username,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    l10n.settingsTraderAccount,
-                    style: const TextStyle(
-                      color: AppColors.accent,
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
-              ],
+            child: TextFormField(
+              controller: _displayNameController,
+              maxLength: 50,
+              enabled: !_isSavingProfile,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.person_outline),
+                counterText: '',
+              ),
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return l10n.settingsDisplayNameRequired;
+                }
+                if (value.trim().length > 50) {
+                  return l10n.settingsDisplayNameTooLong;
+                }
+                return null;
+              },
+              onChanged: (_) => _displayNameEdited = true,
             ),
           ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '${l10n.settingsAccountId}:',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 10,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  profile.userId,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 10,
-                  ),
-                ),
-              ],
+          const SizedBox(width: 12),
+          FilledButton(
+            onPressed: _isSavingProfile ? null : _saveDisplayName,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(96, 36),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
             ),
+            child: _isSavingProfile
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(l10n.settingsSaveDisplayName),
           ),
         ],
       ),
@@ -637,7 +588,10 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
         children: [
           Text(
             l10n.settingsChangePasswordTitle,
-            style: Theme.of(context).textTheme.titleLarge,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: 8),
           Text(
@@ -646,24 +600,41 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
               context,
             ).textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           _passwordField(
             controller: _currentPasswordController,
             label: l10n.settingsCurrentPassword,
+            hint: '请输入当前密码',
+            l10n: l10n,
+            obscure: _obscureCurrentPassword,
+            onVisibilityChanged: () => setState(
+              () => _obscureCurrentPassword = !_obscureCurrentPassword,
+            ),
             validator: (value) => value == null || value.isEmpty
                 ? l10n.settingsCurrentPasswordRequired
                 : null,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _passwordField(
             controller: _newPasswordController,
             label: l10n.settingsNewPassword,
+            hint: '请输入新密码（至少 12 个字符）',
+            l10n: l10n,
+            obscure: _obscureNewPassword,
+            onVisibilityChanged: () =>
+                setState(() => _obscureNewPassword = !_obscureNewPassword),
             validator: (value) {
               if (value == null || value.isEmpty) {
                 return l10n.settingsNewPasswordRequired;
               }
-              if (value.length < 6 || value.length > 100) {
+              if (value.length < 12 || value.length > 100) {
                 return l10n.settingsPasswordLengthHint;
+              }
+              if (!RegExp(r'[a-z]').hasMatch(value) ||
+                  !RegExp(r'[A-Z]').hasMatch(value) ||
+                  !RegExp(r'[0-9]').hasMatch(value) ||
+                  !RegExp(r'[^A-Za-z0-9\s]').hasMatch(value)) {
+                return '密码须包含小写字母、至少一个大写字母、数字和特殊字符';
               }
               if (value == _currentPasswordController.text) {
                 return l10n.settingsPasswordUnchanged;
@@ -671,10 +642,16 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
               return null;
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _passwordField(
             controller: _confirmPasswordController,
             label: l10n.settingsConfirmPassword,
+            hint: '请再次输入新密码',
+            l10n: l10n,
+            obscure: _obscureConfirmPassword,
+            onVisibilityChanged: () => setState(
+              () => _obscureConfirmPassword = !_obscureConfirmPassword,
+            ),
             validator: (value) {
               if (value == null || value.isEmpty) {
                 return l10n.settingsConfirmPasswordRequired;
@@ -685,29 +662,15 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
               return null;
             },
           ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () =>
-                  setState(() => _obscurePasswords = !_obscurePasswords),
-              icon: Icon(
-                _obscurePasswords ? Icons.visibility : Icons.visibility_off,
-              ),
-              label: Text(
-                _obscurePasswords
-                    ? l10n.settingsShowPasswords
-                    : l10n.settingsHidePasswords,
-              ),
-            ),
-          ),
           if (_errorMessage != null) ...[
             const SizedBox(height: 8),
             Text(_errorMessage!, style: const TextStyle(color: AppColors.loss)),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           FilledButton(
             onPressed: _isSubmitting ? null : _changePassword,
             style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(38),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(4),
               ),
@@ -720,6 +683,35 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                   )
                 : Text(l10n.settingsSavePassword),
           ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.inputBackground,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.lightbulb_outline,
+                  color: AppColors.accent,
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.settingsPasswordAdvice,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -728,20 +720,41 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   Widget _passwordField({
     required TextEditingController controller,
     required String label,
+    required String hint,
+    required AppLocalizations l10n,
+    required bool obscure,
+    required VoidCallback onVisibilityChanged,
     required String? Function(String?) validator,
   }) {
-    return TextFormField(
-      controller: controller,
-      obscureText: _obscurePasswords,
-      enableSuggestions: false,
-      autocorrect: false,
-      maxLength: 100,
-      validator: validator,
-      decoration: InputDecoration(
-        labelText: label,
-        prefixIcon: const Icon(Icons.lock_outline),
-        counterText: '',
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 6),
+        TextFormField(
+          controller: controller,
+          obscureText: obscure,
+          enableSuggestions: false,
+          autocorrect: false,
+          maxLength: 100,
+          validator: validator,
+          decoration: InputDecoration(
+            hintText: hint,
+            prefixIcon: const Icon(Icons.lock_outline),
+            suffixIcon: IconButton(
+              tooltip: obscure
+                  ? l10n.settingsShowPasswords
+                  : l10n.settingsHidePasswords,
+              onPressed: onVisibilityChanged,
+              icon: Icon(obscure ? Icons.visibility : Icons.visibility_off),
+            ),
+            counterText: '',
+          ),
+        ),
+      ],
     );
   }
 }

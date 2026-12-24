@@ -29,7 +29,7 @@
         />
         <el-alert
           v-else
-          title="环境由平台管理员控制；切换到 LIVE 前需确认账户所有者授权及生产准入。"
+          title="环境由平台管理员按券商账户设置；切换到 LIVE 前请确认账户所有者授权及 Production 凭证。"
           type="info"
           show-icon
           :closable="false"
@@ -120,7 +120,7 @@
               />
               <el-option
                 v-if="isTastytrade && brokerEnvironmentMismatch"
-                :label="`${form.apiEnvironment}（当前部署不可用）`"
+                :label="`${form.apiEnvironment}（当前 API 配置不可用）`"
                 :value="form.apiEnvironment"
                 disabled
               />
@@ -173,7 +173,7 @@
           </template>
           <el-alert
             v-if="isTastytrade && brokerEnvironmentMismatch"
-            :title="`当前部署开放的环境：${tastytradeEnvironments.join('、') || '无'}；账户当前环境：${form.apiEnvironment}。请选择已开放环境后再保存。`"
+            :title="`当前服务器支持的环境：${tastytradeEnvironments.join('、') || '无'}；账户当前环境：${form.apiEnvironment}。请选择可用环境后再保存。`"
             type="warning"
             show-icon
             :closable="false"
@@ -445,7 +445,7 @@ const save = async () => {
   }
   if (isTastytrade.value && (brokerEnvironmentLoading.value
     || Boolean(brokerEnvironmentError.value) || brokerEnvironmentMismatch.value)) {
-    ElMessage.warning(brokerEnvironmentError.value || '请选择当前部署已开放的 Tastytrade 环境')
+    ElMessage.warning(brokerEnvironmentError.value || '请选择当前服务器可用的 Tastytrade 环境')
     return
   }
   const clientSecret = form.value.tastytradeClientSecret.trim()
@@ -463,7 +463,7 @@ const save = async () => {
   if (form.value.apiEnvironment === 'LIVE' && originalApiEnvironment.value !== 'LIVE') {
     try {
       await ElMessageBox.confirm(
-        'LIVE 将使此绑定账户访问真实券商 API。请确认账户所有者授权、Production Secret 和生产准入均已完成。',
+        'LIVE 将使此账户访问真实券商 API。请确认账户所有者授权，并使用此 Production 账户对应的凭证。',
         '切换到真实券商账户',
         { type: 'warning', confirmButtonText: '确认切换 LIVE', cancelButtonText: '取消' }
       )

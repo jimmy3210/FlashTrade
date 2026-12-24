@@ -52,10 +52,6 @@ springdoc:
     enabled: false
 
 app:
-  broker:
-    # External account environments require an explicit deployment-time opt-in.
-    allowed-modes: ${APP_BROKER_ALLOWED_MODES:MOCK}
-    production-brokers: ${APP_BROKER_PRODUCTION_BROKERS:TASTYTRADE}
   security:
     web-auth:
       refresh-cookie-secure: true

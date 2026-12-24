@@ -85,6 +85,9 @@ class PortfolioControllerTest {
                 .build();
 
         when(portfolioSnapshotService.getPositions(anyString(), isNull(), isNull())).thenReturn(List.of(pos));
+        when(userLookupService.getUserIdByUsername(anyString())).thenReturn(7L);
+        when(positionAggregatorService.deductOpenPlatformFees(eq(7L), eq("ACC001"), anyList()))
+                .thenAnswer(invocation -> invocation.getArgument(2));
 
         mockMvc.perform(get("/api/v1/portfolio/positions"))
                 .andExpect(status().isOk())

@@ -39,6 +39,17 @@
             :disabled="saving"
           />
         </el-form-item>
+        <el-form-item label="每股平台手续费（美元）" prop="platformFeePerShare">
+          <el-input
+            v-model="form.platformFeePerShare"
+            inputmode="decimal"
+            placeholder="留空使用系统默认费率"
+            :disabled="saving"
+          />
+          <div class="field-help">
+            系统默认：${{ formatFee(currentUser?.defaultPlatformFeePerShare) }}/股；设置为 0 表示免平台费。
+          </div>
+        </el-form-item>
         <el-form-item label="券商账户绑定状态">
           <el-input :model-value="brokerBindingStatus" disabled />
         </el-form-item>
@@ -138,11 +149,14 @@ interface UserAdmin {
   companyName: string | null
   role: string
   deleteFlag: number
+  platformFeePerShare: number | null
+  defaultPlatformFeePerShare: number
 }
 
 interface UserForm {
   username: string
   companyId: number | null
+  platformFeePerShare: string
 }
 
 const router = useRouter()
@@ -159,7 +173,8 @@ const companiesLoadError = ref('')
 const currentUser = ref<UserAdmin | null>(null)
 const form = reactive<UserForm>({
   username: '',
-  companyId: null
+  companyId: null,
+  platformFeePerShare: ''
 })
 const brokerBindingStatus = computed(() => {
   if (!currentUser.value?.accountUserId) return '未绑定'
@@ -176,6 +191,22 @@ let activeRequest = 0
 
 const rules: FormRules<UserForm> = {
   username: [{ required: true, whitespace: true, message: '请输入用户名', trigger: ['blur', 'change'] }],
+  platformFeePerShare: [{
+    validator: (_rule, value: string, callback) => {
+      if (!value.trim()) {
+        callback()
+        return
+      }
+      if (!/^\d+(\.\d{1,8})?$/.test(value.trim())
+          || !Number.isFinite(Number(value))
+          || Number(value) > 9999.99999999) {
+        callback(new Error('请输入 0 到 9999.99999999 之间、最多 8 位小数的金额'))
+      } else {
+        callback()
+      }
+    },
+    trigger: ['blur', 'change']
+  }],
   companyId: [{
     validator: (_rule, value: number | null, callback) => {
       if (!Number.isSafeInteger(value) || (value ?? 0) <= 0) {
@@ -203,6 +234,11 @@ const roleLabel = computed(() => {
   }
   return labels[role] ?? (role || '—')
 })
+
+const formatFee = (fee: number | null | undefined) => {
+  if (fee == null || !Number.isFinite(fee)) return '—'
+  return fee.toFixed(8).replace(/0+$/, '').replace(/\.$/, '')
+}
 
 const errorMessage = (error: unknown, fallback: string) => {
   if (error instanceof Error && error.message) return error.message
@@ -247,6 +283,9 @@ const loadUser = async () => {
         || result.userId !== id
         || typeof result.loginId !== 'string'
         || typeof result.username !== 'string'
+        || !Number.isFinite(result.defaultPlatformFeePerShare)
+        || (result.platformFeePerShare != null
+          && !Number.isFinite(result.platformFeePerShare))
         || (result.companyId != null
           && (!Number.isSafeInteger(result.companyId) || result.companyId <= 0))
         || (result.companyName != null && typeof result.companyName !== 'string')) {
@@ -256,6 +295,9 @@ const loadUser = async () => {
       currentUser.value = result
       form.username = result.username
       form.companyId = result.companyId ?? null
+      form.platformFeePerShare = result.platformFeePerShare == null
+        ? ''
+        : String(result.platformFeePerShare)
       loaded.value = true
     }
   } catch (error: unknown) {
@@ -282,7 +324,10 @@ const save = async () => {
     await request.put(`/users/${currentUser.value.userId}`, {
       userId: currentUser.value.loginId,
       username: form.username.trim(),
-      companyId: form.companyId
+      companyId: form.companyId,
+      platformFeePerShare: form.platformFeePerShare.trim()
+        ? Number(form.platformFeePerShare)
+        : null
     })
     ElMessage.success('用户信息已更新')
     await router.push({ name: 'UserList' })
@@ -314,6 +359,13 @@ onMounted(() => {
 
 .user-form {
   max-width: 520px;
+}
+
+.field-help {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .load-error {

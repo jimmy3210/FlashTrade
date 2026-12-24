@@ -79,6 +79,7 @@ public class BrokerSyncService {
     private final OrderRepository         orderRepository;
     private final TradeRepository         tradeRepository;
     private final PositionLifecycleService positionLifecycleService;
+    private final PlatformFeePolicy platformFeePolicy;
     private final Executor                executor;
     private final SimpMessagingTemplate   messagingTemplate;
     private final PositionPushService     positionPushService;
@@ -105,13 +106,44 @@ public class BrokerSyncService {
                              OrderRepository orderRepository,
                              TradeRepository tradeRepository,
                              PositionLifecycleService positionLifecycleService,
+                             PlatformFeePolicy platformFeePolicy,
                              SimpMessagingTemplate messagingTemplate,
                              @Lazy PositionPushService positionPushService,
                              @Qualifier("brokerTaskExecutor") Executor executor) {
         this(properties, brokerService, brokerAccountService, snapshotPersistenceService,
                 balanceSyncService, userRepository, orderRepository, tradeRepository,
-                positionLifecycleService, messagingTemplate, positionPushService,
+                positionLifecycleService, platformFeePolicy, messagingTemplate, positionPushService,
                 executor, Clock.systemUTC());
+    }
+
+    BrokerSyncService(BrokerSyncProperties properties,
+                      BrokerService brokerService,
+                      BrokerAccountService brokerAccountService,
+                      PortfolioSnapshotPersistenceService snapshotPersistenceService,
+                      BrokerAccountBalanceSyncService balanceSyncService,
+                      UserRepository userRepository,
+                      OrderRepository orderRepository,
+                      TradeRepository tradeRepository,
+                      PositionLifecycleService positionLifecycleService,
+                      PlatformFeePolicy platformFeePolicy,
+                      SimpMessagingTemplate messagingTemplate,
+                      PositionPushService positionPushService,
+                      Executor executor,
+                      Clock clock) {
+        this.properties         = properties;
+        this.brokerService      = brokerService;
+        this.brokerAccountService = brokerAccountService;
+        this.snapshotPersistenceService = snapshotPersistenceService;
+        this.balanceSyncService = balanceSyncService;
+        this.userRepository     = userRepository;
+        this.orderRepository    = orderRepository;
+        this.tradeRepository    = tradeRepository;
+        this.positionLifecycleService = positionLifecycleService;
+        this.platformFeePolicy = platformFeePolicy;
+        this.messagingTemplate  = messagingTemplate;
+        this.positionPushService = positionPushService;
+        this.executor           = executor;
+        this.clock              = clock;
     }
 
     BrokerSyncService(BrokerSyncProperties properties,
@@ -127,19 +159,28 @@ public class BrokerSyncService {
                       PositionPushService positionPushService,
                       Executor executor,
                       Clock clock) {
-        this.properties         = properties;
-        this.brokerService      = brokerService;
-        this.brokerAccountService = brokerAccountService;
-        this.snapshotPersistenceService = snapshotPersistenceService;
-        this.balanceSyncService = balanceSyncService;
-        this.userRepository     = userRepository;
-        this.orderRepository    = orderRepository;
-        this.tradeRepository    = tradeRepository;
-        this.positionLifecycleService = positionLifecycleService;
-        this.messagingTemplate  = messagingTemplate;
-        this.positionPushService = positionPushService;
-        this.executor           = executor;
-        this.clock              = clock;
+        this(properties, brokerService, brokerAccountService, snapshotPersistenceService,
+                balanceSyncService, userRepository, orderRepository, tradeRepository,
+                positionLifecycleService, new PlatformFeePolicy(new BigDecimal("0.004")),
+                messagingTemplate, positionPushService, executor, clock);
+    }
+
+    BrokerSyncService(BrokerSyncProperties properties,
+                      BrokerService brokerService,
+                      BrokerAccountService brokerAccountService,
+                      PortfolioSnapshotPersistenceService snapshotPersistenceService,
+                      BrokerAccountBalanceSyncService balanceSyncService,
+                      UserRepository userRepository,
+                      OrderRepository orderRepository,
+                      TradeRepository tradeRepository,
+                      PositionLifecycleService positionLifecycleService,
+                      SimpMessagingTemplate messagingTemplate,
+                      PositionPushService positionPushService,
+                      Executor executor) {
+        this(properties, brokerService, brokerAccountService, snapshotPersistenceService,
+                balanceSyncService, userRepository, orderRepository, tradeRepository,
+                positionLifecycleService, new PlatformFeePolicy(new BigDecimal("0.004")),
+                messagingTemplate, positionPushService, executor, Clock.systemUTC());
     }
 
     /**
@@ -184,7 +225,7 @@ public class BrokerSyncService {
         log.info("Broker sync completed.");
     }
 
-    @Scheduled(fixedDelayString = "${app.broker-sync.order-poll-interval-ms:5000}")
+    @Scheduled(fixedDelayString = "${app.broker-sync.order-poll-interval-ms:3000}")
     public void syncPendingTastytradeOrders() {
         if (!properties.isEnabled()) {
             return;
@@ -781,8 +822,8 @@ public class BrokerSyncService {
                 throw new IllegalStateException(
                         "Broker trade execution timestamp is required for lifecycle history");
             }
-            Trade trade = (bt.getExternalTradeId() == null)
-                    ? new Trade()
+            Trade trade = bt.getExternalTradeId() == null
+                    ? null
                     : tradeRepository.findByBrokerAccountIdAndExternalTradeIdAndBrokerName(
                             mapping.getBrokerAccountId(),
                             bt.getExternalTradeId(),
@@ -793,7 +834,11 @@ public class BrokerSyncService {
                                         mapping.getAccountId(),
                                         mapping.getBrokerName(),
                                         bt.getExternalTradeId()))
-                        .orElseGet(Trade::new);
+                        .orElse(null);
+            boolean newTrade = trade == null;
+            if (newTrade) {
+                trade = new Trade();
+            }
 
             trade.setUser(user);
             trade.setBrokerAccountId(mapping.getBrokerAccountId());
@@ -803,6 +848,11 @@ public class BrokerSyncService {
             trade.setQuantity(bt.getQuantity());
             trade.setPrice(bt.getPrice());
             trade.setCommission(bt.getCommission() != null ? bt.getCommission() : BigDecimal.ZERO);
+            if (newTrade) {
+                BigDecimal rate = platformFeePolicy.resolveRate(user);
+                trade.setPlatformFeeRatePerShare(rate);
+                trade.setPlatformFee(platformFeePolicy.calculateFee(bt.getQuantity(), rate));
+            }
             trade.setBrokerName(mapping.getBrokerName());
             trade.setExternalTradeId(bt.getExternalTradeId());
             trade.setTradedAt(bt.getTradedAt());

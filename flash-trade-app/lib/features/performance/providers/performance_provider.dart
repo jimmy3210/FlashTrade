@@ -23,3 +23,20 @@ final performanceRangeProvider = FutureProvider.family<PerformanceReport, int>((
         ref.read(performanceRepositoryProvider).getMonthlyReport(monthsAgo),
   );
 });
+
+final performanceDateRangeProvider =
+    FutureProvider.family<PerformanceReport, ({DateTime from, DateTime to})>((
+      ref,
+      range,
+    ) {
+      ref.watch(userSessionGenerationProvider);
+      final key =
+          'performance-range-${range.from.toIso8601String()}-${range.to.toIso8601String()}';
+      return readWithConnectionRetry(
+        ref,
+        key: key,
+        request: () => ref
+            .read(performanceRepositoryProvider)
+            .getRangeReport(from: range.from, to: range.to),
+      );
+    });

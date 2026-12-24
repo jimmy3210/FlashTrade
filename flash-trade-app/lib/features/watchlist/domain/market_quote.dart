@@ -2,6 +2,7 @@ class MarketQuote {
   const MarketQuote({
     required this.symbol,
     this.lastPrice,
+    this.previousClose,
     this.bidPrice,
     this.askPrice,
     this.timestamp,
@@ -9,6 +10,7 @@ class MarketQuote {
 
   final String symbol;
   final double? lastPrice;
+  final double? previousClose;
   final double? bidPrice;
   final double? askPrice;
   final int? timestamp;
@@ -17,6 +19,7 @@ class MarketQuote {
     return MarketQuote(
       symbol: json['symbol'] as String? ?? '',
       lastPrice: (json['lastPrice'] as num?)?.toDouble(),
+      previousClose: (json['previousClose'] as num?)?.toDouble(),
       bidPrice: (json['bidPrice'] as num?)?.toDouble(),
       askPrice: (json['askPrice'] as num?)?.toDouble(),
       timestamp: (json['timestamp'] as num?)?.toInt(),

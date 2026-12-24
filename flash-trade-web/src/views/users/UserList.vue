@@ -93,6 +93,12 @@
             {{ row.brokerName || '—' }}
           </template>
         </el-table-column>
+        <el-table-column label="每股平台费" min-width="120">
+          <template #default="{ row }: { row: UserAdmin }">
+            ${{ formatFee(row.platformFeePerShare ?? row.defaultPlatformFeePerShare) }}
+            <span v-if="row.platformFeePerShare == null" class="default-fee-label">默认</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="role" label="角色" width="140">
           <template #default="{ row }: { row: UserAdmin }">
             {{ roleLabel(row.role) }}
@@ -154,11 +160,12 @@
             show-password
             autocomplete="new-password"
             placeholder="请输入新密码"
-            minlength="6"
+            minlength="12"
             maxlength="100"
             @keyup.enter="submitPasswordReset"
           />
         </el-form-item>
+        <div class="field-help password-policy-hint">{{ passwordPolicyHint }}</div>
         <el-form-item label="确认新密码" prop="confirmation">
           <el-input
             v-model="passwordForm.confirmation"
@@ -187,6 +194,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import request from '@/utils/request'
 import { loadIsPlatformAdmin } from '@/utils/adminPermissions'
+import { passwordPolicyHint, validatePasswordPolicy } from '@/utils/passwordPolicy'
 
 interface UserAdmin {
   userId: number
@@ -198,6 +206,8 @@ interface UserAdmin {
   companyName: string | null
   role: string
   deleteFlag: number
+  platformFeePerShare: number | null
+  defaultPlatformFeePerShare: number
 }
 
 interface PasswordForm {
@@ -275,9 +285,8 @@ watch(() => passwordForm.password, () => {
 })
 
 const validatePassword = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-  if (!value) callback(new Error('请输入新密码'))
-  else if (value.length < 6 || value.length > 100) callback(new Error('密码长度须在 6~100 字符之间'))
-  else callback()
+  const error = validatePasswordPolicy(value)
+  callback(error ? new Error(error) : undefined)
 }
 
 const passwordRules: FormRules<PasswordForm> = {
@@ -345,6 +354,11 @@ const resetFilters = () => {
   filters.role = ''
   filters.status = 'all'
   currentPage.value = 1
+}
+
+const formatFee = (fee: number | null | undefined) => {
+  if (fee == null || !Number.isFinite(fee)) return '—'
+  return fee.toFixed(8).replace(/0+$/, '').replace(/\.$/, '')
 }
 
 const roleLabel = (role: string) => ({
@@ -497,6 +511,12 @@ h2 {
 .result-count {
   margin-right: auto;
   font-size: 13px;
+}
+
+.default-fee-label {
+  margin-left: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .dialog-description {

@@ -2,6 +2,8 @@ package com.tradex.flashtrade.dto.admin;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.math.BigDecimal;
+
 @Schema(description = "管理员用户列表 DTO")
 public class UserAdminDto {
 
@@ -32,6 +34,12 @@ public class UserAdminDto {
     @Schema(description = "启用状态，0=启用，1=停用")
     private Integer deleteFlag;
 
+    @Schema(description = "用户专属平台手续费，空值表示使用系统默认费率", example = "0.004")
+    private BigDecimal platformFeePerShare;
+
+    @Schema(description = "系统默认平台手续费", example = "0.004")
+    private BigDecimal defaultPlatformFeePerShare;
+
     public UserAdminDto() {}
 
     public Long getUserId() { return userId; }
@@ -60,4 +68,14 @@ public class UserAdminDto {
 
     public Integer getDeleteFlag() { return deleteFlag; }
     public void setDeleteFlag(Integer deleteFlag) { this.deleteFlag = deleteFlag; }
+
+    public BigDecimal getPlatformFeePerShare() { return platformFeePerShare; }
+    public void setPlatformFeePerShare(BigDecimal platformFeePerShare) {
+        this.platformFeePerShare = platformFeePerShare;
+    }
+
+    public BigDecimal getDefaultPlatformFeePerShare() { return defaultPlatformFeePerShare; }
+    public void setDefaultPlatformFeePerShare(BigDecimal defaultPlatformFeePerShare) {
+        this.defaultPlatformFeePerShare = defaultPlatformFeePerShare;
+    }
 }

@@ -153,6 +153,114 @@ class PortfolioSnapshotPersistenceServiceTest {
     }
 
     @Test
+    void keepsOriginalClientOrderIdWhenSyncingItsReplacementOrder() {
+        OrderRepository orderRepository = mock(OrderRepository.class);
+        BrokerSyncStateRepository syncStateRepository = mock(BrokerSyncStateRepository.class);
+        Order originalOrder = new Order();
+        originalOrder.setId(1L);
+        originalOrder.setBrokerAccountId(101L);
+        originalOrder.setOrderSource(OrderSource.FLASH_TRADE);
+        originalOrder.setClientOrderId("client-order-1");
+        originalOrder.setSymbol("WIMI");
+        originalOrder.setSide(OrderSide.SELL);
+
+        Order replacementOrder = new Order();
+        replacementOrder.setId(2L);
+        replacementOrder.setBrokerAccountId(101L);
+        replacementOrder.setOrderSource(OrderSource.FLASH_TRADE);
+        replacementOrder.setExternalOrderId("replacement-order-1");
+        replacementOrder.setSymbol("WIMI");
+        replacementOrder.setSide(OrderSide.SELL);
+        replacementOrder.setQuantity(new BigDecimal("2"));
+        replacementOrder.setPrice(new BigDecimal("2.30"));
+        replacementOrder.setLimitPrice(new BigDecimal("2.30"));
+        replacementOrder.setFilledQuantity(BigDecimal.ZERO);
+        replacementOrder.setOrderType("LIMIT");
+        replacementOrder.setTimeInForce("DAY");
+        replacementOrder.setStatus(OrderStatus.UNKNOWN);
+
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
+                12L, "account-1", "TASTYTRADE", "replacement-order-1"))
+                .thenReturn(Optional.of(replacementOrder));
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
+                12L, "account-1", "TASTYTRADE", "client-order-1"))
+                .thenReturn(Optional.of(originalOrder));
+        when(syncStateRepository.findByBrokerAccountIdAndDataType(101L, BrokerSyncType.ORDERS))
+                .thenReturn(Optional.empty());
+
+        PortfolioSnapshotPersistenceService service = new PortfolioSnapshotPersistenceService(
+                orderRepository, syncStateRepository, mock(PositionLifecycleService.class));
+
+        boolean changed = service.saveTastytradeOrders(user(), "account-1", 101L, List.of(
+                BrokerOrder.builder()
+                        .externalOrderId("replacement-order-1")
+                        .clientOrderId("client-order-1")
+                        .symbol("WIMI")
+                        .side("SELL")
+                        .quantity(new BigDecimal("2"))
+                        .filledQuantity(BigDecimal.ZERO)
+                        .price(new BigDecimal("2.30"))
+                        .orderType("LIMIT")
+                        .timeInForce("DAY")
+                        .status("PENDING")
+                        .build()));
+
+        assertThat(changed).isTrue();
+        assertThat(replacementOrder.getClientOrderId()).isNull();
+        assertThat(replacementOrder.getStatus()).isEqualTo(OrderStatus.PENDING);
+        verify(orderRepository).save(replacementOrder);
+        verify(orderRepository, never()).save(originalOrder);
+        verify(syncStateRepository).save(argThat(state ->
+                state.getStatus() == BrokerSyncStatus.SUCCESS));
+    }
+
+    @Test
+    void rejectsDuplicateClientOrderIdWhenItDoesNotMatchAReplacement() {
+        OrderRepository orderRepository = mock(OrderRepository.class);
+        BrokerSyncStateRepository syncStateRepository = mock(BrokerSyncStateRepository.class);
+        Order originalOrder = new Order();
+        originalOrder.setId(1L);
+        originalOrder.setBrokerAccountId(101L);
+        originalOrder.setOrderSource(OrderSource.FLASH_TRADE);
+        originalOrder.setClientOrderId("client-order-1");
+        originalOrder.setSymbol("AAPL");
+        originalOrder.setSide(OrderSide.SELL);
+
+        Order unrelatedOrder = new Order();
+        unrelatedOrder.setId(2L);
+        unrelatedOrder.setBrokerAccountId(101L);
+        unrelatedOrder.setOrderSource(OrderSource.FLASH_TRADE);
+        unrelatedOrder.setExternalOrderId("unrelated-order-1");
+        unrelatedOrder.setSymbol("WIMI");
+        unrelatedOrder.setSide(OrderSide.SELL);
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
+                12L, "account-1", "TASTYTRADE", "unrelated-order-1"))
+                .thenReturn(Optional.of(unrelatedOrder));
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
+                12L, "account-1", "TASTYTRADE", "client-order-1"))
+                .thenReturn(Optional.of(originalOrder));
+
+        PortfolioSnapshotPersistenceService service = new PortfolioSnapshotPersistenceService(
+                orderRepository,
+                syncStateRepository,
+                mock(PositionLifecycleService.class));
+
+        assertThatThrownBy(() -> service.saveTastytradeOrders(user(), "account-1", 101L, List.of(
+                BrokerOrder.builder()
+                        .externalOrderId("unrelated-order-1")
+                        .clientOrderId("client-order-1")
+                        .symbol("WIMI")
+                        .side("SELL")
+                        .quantity(BigDecimal.ONE)
+                        .status("PENDING")
+                        .build())))
+                .isInstanceOf(BrokerApiException.class);
+
+        verify(orderRepository, never()).save(any(Order.class));
+        verify(syncStateRepository, never()).save(any());
+    }
+
+    @Test
     void successfulEmptyPositionSnapshotClearsExistingPositions() {
         PositionLifecycleService positionLifecycleService = mock(PositionLifecycleService.class);
         BrokerSyncStateRepository syncStateRepository = mock(BrokerSyncStateRepository.class);

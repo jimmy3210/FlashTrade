@@ -167,7 +167,7 @@ Adapter 按 `page-offset` 从 0 开始顺序分页，每页请求 250 条并按�
 - 已接入 `GET /accounts/{account_number}/transactions` 的 `Trade` 流水分页与成交映射；`BrokerSyncService` 首次读取历史，后续使用带两天重叠区间的增量读取。
 - 不提供账户发现管理接口。管理员在管理端新建券商账户时手动输入账户号；后端用该表单提交的 Tastytrade OAuth 凭证检查授权账户是否包含此账号，验证失败不会创建账户或保存凭证。
 - 本地券商账户与 FlashTrade 用户仍需分开创建；之后由获授权管理员在“用户账户绑定”页面，为同一公司的用户和账户建立绑定。账户创建或 OAuth 验证不会自动绑定交易用户。
-- 对 Tastytrade，绑定券商账户记录的 `api_environment` 是每次 REST 请求的环境依据：`MOCK` 不访问券商，`SANDBOX` 使用 Sandbox 主机和该账户保存的 Sandbox 凭证，`LIVE` 使用 Production 主机和该账户保存的 Production 凭证。服务端部署白名单仍是硬性准入边界。
+- 对 Tastytrade，绑定券商账户记录的 `api_environment` 是每次 REST 请求的环境依据：`MOCK` 不访问券商，`SANDBOX` 使用 Sandbox 主机和该账户保存的 Sandbox 凭证，`LIVE` 使用 Production 主机和该账户保存的 Production 凭证。该账户级配置在所有 Spring Profile 下生效；开发或测试部署若配置有效 Production 凭证，也能访问真实账户。
 - API 侧通过 `GET /api/v1/trade/current-account/summary` 和
   `GET /api/v1/trade/current-account/trading-status` 查询当前登录用户绑定账户的数据；账户号由后端绑定关系解析，不由客户端指定券商账户号。
 - 当前账户余额摘要读取后端按 `broker_account_id` 保存的最新读模型；首次无快照或快照超过 30 秒、环境不匹配、最近同步失败时，后端合并请求券商刷新并返回同步状态、最近成功时间及过期标记。失败时保留同一环境下的最后成功余额；环境切换时不展示其他环境的旧余额。

@@ -14,9 +14,10 @@ final ordersProvider = FutureProvider.autoDispose<List<OrderResponse>>((
   ref,
 ) async {
   ref.watch(userSessionGenerationProvider);
-  if (!await ref.watch(currentAccountBoundProvider.future)) {
-    return const [];
-  }
+  final brokerAccountId = await ref.watch(
+    currentBrokerAccountIdProvider.future,
+  );
+  if (brokerAccountId == null) return const [];
   return readWithConnectionRetry(
     ref,
     key: 'orders',
@@ -26,6 +27,7 @@ final ordersProvider = FutureProvider.autoDispose<List<OrderResponse>>((
 
 final tradesProvider = FutureProvider<List<TradeResponse>>((ref) {
   ref.watch(userSessionGenerationProvider);
+  ref.watch(currentBrokerAccountIdProvider);
   return readWithConnectionRetry(
     ref,
     key: 'trades',

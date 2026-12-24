@@ -71,11 +71,10 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
     private final TastytradeDxLinkSessionRegistry sessionRegistry;
     private final boolean enabled;
     private final ReactorNettyWebSocketClient webSocketClient = new ReactorNettyWebSocketClient();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "tastytrade-market-stream");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final BrokerMode fixedMode;
+    private final ExecutorService executor;
+    private final Map<BrokerMode, TastytradeMarketStreamService> environmentStreams =
+            new ConcurrentHashMap<>();
     private final Set<String> desiredSymbols = ConcurrentHashMap.newKeySet();
     private final Set<String> sentSymbols = new HashSet<>();
     private final Map<String, MarketData> latestData = new ConcurrentHashMap<>();
@@ -103,6 +102,23 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
             ObjectMapper objectMapper,
             TastytradeDxLinkSessionRegistry sessionRegistry,
             @Value("${app.tastytrade.market-stream.enabled:false}") boolean enabled) {
+        this(restClient, brokerConfigService, accountService, tokenService,
+                marketDataService, marketPushService, marketScheduler, objectMapper,
+                sessionRegistry, enabled, null);
+    }
+
+    private TastytradeMarketStreamService(
+            TastytradeRestClient restClient,
+            BrokerConfigService brokerConfigService,
+            BrokerAccountService accountService,
+            TastytradeTokenService tokenService,
+            MarketDataService marketDataService,
+            MarketPushService marketPushService,
+            MarketSchedulerService marketScheduler,
+            ObjectMapper objectMapper,
+            TastytradeDxLinkSessionRegistry sessionRegistry,
+            boolean enabled,
+            BrokerMode fixedMode) {
         this.restClient = restClient;
         this.brokerConfigService = brokerConfigService;
         this.accountService = accountService;
@@ -113,6 +129,15 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         this.objectMapper = objectMapper;
         this.sessionRegistry = sessionRegistry;
         this.enabled = enabled;
+        this.fixedMode = fixedMode;
+        String threadName = fixedMode == null
+                ? "tastytrade-market-stream-manager"
+                : "tastytrade-market-stream-" + fixedMode.name().toLowerCase();
+        this.executor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, threadName);
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     public TastytradeMarketStreamService(
@@ -142,6 +167,13 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
     }
 
     public boolean isEnabled() {
+        if (fixedMode == null) {
+            return externalModes().stream().anyMatch(this::hasEligibleAccounts);
+        }
+        return hasEligibleAccounts(fixedMode);
+    }
+
+    private boolean hasEligibleAccounts(BrokerMode mode) {
         if (!enabled) {
             log.debug("Tastytrade market stream is disabled by configuration");
             return false;
@@ -156,51 +188,64 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
                 log.debug("Tastytrade market stream has no eligible active bound accounts");
                 return false;
             }
-            List<String> accountNumbers = new ArrayList<>();
-            BrokerMode selectedMode = null;
-            int mockAccountCount = 0;
-            for (var account : accounts) {
-                String accountNumber = account.getAccountNo();
-                BrokerMode accountMode = accountService.getTastytradeModeForAccount(accountNumber);
-                if (accountMode == BrokerMode.MOCK) {
-                    mockAccountCount++;
-                    continue;
-                }
-                if (selectedMode != null && selectedMode != accountMode) {
-                    log.warn("Tastytrade market stream disabled because active external accounts use different environments");
-                    return false;
-                }
-                selectedMode = accountMode;
-                accountNumbers.add(accountNumber);
-            }
-            if (selectedMode == null) {
-                log.debug("Tastytrade market stream has no active external accounts active_account_count={} mock_account_count={}",
-                        accounts.size(), mockAccountCount);
+            List<String> accountNumbers = accounts.stream()
+                    .map(account -> account.getAccountNo())
+                    .filter(accountNumber -> accountService.getTastytradeModeForAccount(accountNumber) == mode)
+                    .toList();
+            if (accountNumbers.isEmpty()) {
+                log.debug("Tastytrade market stream has no active accounts for environment={}", mode);
                 return false;
             }
-            if (!tokenService.credentialsMatch(accountNumbers, selectedMode)) {
+            if (!tokenService.credentialsMatch(accountNumbers, mode)) {
                 log.warn("Tastytrade market stream disabled because active external accounts do not share one validated OAuth grant account_count={}",
                         accountNumbers.size());
                 return false;
             }
-            brokerConfigService.requireAccountMode("TASTYTRADE", selectedMode);
-            streamAccountNumber = accountNumbers.getFirst();
-            streamMode = selectedMode;
-            log.debug("Tastytrade market stream is eligible environment={} active_external_account_count={} excluded_mock_account_count={}",
-                    selectedMode, accountNumbers.size(), mockAccountCount);
+            brokerConfigService.requireAccountMode("TASTYTRADE", mode);
+            if (fixedMode != null) {
+                streamAccountNumber = accountNumbers.getFirst();
+                streamMode = mode;
+            }
+            log.debug("Tastytrade market stream is eligible environment={} active_external_account_count={}",
+                    mode, accountNumbers.size());
             return true;
         } catch (BusinessException | BrokerApiException | org.springframework.dao.DataAccessException exception) {
-            log.warn("Tastytrade market stream disabled because account authorization is unavailable ({})",
-                    exception.getClass().getSimpleName());
+            log.warn("Tastytrade market stream disabled for environment={} because account authorization is unavailable ({})",
+                    mode, exception.getClass().getSimpleName());
             return false;
         }
     }
 
+    private List<BrokerMode> externalModes() {
+        return List.of(BrokerMode.PRODUCTION, BrokerMode.SANDBOX);
+    }
+
     public boolean isStreaming() {
+        if (fixedMode == null) {
+            return environmentStreams.values().stream()
+                    .anyMatch(TastytradeMarketStreamService::isStreaming);
+        }
         return feedReady && outbound != null;
     }
 
+    public boolean isStreaming(String apiEnvironment) {
+        BrokerMode mode = switch (apiEnvironment == null
+                ? "" : apiEnvironment.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "LIVE", "PRODUCTION" -> BrokerMode.PRODUCTION;
+            case "SANDBOX" -> BrokerMode.SANDBOX;
+            default -> null;
+        };
+        if (mode == null) return false;
+        if (fixedMode != null) return fixedMode == mode && isStreaming();
+        TastytradeMarketStreamService stream = environmentStreams.get(mode);
+        return stream != null && stream.isStreaming();
+    }
+
     public synchronized void updateSubscriptions(Set<String> symbols) {
+        if (fixedMode == null) {
+            updateEnvironmentSubscriptions(symbols);
+            return;
+        }
         if (!isEnabled()) return;
 
         Set<String> normalized = new HashSet<>();
@@ -237,6 +282,62 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
         }
     }
 
+    private void updateEnvironmentSubscriptions(Set<String> symbols) {
+        Set<String> normalized = normalizeSymbols(symbols);
+        Set<String> combinedSymbols = new HashSet<>();
+        for (BrokerMode mode : externalModes()) {
+            if (!hasEligibleAccounts(mode)) {
+                stopEnvironmentStream(mode);
+                continue;
+            }
+            Set<String> modeSymbols = marketScheduler == null
+                    ? normalized
+                    : marketScheduler.getSubscribedSymbolsForBroker(
+                            "TASTYTRADE", apiEnvironmentForMode(mode));
+            modeSymbols = normalizeSymbols(modeSymbols);
+            combinedSymbols.addAll(modeSymbols);
+            TastytradeMarketStreamService stream = environmentStreams.get(mode);
+            if (modeSymbols.isEmpty()) {
+                if (stream != null) stream.updateSubscriptions(Set.of());
+                continue;
+            }
+            if (stream == null) {
+                stream = new TastytradeMarketStreamService(
+                        restClient,
+                        brokerConfigService,
+                        accountService,
+                        tokenService,
+                        marketDataService,
+                        marketPushService,
+                        marketScheduler,
+                        objectMapper,
+                        sessionRegistry,
+                        enabled,
+                        mode);
+                environmentStreams.put(mode, stream);
+            }
+            stream.updateSubscriptions(modeSymbols);
+            if (running) stream.start();
+        }
+        desiredSymbols.clear();
+        desiredSymbols.addAll(combinedSymbols);
+    }
+
+    private Set<String> normalizeSymbols(Set<String> symbols) {
+        Set<String> normalized = new HashSet<>();
+        for (String symbol : symbols) {
+            if (symbol != null && symbol.matches("[A-Za-z][A-Za-z0-9.\\-]{0,9}")) {
+                normalized.add(symbol.toUpperCase(java.util.Locale.ROOT));
+            }
+        }
+        return normalized;
+    }
+
+    private void stopEnvironmentStream(BrokerMode mode) {
+        TastytradeMarketStreamService stream = environmentStreams.remove(mode);
+        if (stream != null) stream.stop();
+    }
+
     private String apiEnvironmentForMode(BrokerMode mode) {
         return switch (mode) {
             case SANDBOX -> "SANDBOX";
@@ -250,7 +351,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
             boolean leaseAcquired = false;
             boolean sessionSlotUnavailable = true;
             try {
-                leaseAcquired = sessionRegistry.tryAcquire();
+                leaseAcquired = sessionRegistry.tryAcquire(streamMode);
                 if (leaseAcquired) {
                     sessionSlotUnavailable = false;
                     log.debug("Connecting to Tastytrade DXLink environment={} subscribed_symbol_count={}",
@@ -274,7 +375,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
                     sentSymbols.clear();
                 }
                 if (leaseAcquired) {
-                    sessionRegistry.release();
+                    sessionRegistry.release(streamMode);
                 }
             }
             if (running && !desiredSymbols.isEmpty()) {
@@ -336,7 +437,7 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
                 .doOnNext(this::handleFrame)
                 .then();
         Mono<Void> leaseRenewal = Flux.interval(SESSION_LEASE_RENEWAL_INTERVAL)
-                .concatMap(ignored -> Mono.fromCallable(sessionRegistry::renew)
+                .concatMap(ignored -> Mono.fromCallable(() -> sessionRegistry.renew(streamMode))
                         .subscribeOn(Schedulers.boundedElastic())
                         .flatMap(renewed -> {
                             if (renewed) return Mono.<Void>empty();
@@ -567,11 +668,21 @@ public class TastytradeMarketStreamService implements SmartLifecycle {
     @Override
     public void start() {
         running = true;
+        if (fixedMode == null) {
+            environmentStreams.values().forEach(TastytradeMarketStreamService::start);
+        } else if (!desiredSymbols.isEmpty() && !connectionStarted) {
+            connectionStarted = true;
+            executor.submit(this::connectLoop);
+        }
     }
 
     @Override
     public void stop() {
         running = false;
+        if (fixedMode == null) {
+            environmentStreams.values().forEach(TastytradeMarketStreamService::stop);
+            environmentStreams.clear();
+        }
         Sinks.Many<String> currentOutbound = outbound;
         if (currentOutbound != null) currentOutbound.tryEmitComplete();
         executor.shutdownNow();

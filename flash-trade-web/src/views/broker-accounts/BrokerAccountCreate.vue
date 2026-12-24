@@ -9,7 +9,7 @@
       </template>
 
       <el-alert
-        title="环境属于单个券商账户。开发环境仅开放 MOCK/SANDBOX；LIVE 只会在生产部署通过准入后显示，并会调用真实券商账户。"
+        title="环境属于单个券商账户。LIVE 会访问真实券商账户，请确认账户所有者授权并使用对应的 Production 凭证。"
         type="warning"
         show-icon
         :closable="false"
@@ -135,7 +135,7 @@
               value="MOCK"
             />
           </el-select>
-          <span class="field-hint">LIVE 需由运维在生产环境获批开放；开发环境不会显示。</span>
+          <span class="field-hint">Sandbox 与 LIVE 使用不同凭证；LIVE 会访问真实账户。</span>
         </el-form-item>
         <el-alert
           v-if="!isTastytrade && form.brokerName"
@@ -406,7 +406,7 @@ const save = async () => {
   if (isTastytrade.value && (brokerEnvironmentLoading.value
     || Boolean(brokerEnvironmentError.value)
     || !tastytradeEnvironments.value.includes(form.value.apiEnvironment))) {
-    ElMessage.warning(brokerEnvironmentError.value || '当前 Tastytrade 部署未开放所选环境')
+    ElMessage.warning(brokerEnvironmentError.value || '所选 Tastytrade 环境当前不可用')
     return
   }
   if (!form.value.apiEnvironment) {
@@ -423,7 +423,7 @@ const save = async () => {
   if (form.value.apiEnvironment === 'LIVE') {
     try {
       await ElMessageBox.confirm(
-        'LIVE 将使此绑定账户访问真实券商 API。请确认账户所有者授权、Production Secret 和生产准入均已完成。',
+        'LIVE 将使此账户访问真实券商 API。请确认账户所有者授权，并使用此 Production 账户对应的凭证。',
         '创建真实券商账户',
         { type: 'warning', confirmButtonText: '确认创建 LIVE 账户', cancelButtonText: '取消' }
       )

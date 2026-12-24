@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.tradex.flashtrade.broker.BrokerClient;
 import com.tradex.flashtrade.broker.dto.MarketData;
+import com.tradex.flashtrade.broker.tastytrade.TastytradeMarketStreamService;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.exception.BrokerApiException;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +35,8 @@ class MarketSchedulerServiceTest {
     @Mock private MarketDataService marketDataService;
     @Mock private MarketPushService marketPushService;
     @Mock private ObjectProvider<MarketPushService> marketPushProvider;
+    @Mock private ObjectProvider<TastytradeMarketStreamService> tastytradeMarketStreamProvider;
+    @Mock private TastytradeMarketStreamService tastytradeMarketStream;
     @Mock private JdbcTemplate jdbc;
 
     private MarketSchedulerService scheduler;
@@ -46,6 +49,7 @@ class MarketSchedulerServiceTest {
                 List.of(tastytradeClient, schwabClient),
                 marketDataService,
                 marketPushProvider,
+                tastytradeMarketStreamProvider,
                 jdbc);
     }
 
@@ -106,16 +110,77 @@ class MarketSchedulerServiceTest {
     }
 
     @Test
-    void doesNotPollTastytradeRestMarketDataForSandboxSubscriptions() {
+    void pollsLiveTastytradeQuotesWhenSharedStreamIsUnavailableAndThrottlesRestFallback() {
+        BrokerAccountDto liveAccount = account(42L, "TASTYTRADE", "live-001");
+        liveAccount.setApiEnvironment("LIVE");
+        MarketData liveQuote = quote("AAPL", "205.25");
+        when(tastytradeClient.getBatchMarketData("live-001", List.of("AAPL")))
+                .thenReturn(Map.of("AAPL", liveQuote));
+        when(marketPushProvider.getObject()).thenReturn(marketPushService);
+
+        scheduler.assignSymbol(7L, "trader-one", liveAccount, "AAPL");
+        scheduler.setHighPriority(7L, 42L, "AAPL");
+        scheduler.fetchMarketData();
+        scheduler.fetchMarketData();
+
+        verify(tastytradeClient, times(1)).getBatchMarketData("live-001", List.of("AAPL"));
+        verify(marketDataService).put(7L, 42L, liveQuote);
+        verify(marketPushService).pushMarketData("trader-one", liveQuote);
+    }
+
+    @Test
+    void avoidsRestPollingWhileTastytradeStreamIsActive() {
+        BrokerAccountDto liveAccount = account(42L, "TASTYTRADE", "live-001");
+        liveAccount.setApiEnvironment("LIVE");
+        when(tastytradeMarketStreamProvider.getIfAvailable()).thenReturn(tastytradeMarketStream);
+        when(tastytradeMarketStream.isStreaming("LIVE")).thenReturn(true);
+
+        scheduler.assignSymbol(7L, "trader-one", liveAccount, "AAPL");
+        scheduler.setHighPriority(7L, 42L, "AAPL");
+        scheduler.fetchMarketData();
+
+        verify(tastytradeClient, never()).getBatchMarketData(anyString(), anyList());
+        verifyNoInteractions(marketDataService, marketPushService);
+    }
+
+    @Test
+    void onlySkipsRestForTheEnvironmentWithAnActiveStream() {
         BrokerAccountDto sandboxAccount = account(42L, "TASTYTRADE", "sandbox-001");
         sandboxAccount.setApiEnvironment("SANDBOX");
+        BrokerAccountDto liveAccount = account(43L, "TASTYTRADE", "live-001");
+        liveAccount.setApiEnvironment("LIVE");
+        MarketData liveQuote = quote("AAPL", "205.25");
+        when(tastytradeMarketStreamProvider.getIfAvailable()).thenReturn(tastytradeMarketStream);
+        when(tastytradeMarketStream.isStreaming("SANDBOX")).thenReturn(true);
+        when(tastytradeMarketStream.isStreaming("LIVE")).thenReturn(false);
+        when(tastytradeClient.getBatchMarketData("live-001", List.of("AAPL")))
+                .thenReturn(Map.of("AAPL", liveQuote));
+        when(marketPushProvider.getObject()).thenReturn(marketPushService);
+
+        scheduler.assignSymbol(7L, "sandbox-user", sandboxAccount, "AAPL");
+        scheduler.setHighPriority(7L, 42L, "AAPL");
+        scheduler.assignSymbol(8L, "live-user", liveAccount, "AAPL");
+        scheduler.setHighPriority(8L, 43L, "AAPL");
+        scheduler.fetchMarketData();
+
+        verify(tastytradeClient).getBatchMarketData("live-001", List.of("AAPL"));
+        verify(tastytradeClient, never()).getBatchMarketData("sandbox-001", List.of("AAPL"));
+        verify(marketDataService).put(8L, 43L, liveQuote);
+        verify(marketDataService, never()).put(eq(7L), eq(42L), any(MarketData.class));
+    }
+
+    @Test
+    void doesNotUseLiveRestEndpointAsFallbackForSandbox() {
+        BrokerAccountDto sandboxAccount = account(42L, "TASTYTRADE", "sandbox-001");
+        sandboxAccount.setApiEnvironment("SANDBOX");
+        when(tastytradeMarketStreamProvider.getIfAvailable()).thenReturn(tastytradeMarketStream);
+        when(tastytradeMarketStream.isStreaming("SANDBOX")).thenReturn(false);
 
         scheduler.assignSymbol(7L, "trader-one", sandboxAccount, "AAPL");
         scheduler.setHighPriority(7L, 42L, "AAPL");
         scheduler.fetchMarketData();
 
         verify(tastytradeClient, never()).getBatchMarketData(anyString(), anyList());
-        verifyNoInteractions(marketDataService, marketPushService);
         verifyNoInteractions(marketDataService, marketPushService);
     }
 

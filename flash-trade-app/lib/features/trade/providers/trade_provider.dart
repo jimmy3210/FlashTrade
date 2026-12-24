@@ -10,6 +10,7 @@ import '../../../core/constants/api_constants.dart';
 import '../../../core/network/api_interceptor.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/network/read_retry.dart';
+import '../../../core/network/user_error_message.dart';
 import '../../../core/storage/secure_storage.dart';
 import '../../auth/providers/user_session_provider.dart';
 import '../data/trade_repository.dart';
@@ -26,6 +27,17 @@ final currentAccountBindingRecoveryProvider = StateProvider<bool>((ref) {
   return false;
 });
 
+final currentBrokerAccountIdProvider = FutureProvider.autoDispose<int?>((
+  ref,
+) async {
+  ref.watch(userSessionGenerationProvider);
+  return readWithConnectionRetry(
+    ref,
+    key: 'current-trade-account',
+    request: () => ref.read(tradeRepositoryProvider).getCurrentAccountId(),
+  );
+});
+
 final currentAccountBoundProvider = FutureProvider.autoDispose<bool>((
   ref,
 ) async {
@@ -35,16 +47,16 @@ final currentAccountBoundProvider = FutureProvider.autoDispose<bool>((
   final recoveryActive = ref.read(currentAccountBindingRecoveryProvider);
 
   void scheduleRecoveryCheck() {
-    final timer = Timer(const Duration(seconds: 30), ref.invalidateSelf);
+    final timer = Timer(
+      const Duration(seconds: 30),
+      () => ref.invalidate(currentBrokerAccountIdProvider),
+    );
     ref.onDispose(timer.cancel);
   }
 
   try {
-    final isBound = await readWithConnectionRetry(
-      ref,
-      key: 'current-trade-account',
-      request: () => ref.read(tradeRepositoryProvider).hasCurrentBoundAccount(),
-    );
+    final isBound =
+        await ref.watch(currentBrokerAccountIdProvider.future) != null;
     if (isBound) {
       ref.read(currentAccountBindingRecoveryProvider.notifier).state = false;
     } else if (recoveryActive && !disposed) {
@@ -78,7 +90,8 @@ final currentAccountSummaryProvider =
 final currentAccountSummaryUpdatesProvider = Provider.autoDispose<void>((ref) {
   listenForNetworkAvailability(ref);
   ref.watch(userSessionGenerationProvider);
-  if (ref.watch(currentAccountBoundProvider).valueOrNull != true) return;
+  final brokerAccountId = ref.watch(currentBrokerAccountIdProvider).valueOrNull;
+  if (brokerAccountId == null) return;
 
   final updates = _CurrentAccountSummaryUpdates(ref);
   ref.onDispose(updates.dispose);
@@ -308,7 +321,7 @@ class TradeFormNotifier extends StateNotifier<TradeFormState> {
         recheck: () {
           _ref.read(currentAccountBindingRecoveryProvider.notifier).state =
               true;
-          _ref.invalidate(currentAccountBoundProvider);
+          _ref.invalidate(currentBrokerAccountIdProvider);
         },
       );
       final response = exception.response?.data;
@@ -317,7 +330,10 @@ class TradeFormNotifier extends StateNotifier<TradeFormState> {
           apiError?.message ?? (response is Map ? response['message'] : null);
       final errorMessage =
           responseMessage is String && responseMessage.isNotEmpty
-          ? responseMessage
+          ? sanitizeProviderMessage(
+              responseMessage,
+              fallback: apiErrorFallback(apiError?.code ?? ''),
+            )
           : '订单未被接受，请检查输入或账户状态后重试';
       if (apiError?.code == 'ORDER_RESULT_UNCONFIRMED') {
         state = form.copyWith(isLoading: false, errorMessage: errorMessage);

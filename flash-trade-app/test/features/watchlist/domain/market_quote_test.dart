@@ -22,4 +22,19 @@ void main() {
     expect(item.changePercent, 1.25);
     expect(WatchlistItem.fromJson({'symbol': 'AAPL'}).changePercent, isNull);
   });
+
+  test('market quote parses previous close for live change calculation', () {
+    final quote = MarketQuote.fromJson({
+      'symbol': 'AAPL',
+      'lastPrice': 101,
+      'previousClose': 100,
+    });
+
+    expect(quote.lastPrice, 101);
+    expect(quote.previousClose, 100);
+    expect(
+      MarketQuote.fromJson({'symbol': 'AAPL'}).previousClose,
+      isNull,
+    );
+  });
 }

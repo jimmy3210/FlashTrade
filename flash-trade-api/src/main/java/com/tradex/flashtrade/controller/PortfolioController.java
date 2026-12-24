@@ -64,6 +64,11 @@ public class PortfolioController {
         logger.debug("PortfolioController.getPositions: symbolFilter={}", symbol);
         List<PositionResponse> positions = portfolioSnapshotService.getPositions(
                 userDetails.getUsername(), accountId, symbol);
+        if (!positions.isEmpty()) {
+            Long userId = userLookupService.getUserIdByUsername(userDetails.getUsername());
+            positions = aggregatorService.deductOpenPlatformFees(
+                    userId, positions.get(0).getAccountId(), positions);
+        }
         logger.debug("PortfolioController.getPositions returned {} positions", positions.size());
         return ResponseEntity.ok(ApiResponse.success(positions));
     }

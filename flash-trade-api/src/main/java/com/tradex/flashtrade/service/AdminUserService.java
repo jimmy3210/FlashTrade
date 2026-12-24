@@ -2,6 +2,7 @@ package com.tradex.flashtrade.service;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalLong;
@@ -9,6 +10,7 @@ import java.util.OptionalLong;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -31,6 +33,7 @@ public class AdminUserService {
 
     private static final String USER_SELECT = "SELECT u.id AS user_id, u.user_id AS login_id, u.user_name AS username, u.role, u.enabled, " +
             "u.company_id AS company_id, c.name AS company_name, " +
+            "u.platform_fee_per_share AS platform_fee_per_share, " +
             "a.account_no AS account_user_id, b.broker_code AS broker_name " +
             "FROM users u " +
             "LEFT JOIN t_user_broker_account_binding binding ON binding.user_id = u.id " +
@@ -43,16 +46,29 @@ public class AdminUserService {
     private final PasswordEncoder passwordEncoder;
     private final TenantScopeService tenantScopeService;
     private final AuditLogger auditLogger;
+    private final PlatformFeePolicy platformFeePolicy;
 
+    @Autowired
     public AdminUserService(
             JdbcTemplate jdbc,
             PasswordEncoder passwordEncoder,
             TenantScopeService tenantScopeService,
-            AuditLogger auditLogger) {
+            AuditLogger auditLogger,
+            PlatformFeePolicy platformFeePolicy) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.tenantScopeService = tenantScopeService;
         this.auditLogger = auditLogger;
+        this.platformFeePolicy = platformFeePolicy;
+    }
+
+    AdminUserService(
+            JdbcTemplate jdbc,
+            PasswordEncoder passwordEncoder,
+            TenantScopeService tenantScopeService,
+            AuditLogger auditLogger) {
+        this(jdbc, passwordEncoder, tenantScopeService, auditLogger,
+                new PlatformFeePolicy(new java.math.BigDecimal("0.004")));
     }
 
     public List<UserAdminDto> listUsers() {
@@ -86,6 +102,9 @@ public class AdminUserService {
         if (request == null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "请求不能为空");
         }
+        if (request.isPlatformFeePerShareSpecified()) {
+            platformFeePolicy.validateOverride(request.getPlatformFeePerShare());
+        }
         rejectBrokerBindingFields(request);
         if (request.getUserId() == null || request.getUserId().isBlank()
                 || request.getUsername() == null || request.getUsername().isBlank()) {
@@ -106,14 +125,19 @@ public class AdminUserService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO users (user_id, user_name, password_hash, role, company_id, enabled, created_at, updated_at) " +
-                    "VALUES (?, ?, ?, ?, ?, 1, NOW(), NOW())",
+                    "INSERT INTO users (user_id, user_name, password_hash, role, company_id, platform_fee_per_share, enabled, created_at, updated_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, 1, NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, loginId);
             ps.setString(2, request.getUsername().trim());
             ps.setString(3, hashed);
             ps.setString(4, "ROLE_TRADER");
             ps.setLong(5, companyId);
+            if (request.getPlatformFeePerShare() == null) {
+                ps.setNull(6, java.sql.Types.DECIMAL);
+            } else {
+                ps.setBigDecimal(6, request.getPlatformFeePerShare());
+            }
             return ps;
         }, keyHolder);
 
@@ -138,6 +162,23 @@ public class AdminUserService {
                 "POST",
                 201,
                 null);
+        if (request.getPlatformFeePerShare() != null) {
+            auditLogger.logOperation(
+                    null,
+                    currentUsername(),
+                    "SET_USER_PLATFORM_FEE",
+                    "USER",
+                    userId,
+                    created.getUsername(),
+                    null,
+                    request.getPlatformFeePerShare(),
+                    "创建用户时设置专属平台手续费",
+                    null,
+                    "/users",
+                    "POST",
+                    201,
+                    null);
+        }
         return created;
     }
 
@@ -155,6 +196,12 @@ public class AdminUserService {
         Long companyId = request.getCompanyId();
         validateCompanyAssignment(companyId);
         UserAdminDto existing = getUser(userId);
+        BigDecimal platformFeePerShare = request.isPlatformFeePerShareSpecified()
+                ? request.getPlatformFeePerShare()
+                : existing.getPlatformFeePerShare();
+        if (request.isPlatformFeePerShareSpecified()) {
+            platformFeePolicy.validateOverride(platformFeePerShare);
+        }
         if (request.getUserId().isBlank()
                 || !Objects.equals(existing.getLoginId(), request.getUserId().trim())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "登录 ID 创建后不可修改");
@@ -167,7 +214,8 @@ public class AdminUserService {
         boolean enabled = existing.getDeleteFlag() == 0;
 
         StringBuilder sql = new StringBuilder(
-                "UPDATE users SET user_name = ?, company_id = ?, role = ?, enabled = ?, updated_at = NOW()");
+                "UPDATE users SET user_name = ?, company_id = ?, role = ?, enabled = ?, " +
+                        "platform_fee_per_share = ?, updated_at = NOW()");
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
             sql.append(", password_hash = ?, auth_version = auth_version + 1");
         }
@@ -178,10 +226,12 @@ public class AdminUserService {
         String password = request.getPassword();
         if (password != null && !password.isBlank()) {
             Object[] args = new Object[]{
-                    username, companyId, role, enabled, passwordEncoder.encode(password), userId};
+                    username, companyId, role, enabled, platformFeePerShare,
+                    passwordEncoder.encode(password), userId};
             jdbc.update(sql.toString(), args);
         } else {
-            Object[] args = new Object[]{username, companyId, role, enabled, userId};
+            Object[] args = new Object[]{
+                    username, companyId, role, enabled, platformFeePerShare, userId};
             jdbc.update(sql.toString(), args);
         }
 
@@ -197,6 +247,23 @@ public class AdminUserService {
                     existing.getCompanyId(),
                     companyId,
                     "更新用户公司 Scope",
+                    null,
+                    "/users/" + userId,
+                    "PUT",
+                    200,
+                    null);
+        }
+        if (!sameRate(existing.getPlatformFeePerShare(), platformFeePerShare)) {
+            auditLogger.logOperation(
+                    null,
+                    currentUsername(),
+                    "UPDATE_USER_PLATFORM_FEE",
+                    "USER",
+                    userId,
+                    updated.getUsername(),
+                    existing.getPlatformFeePerShare(),
+                    platformFeePerShare,
+                    "更新用户专属平台手续费",
                     null,
                     "/users/" + userId,
                     "PUT",
@@ -298,11 +365,17 @@ public class AdminUserService {
         String accountNo = rs.getString("account_user_id");
         dto.setAccountUserId(accountNo == null ? null : BrokerAccountDto.maskAccountNo(accountNo));
         dto.setBrokerName(rs.getString("broker_name"));
+        dto.setPlatformFeePerShare(rs.getBigDecimal("platform_fee_per_share"));
+        dto.setDefaultPlatformFeePerShare(platformFeePolicy.getDefaultRatePerShare());
         return dto;
     }
 
     private String currentUsername() {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         return authentication == null ? null : authentication.getName();
+    }
+
+    private boolean sameRate(BigDecimal first, BigDecimal second) {
+        return first == null ? second == null : second != null && first.compareTo(second) == 0;
     }
 }

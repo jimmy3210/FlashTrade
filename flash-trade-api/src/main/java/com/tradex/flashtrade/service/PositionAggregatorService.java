@@ -40,8 +40,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>netQuantity = Σ BUY成交量 - Σ SELL成交量</li>
  *   <li>avgCost = 当前方向开仓成交金额 / 当前方向开仓成交量</li>
- *   <li>realizedPnl = 按当前净仓方向估算的平仓盈亏</li>
- *   <li>unrealizedPnl = (lastPrice - avgCost) × netQuantity</li>
+ *   <li>realizedPnl = 按当前净仓方向估算的平仓盈亏，扣除已平仓部分平台费</li>
+ *   <li>unrealizedPnl = (lastPrice - avgCost) × netQuantity，扣除未平仓部分平台费</li>
  *   <li>totalQuantity = 当日成交量（BUY + SELL，用于手续费统计）</li>
  *   <li>pendingBuy / pendingSell 来自 OPEN 状态委托</li>
  *   <li>availableQuantity = max(0, |netQuantity| - 未成交平仓量)</li>
@@ -197,6 +197,11 @@ public class PositionAggregatorService {
                         : averageCost;
             }
             BigDecimal unrealizedPnl = lastPrice.subtract(averageCost).multiply(quantity);
+            unrealizedPnl = unrealizedPnl.subtract(openPlatformFee(
+                    accountTrades.stream()
+                            .filter(trade -> position.getSymbol().equalsIgnoreCase(trade.getSymbol()))
+                            .toList(),
+                    quantity));
             BigDecimal realizedPnl = view.getRealizedPnl() == null
                     ? BigDecimal.ZERO
                     : view.getRealizedPnl();
@@ -228,6 +233,47 @@ public class PositionAggregatorService {
 
         result.sort((first, second) -> first.getSymbol().compareTo(second.getSymbol()));
         return result;
+    }
+
+    public List<PositionResponse> deductOpenPlatformFees(
+            Long userId, String accountId, List<PositionResponse> positions) {
+        if (positions.isEmpty()) {
+            return positions;
+        }
+        BrokerAccountDto account = currentBoundAccount(userId, accountId);
+        if (account == null) {
+            return List.of();
+        }
+        List<Trade> trades = tradeRepository
+                .findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtAsc(
+                        userId, account.getAccountNo(), account.getBrokerCode());
+        Map<String, List<Trade>> tradesBySymbol = trades.stream()
+                .collect(Collectors.groupingBy(
+                        trade -> trade.getSymbol().trim().toUpperCase(Locale.ROOT)));
+        return positions.stream()
+                .map(position -> {
+                    BigDecimal fee = openPlatformFee(
+                            tradesBySymbol.getOrDefault(
+                                    position.getSymbol().trim().toUpperCase(Locale.ROOT), List.of()),
+                            position.getQuantity());
+                    BigDecimal unrealizedPnl = position.getUnrealizedPnl() == null
+                            ? null
+                            : position.getUnrealizedPnl().subtract(fee)
+                                    .setScale(4, RoundingMode.HALF_UP);
+                    return PositionResponse.builder()
+                            .id(position.getId())
+                            .accountId(position.getAccountId())
+                            .symbol(position.getSymbol())
+                            .quantity(position.getQuantity())
+                            .averageCost(position.getAverageCost())
+                            .currentPrice(position.getCurrentPrice())
+                            .marketValue(position.getMarketValue())
+                            .unrealizedPnl(unrealizedPnl)
+                            .brokerName(position.getBrokerName())
+                            .updatedAt(position.getUpdatedAt())
+                            .build();
+                })
+                .toList();
     }
 
     // -------------------------------------------------------------------------
@@ -264,8 +310,10 @@ public class PositionAggregatorService {
             // 计算基础聚合数据
             BigDecimal totalBuyAmount  = BigDecimal.ZERO;
             BigDecimal totalBuyQty     = BigDecimal.ZERO;
+            BigDecimal totalBuyPlatformFees = BigDecimal.ZERO;
             BigDecimal totalSellAmount = BigDecimal.ZERO;
             BigDecimal totalSellQty    = BigDecimal.ZERO;
+            BigDecimal totalSellPlatformFees = BigDecimal.ZERO;
             BigDecimal totalQuantity   = BigDecimal.ZERO;
 
             for (Trade t : symbolTrades) {
@@ -278,9 +326,11 @@ public class PositionAggregatorService {
                 if (t.getSide() == OrderSide.BUY) {
                     totalBuyQty    = totalBuyQty.add(qty);
                     totalBuyAmount = totalBuyAmount.add(qty.multiply(t.getPrice()));
+                    totalBuyPlatformFees = totalBuyPlatformFees.add(platformFee(t));
                 } else {
                     totalSellQty    = totalSellQty.add(qty);
                     totalSellAmount = totalSellAmount.add(qty.multiply(t.getPrice()));
+                    totalSellPlatformFees = totalSellPlatformFees.add(platformFee(t));
                 }
             }
 
@@ -295,6 +345,10 @@ public class PositionAggregatorService {
             BigDecimal realizedPnl = netQuantity.signum() < 0
                     ? totalBuyQty.multiply(avgCost).subtract(totalBuyAmount)
                     : totalSellAmount.subtract(totalSellQty.multiply(avgCost));
+            BigDecimal openPlatformFee = openPlatformFee(
+                    netQuantity, totalBuyQty, totalBuyPlatformFees, totalSellQty, totalSellPlatformFees);
+            BigDecimal totalPlatformFees = totalBuyPlatformFees.add(totalSellPlatformFees);
+            realizedPnl = realizedPnl.subtract(totalPlatformFees.subtract(openPlatformFee));
 
             // 获取未成交委托
             BigDecimal pendingBuy  = BigDecimal.ZERO;
@@ -343,6 +397,7 @@ public class PositionAggregatorService {
                 unrealizedPnl = lastPrice.subtract(avgCost)
                         .multiply(netQuantity);
             }
+            unrealizedPnl = unrealizedPnl.subtract(openPlatformFee);
 
             BigDecimal totalPnl   = realizedPnl.add(unrealizedPnl);
             BigDecimal marketValue = lastPrice.multiply(netQuantity);
@@ -385,5 +440,43 @@ public class PositionAggregatorService {
                         && account.getBrokerCode() != null
                         && !account.getBrokerCode().isBlank())
                 .orElse(null);
+    }
+
+    private BigDecimal platformFee(Trade trade) {
+        return trade.getPlatformFee() == null ? BigDecimal.ZERO : trade.getPlatformFee();
+    }
+
+    private BigDecimal openPlatformFee(
+            BigDecimal netQuantity,
+            BigDecimal totalBuyQty,
+            BigDecimal totalBuyFees,
+            BigDecimal totalSellQty,
+            BigDecimal totalSellFees) {
+        if (netQuantity.signum() > 0 && totalBuyQty.signum() > 0) {
+            return totalBuyFees.multiply(netQuantity.min(totalBuyQty))
+                    .divide(totalBuyQty, 8, RoundingMode.HALF_UP);
+        }
+        if (netQuantity.signum() < 0 && totalSellQty.signum() > 0) {
+            return totalSellFees.multiply(netQuantity.abs().min(totalSellQty))
+                    .divide(totalSellQty, 8, RoundingMode.HALF_UP);
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private BigDecimal openPlatformFee(List<Trade> trades, BigDecimal netQuantity) {
+        BigDecimal buyQuantity = BigDecimal.ZERO;
+        BigDecimal buyFees = BigDecimal.ZERO;
+        BigDecimal sellQuantity = BigDecimal.ZERO;
+        BigDecimal sellFees = BigDecimal.ZERO;
+        for (Trade trade : trades) {
+            if (trade.getSide() == OrderSide.BUY) {
+                buyQuantity = buyQuantity.add(trade.getQuantity().abs());
+                buyFees = buyFees.add(platformFee(trade));
+            } else {
+                sellQuantity = sellQuantity.add(trade.getQuantity().abs());
+                sellFees = sellFees.add(platformFee(trade));
+            }
+        }
+        return openPlatformFee(netQuantity, buyQuantity, buyFees, sellQuantity, sellFees);
     }
 }

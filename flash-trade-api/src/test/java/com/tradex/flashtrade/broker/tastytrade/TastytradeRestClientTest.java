@@ -29,7 +29,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import org.springframework.core.env.StandardEnvironment;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpHeaders;
@@ -53,9 +52,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 class TastytradeRestClientTest {
 
     private BrokerConfigService brokerConfigService() {
-        return new BrokerConfigService(
-                new TastytradeProperties(), new StandardEnvironment(),
-                "MOCK,SANDBOX,PRODUCTION", "TASTYTRADE");
+        return new BrokerConfigService(new TastytradeProperties());
     }
 
     @Test

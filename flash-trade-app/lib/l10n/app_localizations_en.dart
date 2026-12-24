@@ -117,7 +117,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsPasswordLengthHint =>
-      'Password must be 6 to 100 characters long.';
+      'Password must be at least 12 and at most 100 characters; 12 to 36 is recommended.';
+
+  @override
+  String get settingsPasswordAdvice =>
+      '• Include at least one uppercase letter, one lowercase letter, one number, and one symbol.\n• 12 to 36 characters is recommended.\n• Avoid names, birthdays, phone numbers, and other personal information.';
 
   @override
   String get settingsCurrentPassword => 'Current password';
@@ -170,6 +174,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsDisplayNameTitle => 'User information';
+
+  @override
+  String get settingsBasicProfile => 'Basic Profile';
 
   @override
   String get settingsDisplayName => 'Username';
@@ -291,6 +298,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get performanceMonth => 'Month';
 
   @override
+  String get performanceDaily => 'Daily';
+
+  @override
+  String get performanceDate => 'Date';
+
+  @override
   String get performanceTotalPnl => 'Total P&L';
 
   @override
@@ -314,6 +327,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get performanceRecentThreeMonths => 'Last 3 months';
 
   @override
+  String get performanceRecentOneMonth => 'Last 1 Month';
+
+  @override
+  String get performanceRecentTwoMonths => 'Last 2 Months';
+
+  @override
+  String get performanceDateRange => 'By date range';
+
+  @override
+  String get performanceQuery => 'Query';
+
+  @override
+  String get performanceReset => 'Reset';
+
+  @override
   String get performancePeriod => 'Period';
 
   @override
@@ -326,6 +354,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get performanceMonthlyTrend => 'Month-end Total P&L Trend';
 
   @override
+  String get performanceDailyTrend => 'Daily Total P&L Trend';
+
+  @override
   String get performanceSnapshotDays => 'Snapshot Days';
 
   @override
@@ -335,14 +366,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get performanceMonthEndRealizedPnl => 'Period-end Realized P&L';
 
   @override
-  String get performanceCopyReport => 'Copy Report';
+  String get performanceDownloadReport => 'Download CSV';
 
   @override
-  String get performanceReportCopied =>
-      'Performance data copied. Paste it into a spreadsheet.';
+  String get performanceReportDownloaded => 'Performance CSV downloaded.';
 
   @override
-  String get performanceCopyRecentData => 'Copy Last 3 Months';
+  String get performanceDownloadRecentData => 'Download Last 3 Months CSV';
 
   @override
   String get performanceLatestSnapshot => 'Latest snapshot';

@@ -40,7 +40,7 @@ public class PositionView {
     @Schema(description = "在仓加权平均成本", example = "150.00")
     private BigDecimal avgCost;
 
-    @Schema(description = "当日已实现盈亏", example = "500.00")
+    @Schema(description = "按系统已记录成交计算的累计已实现盈亏", example = "500.00")
     private BigDecimal realizedPnl;
 
     @Schema(description = "当前在仓浮动盈亏 = (lastPrice - avgCost) * netQuantity", example = "200.00")

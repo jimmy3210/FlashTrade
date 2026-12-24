@@ -13,6 +13,7 @@ import 'package:flash_trade_app/features/orders/providers/orders_provider.dart';
 import 'package:flash_trade_app/features/portfolio/data/portfolio_repository.dart';
 import 'package:flash_trade_app/features/portfolio/domain/models.dart';
 import 'package:flash_trade_app/features/portfolio/providers/portfolio_provider.dart';
+import 'package:flash_trade_app/features/portfolio/providers/live_portfolio_provider.dart';
 import 'package:flash_trade_app/features/stock/domain/stock_suggestion.dart';
 import 'package:flash_trade_app/features/stock/providers/stock_provider.dart';
 import 'package:flash_trade_app/features/trade/data/trade_repository.dart';
@@ -65,6 +66,127 @@ void main() {
     expect(adapter.requests.map((request) => request.path).toSet(), {
       ApiConstants.currentAccount,
     });
+  });
+
+  testWidgets('filters to only orders whose result needs checking', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        orders: [
+          _order(symbol: 'IBM', externalOrderId: 'pending-order'),
+          _unknownOrder(symbol: 'WIMI', externalOrderId: 'unknown-order'),
+          _rejectedOrder(),
+          _filledOrder(),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('order-filter-dropdown')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('order-filter-option-UNKNOWN')));
+    await tester.pumpAndSettle();
+
+    final ordersTable = find.byKey(const ValueKey('orders-table'));
+    expect(
+      find.descendant(of: ordersTable, matching: find.text('WIMI')),
+      findsOneWidget,
+    );
+    for (final symbol in const ['IBM', 'NVDA', 'GOOG']) {
+      expect(
+        find.descendant(of: ordersTable, matching: find.text(symbol)),
+        findsNothing,
+      );
+    }
+    final pendingVerificationStatus = find.descendant(
+      of: ordersTable,
+      matching: find.text('结果待确认'),
+    );
+    expect(pendingVerificationStatus, findsOneWidget);
+    final statusLabel = tester.widget<Text>(pendingVerificationStatus);
+    expect(statusLabel.maxLines, 1);
+    expect(statusLabel.softWrap, isFalse);
+  });
+
+  test('keeps previous orders while a refresh is loading', () async {
+    final initialOrders = Completer<List<OrderResponse>>();
+    final refreshedOrders = Completer<List<OrderResponse>>();
+    var loadCount = 0;
+    final container = ProviderContainer(
+      overrides: [
+        ordersProvider.overrideWith((ref) {
+          loadCount++;
+          return loadCount == 1 ? initialOrders.future : refreshedOrders.future;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    final subscription = container.listen(ordersProvider, (_, _) {});
+    addTearDown(subscription.close);
+
+    initialOrders.complete([_order()]);
+    await container.read(ordersProvider.future);
+    expect(container.read(ordersProvider).valueOrNull?.single.symbol, 'AAPL');
+
+    container.invalidate(ordersProvider);
+    await Future<void>.delayed(Duration.zero);
+    final refreshing = container.read(ordersProvider);
+    expect(refreshing.isLoading, isTrue);
+    expect(refreshing.valueOrNull?.single.symbol, 'AAPL');
+
+    refreshedOrders.complete([_order(symbol: 'MSFT')]);
+    await container.read(ordersProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(ordersProvider).valueOrNull?.single.symbol, 'MSFT');
+  });
+
+  test('keeps the previous positions while a refresh is loading', () async {
+    final initialPositions = Completer<List<PositionResponse>>();
+    final refreshedPositions = Completer<List<PositionResponse>>();
+    var loadCount = 0;
+    final container = ProviderContainer(
+      overrides: [
+        currentBrokerAccountIdProvider.overrideWith((ref) async => 42),
+        realtimePortfolioSnapshotProvider.overrideWith(
+          (ref) => const RealtimePortfolioSnapshot(brokerAccountId: 42),
+        ),
+        positionsProvider.overrideWith((ref) {
+          loadCount++;
+          return loadCount == 1
+              ? initialPositions.future
+              : refreshedPositions.future;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    final subscription = container.listen(livePositionsProvider, (_, _) {});
+    addTearDown(subscription.close);
+
+    await container.read(currentBrokerAccountIdProvider.future);
+    expect(container.read(livePositionsProvider).isLoading, isTrue);
+    initialPositions.complete([_position()]);
+    await container.read(positionsProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      container.read(livePositionsProvider).valueOrNull?.single.symbol,
+      'AAPL',
+    );
+
+    container.invalidate(positionsProvider);
+    await Future<void>.delayed(Duration.zero);
+    final refreshing = container.read(livePositionsProvider);
+    expect(refreshing.isLoading, isTrue);
+    expect(refreshing.valueOrNull?.single.symbol, 'AAPL');
+
+    refreshedPositions.complete([_position(), _secondPosition()]);
+    await container.read(positionsProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(livePositionsProvider).valueOrNull, hasLength(2));
   });
 
   testWidgets('shows clear interaction states for the order filter menu', (
@@ -135,6 +257,15 @@ void main() {
     expect(
       tester.widget<TextButton>(filter).style?.backgroundColor?.resolve({}),
       Colors.transparent,
+    );
+    final cancelAllButton = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('cancel-all-orders-button')),
+    );
+    expect(cancelAllButton.onPressed, isNotNull);
+    expect(cancelAllButton.style?.backgroundColor?.resolve({}), AppColors.loss);
+    expect(
+      cancelAllButton.style?.minimumSize?.resolve({}),
+      const Size(112, 34),
     );
   });
 
@@ -397,7 +528,7 @@ void main() {
         orderTableWidget.columns
             .map((column) => (column as DataColumn2).fixedWidth)
             .toList(),
-        [74, null, 92, 76, 76, null, 70, null],
+        [72, null, 92, 72, 72, null, 88, null],
       );
       expect((orderTableWidget.columns[1] as DataColumn2).size, ColumnSize.S);
       expect((orderTableWidget.columns[5] as DataColumn2).size, ColumnSize.S);
@@ -505,7 +636,13 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final adapter = _TradingAdapter();
 
-    await tester.pumpWidget(_workspace(adapter, accountBound: false));
+    await tester.pumpWidget(
+      _workspace(
+        adapter,
+        accountBound: false,
+        watchlistLoader: (_) async => [],
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(
@@ -528,13 +665,29 @@ void main() {
       expect(input.readOnly, isTrue);
     }
 
-    final cancelAllButton = tester.widget<TextButton>(
+    final cancelAllButton = tester.widget<FilledButton>(
       find.byKey(const ValueKey('cancel-all-orders-button')),
     );
     expect(cancelAllButton.onPressed, isNull);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('order-count-value'))).data,
-      '—',
+      '0',
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('cancelled-order-count-value')),
+          )
+          .data,
+      '0',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-ASK'))).data,
+      '',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-BID'))).data,
+      '',
     );
     expect(
       find.byKey(const ValueKey('close-all-positions-button')),
@@ -567,7 +720,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(
-      _workspace(_TradingAdapter(), accountError: StateError('offline')),
+      _workspace(
+        _TradingAdapter(),
+        accountError: StateError('offline'),
+        watchlistLoader: (_) async => [],
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -576,16 +733,24 @@ void main() {
     expect(find.text('账户状态未确认，持仓数据不可用'), findsNothing);
     final positionsSummary = find.byKey(const ValueKey('positions-summary'));
     expect(
-      find.descendant(of: positionsSummary, matching: find.text('—')),
-      findsNWidgets(4),
+      find.descendant(of: positionsSummary, matching: find.text('0.00')),
+      findsNWidgets(3),
     );
-    final cancelAllButton = tester.widget<TextButton>(
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('0')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('—')),
+      findsNothing,
+    );
+    final cancelAllButton = tester.widget<FilledButton>(
       find.byKey(const ValueKey('cancel-all-orders-button')),
     );
     expect(cancelAllButton.onPressed, isNull);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('order-count-value'))).data,
-      '—',
+      '0',
     );
     expect(
       tester
@@ -593,12 +758,177 @@ void main() {
             find.byKey(const ValueKey('cancelled-order-count-value')),
           )
           .data,
-      '—',
+      '0',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-ASK'))).data,
+      '',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-BID'))).data,
+      '',
     );
     final marketBuy = tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, '市价买'),
     );
     expect(marketBuy.onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('keeps ticket quotes blank when no live quote is available', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        watchlistLoader: (_) async => const [
+          WatchlistItem(
+            symbol: 'AAPL',
+            companyName: '苹果公司',
+            exchange: 'NASDAQ',
+            active: true,
+          ),
+        ],
+        marketQuotes: const {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-ASK'))).data,
+      '',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-BID'))).data,
+      '',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('watchlist-last-price-AAPL')))
+          .data,
+      '—',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('updates ticket quotes for a newly entered symbol', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_workspace(_TradingAdapter()));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-ASK'))).data,
+      '100.10',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('trade-symbol-input')),
+      'MSFT',
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-ASK'))).data,
+      '',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-BID'))).data,
+      '',
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(QuickTradeWorkspaceScreen)),
+    );
+    expect(container.read(selectedSymbolProvider), 'MSFT');
+    final quotes =
+        container.read(marketQuotesProvider.notifier)
+            as _TestMarketQuotesNotifier;
+    quotes.updateQuote(
+      const MarketQuote(symbol: 'MSFT', bidPrice: 199.9, askPrice: 200.1),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-ASK'))).data,
+      '200.10',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('quote-value-BID'))).data,
+      '199.90',
+    );
+  });
+
+  testWidgets('hides realtime positions after the current account changes', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final brokerAccountId = StateProvider<int?>((ref) => 1);
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        brokerAccountIdState: brokerAccountId,
+        positions: const [
+          PositionResponse(
+            symbol: 'AAPL',
+            quantity: 1,
+            averageCost: 100,
+            currentPrice: 100,
+            marketValue: 100,
+            unrealizedPnl: 0,
+            brokerName: 'TASTYTRADE',
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(QuickTradeWorkspaceScreen)),
+    );
+    container
+        .read(realtimePortfolioSnapshotProvider.notifier)
+        .state = RealtimePortfolioSnapshot(
+      brokerAccountId: 1,
+      positions: const [
+        PositionResponse(
+          symbol: 'WIMI',
+          quantity: 1,
+          averageCost: 2.49,
+          currentPrice: 2.17,
+          marketValue: 2.17,
+          unrealizedPnl: -0.32,
+          brokerName: 'TASTYTRADE',
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('positions-table')),
+        matching: find.text('WIMI'),
+      ),
+      findsOneWidget,
+    );
+
+    container.read(brokerAccountId.notifier).state = 2;
+    await tester.pumpAndSettle();
+
+    final positionsTable = find.byKey(const ValueKey('positions-table'));
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('WIMI')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('AAPL')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -633,7 +963,9 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final adapter = _TradingAdapter();
 
-    await tester.pumpWidget(_workspace(adapter, overrideAccountStatus: false));
+    await tester.pumpWidget(
+      _workspace(adapter, checkAccountBindingViaApi: true),
+    );
     await tester.pumpAndSettle();
 
     expect(adapter.accountStatusReads, 1);
@@ -685,7 +1017,7 @@ void main() {
       await tester.pumpWidget(
         _workspace(
           adapter,
-          overrideAccountStatus: false,
+          checkAccountBindingViaApi: true,
           orders: const [],
           onOrdersLoaded: () => orderLoads++,
         ),
@@ -889,7 +1221,7 @@ void main() {
     }
     expect(find.text('已实现盈亏'), findsNWidgets(2));
     expect(find.text('总净利'), findsNWidgets(2));
-    expect(find.text('总股数'), findsNWidgets(2));
+    expect(find.text('今日成交股数'), findsNWidgets(2));
     expect(find.text('持仓市值'), findsNothing);
     expect(find.text('持仓盈亏'), findsNWidgets(2));
     final positionsTable = find.byKey(const ValueKey('positions-table'));
@@ -902,7 +1234,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: positionsTable, matching: find.text('总股数')),
+      find.descendant(of: positionsTable, matching: find.text('今日成交股数')),
       findsOneWidget,
     );
     final summary = find.byKey(const ValueKey('positions-summary'));
@@ -924,6 +1256,57 @@ void main() {
         matching: find.byType(CircularProgressIndicator),
       ),
       findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('recalculates watchlist change from live prices', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1192, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        watchlistLoader: (_) async => const [
+          WatchlistItem(
+            symbol: 'AAPL',
+            companyName: '苹果公司',
+            exchange: 'NASDAQ',
+            active: true,
+            lastPrice: 100,
+          ),
+        ],
+        marketQuotes: const {
+          'AAPL': MarketQuote(
+            symbol: 'AAPL',
+            lastPrice: 102,
+            previousClose: 100,
+          ),
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final changeBadge = find.byKey(const ValueKey('watchlist-change-AAPL'));
+    expect(
+      find.descendant(of: changeBadge, matching: find.text('+2.00%')),
+      findsOneWidget,
+    );
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(QuickTradeWorkspaceScreen)),
+    );
+    final quotes =
+        container.read(marketQuotesProvider.notifier)
+            as _TestMarketQuotesNotifier;
+    quotes.updateQuote(
+      const MarketQuote(symbol: 'AAPL', lastPrice: 100, previousClose: 100),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(of: changeBadge, matching: find.text('0.00%')),
+      findsOneWidget,
     );
     expect(tester.takeException(), isNull);
   });
@@ -964,6 +1347,13 @@ void main() {
             lastPrice: 0.27,
             changePercent: 0,
           ),
+          WatchlistItem(
+            symbol: 'TSLA',
+            companyName: 'Tesla',
+            exchange: 'NASDAQ',
+            active: true,
+            lastPrice: 300,
+          ),
         ],
       ),
     );
@@ -977,6 +1367,20 @@ void main() {
     expect(
       find.descendant(of: watchlistPanel, matching: find.text('AAPL')),
       findsOneWidget,
+    );
+    expect(
+      tester
+          .getTopLeft(
+            find.descendant(of: watchlistPanel, matching: find.text('AAPL')),
+          )
+          .dy,
+      lessThan(
+        tester
+            .getTopLeft(
+              find.descendant(of: watchlistPanel, matching: find.text('苹果公司')),
+            )
+            .dy,
+      ),
     );
     expect(
       find.descendant(of: watchlistPanel, matching: find.text('NASDAQ')),
@@ -1007,7 +1411,7 @@ void main() {
       isA<BoxDecoration>().having(
         (decoration) => decoration.color,
         'background color',
-        AppColors.quoteMetricBackground,
+        AppColors.loss.withValues(alpha: 0.16),
       ),
     );
     final lossPrice = tester.widget<Text>(
@@ -1020,7 +1424,7 @@ void main() {
       isA<BoxDecoration>().having(
         (decoration) => decoration.color,
         'background color',
-        AppColors.quoteMetricBackground,
+        AppColors.gain.withValues(alpha: 0.16),
       ),
     );
     expect(
@@ -1049,6 +1453,29 @@ void main() {
       tester
           .widget<Text>(
             find.descendant(of: zeroBadge, matching: find.text('0.00%')),
+          )
+          .style
+          ?.color,
+      AppColors.textSecondary,
+    );
+    final missingChangeBadge = find.byKey(
+      const ValueKey('watchlist-change-TSLA'),
+    );
+    expect(
+      find.descendant(of: missingChangeBadge, matching: find.text('0.00%')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: missingChangeBadge, matching: find.text('—')),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: missingChangeBadge,
+              matching: find.text('0.00%'),
+            ),
           )
           .style
           ?.color,
@@ -1127,7 +1554,7 @@ void main() {
       listen: false,
     );
     container.read(realtimePortfolioSnapshotProvider.notifier).state =
-        RealtimePortfolioSnapshot(positions: [_position()]);
+        RealtimePortfolioSnapshot(brokerAccountId: 1, positions: [_position()]);
     await tester.pumpAndSettle();
 
     final positionsTable = find.byKey(const ValueKey('positions-table'));
@@ -1284,9 +1711,11 @@ void main() {
     final modifyOrderHelp = find.byKey(
       const ValueKey('modify-order-help-button'),
     );
+    final positionsHelp = find.byKey(const ValueKey('positions-help-button'));
     expect(quickOrderHelp, findsOneWidget);
     expect(ordersHelp, findsOneWidget);
     expect(modifyOrderHelp, findsOneWidget);
+    expect(positionsHelp, findsOneWidget);
 
     await tester.tap(quickOrderHelp);
     await tester.pumpAndSettle();
@@ -1319,7 +1748,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('订单操作说明'), findsOneWidget);
     expect(find.text('订单操作'), findsOneWidget);
-    expect(find.text('双击未完成订单，可载入“更改订单”区域。'), findsOneWidget);
+    expect(find.text('点击可改单订单的改单图标，或双击订单行，可载入“更改订单”区域。'), findsOneWidget);
     expect(find.text('点击订单列表后，按 Esc 撤销最上方的未完成订单。'), findsOneWidget);
     expect(find.text('按 Shift+Esc 撤销当日全部未完成订单。'), findsOneWidget);
     expect(find.text('撤单前会显示确认信息，确认后再提交。'), findsOneWidget);
@@ -1331,10 +1760,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('改单说明'), findsOneWidget);
     expect(find.text('改单操作'), findsOneWidget);
-    expect(find.text('在订单列表双击未完成订单，将其载入此处。'), findsOneWidget);
+    expect(find.text('点击可改单订单的改单图标，或双击订单行，将其载入此处。'), findsOneWidget);
     expect(find.text('调整限价或数量后，点击“更改订单”并确认。'), findsOneWidget);
     expect(find.text('新总数量需大于已成交股数。'), findsOneWidget);
+    expect(find.text('金额键盘微调'), findsOneWidget);
+    expect(find.text('增加 0.05'), findsOneWidget);
+    expect(find.text('减少 0.01'), findsOneWidget);
     expect(find.byTooltip('关闭'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(positionsHelp);
+    await tester.pumpAndSettle();
+    expect(find.text('在仓一览说明'), findsOneWidget);
+    final positionsHelpDialog = find.byType(Dialog);
+    expect(
+      find.descendant(of: positionsHelpDialog, matching: find.text('当前持仓与估值')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsHelpDialog, matching: find.text('盈亏口径')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsHelpDialog, matching: find.text('业绩统计')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: positionsHelpDialog, matching: find.text('今日成交股数')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: positionsHelpDialog,
+        matching: find.textContaining('不等于当月单月收益'),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('系统记录'), findsNothing);
+    expect(find.textContaining('当前账户持仓数据'), findsNothing);
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
   });
@@ -1353,9 +1817,9 @@ void main() {
             symbol: 'AAPL',
             quantity: 10,
             averageCost: 95,
-            currentPrice: 0,
-            marketValue: 0,
-            unrealizedPnl: 0,
+            currentPrice: 4.15,
+            marketValue: 41.5,
+            unrealizedPnl: -908.5,
           ),
           _secondPosition(),
         ],
@@ -1452,7 +1916,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: summary, matching: find.text('总股数')),
+      find.descendant(of: summary, matching: find.text('今日成交股数')),
       findsOneWidget,
     );
     expect(
@@ -1510,13 +1974,29 @@ void main() {
     expect(tester.getCenter(warning).dx, lessThan(tester.getCenter(button).dx));
   });
 
-  testWidgets('keeps valid broker position values when a quote changes', (
-    tester,
-  ) async {
+  testWidgets('updates position values from the live quote', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    await tester.pumpWidget(_workspace(_TradingAdapter()));
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        assetViews: const [
+          AssetViewResponse(
+            symbol: 'AAPL',
+            marketValue: 1000,
+            unrealizedPnl: 50,
+            currentPrice: 100,
+            quantity: 10,
+            costValue: 950,
+            averageCost: 95,
+            realizedPnl: 0,
+            totalPnl: 50,
+            totalQuantity: 10,
+          ),
+        ],
+      ),
+    );
     await tester.pumpAndSettle();
 
     final container = ProviderScope.containerOf(
@@ -1528,10 +2008,27 @@ void main() {
     quotes.updateQuote(const MarketQuote(symbol: 'AAPL', lastPrice: 110));
     await tester.pump();
 
-    expect(find.text('1100.00'), findsNothing);
-    expect(find.text('+150.00'), findsNothing);
-    expect(find.text('1000.00'), findsWidgets);
-    expect(find.text('+50.00'), findsWidgets);
+    final positionsTable = find.byKey(const ValueKey('positions-table'));
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('110.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('1100.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('+150.00')),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('100.00')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: positionsTable, matching: find.text('+50.00')),
+      findsNothing,
+    );
   });
 
   testWidgets('shows all order states by default, including rejected orders', (
@@ -1548,6 +2045,7 @@ void main() {
           _partialOrder(),
           _filledOrder(),
           _cancelledOrder(),
+          _order(id: 'expired', symbol: 'TSLA', status: 'EXPIRED'),
           _rejectedOrder(),
         ],
       ),
@@ -1567,6 +2065,7 @@ void main() {
       findsNothing,
     );
     expect(find.text('已撤销'), findsOneWidget);
+    expect(find.text('已过期'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('orders-table')),
@@ -1603,7 +2102,7 @@ void main() {
     final context = tester.element(find.byType(QuickTradeWorkspaceScreen));
     final container = ProviderScope.containerOf(context);
     container.read(realtimePortfolioSnapshotProvider.notifier).state =
-        RealtimePortfolioSnapshot(positions: [_position()]);
+        RealtimePortfolioSnapshot(brokerAccountId: 1, positions: [_position()]);
     await tester.pumpAndSettle();
 
     expect(assetViewLoadCount, 2);
@@ -1621,9 +2120,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('状态核对中'), findsOneWidget);
+      expect(find.text('状态更新中'), findsOneWidget);
       expect(find.byTooltip('撤单'), findsNothing);
-      expect(find.byTooltip('订单状态与成交数量不一致，请勿重复提交或操作'), findsOneWidget);
+      expect(find.byTooltip('订单信息不一致，系统正在更新，请稍后查看。'), findsOneWidget);
       expect(find.byTooltip('核对状态'), findsNothing);
       expect(adapter.requests, isEmpty);
     },
@@ -2008,6 +2507,16 @@ void main() {
     expect(adapter.requests.single.path, ApiConstants.watchlist);
     expect(adapter.requestBody(0), containsPair('symbol', 'MSFT'));
     expect(find.text('MSFT 已添加到自选股'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('watchlist-search-input')),
+          )
+          .controller
+          ?.text,
+      isEmpty,
+    );
+    expect(find.text('Microsoft Corporation'), findsNothing);
   });
 
   testWidgets('keeps the previous watchlist when its refresh fails', (
@@ -2046,9 +2555,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('watchlist-add-AIB')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('watchlist-search-clear')));
-    await tester.pumpAndSettle();
-
     expect(find.text('AAPL'), findsWidgets);
     expect(find.text('自选股加载失败，请刷新重试'), findsNothing);
     expect(find.text('AIB Group'), findsNothing);
@@ -2057,9 +2563,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('labels watchlist data served from the local backup', (
-    tester,
-  ) async {
+  testWidgets('does not expose local watchlist backup status', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -2079,10 +2583,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('自选股数据暂不可用，显示的是本地备份'), findsOneWidget);
+    expect(find.text('暂时不可用'), findsNothing);
+    expect(find.textContaining('本地备份'), findsNothing);
     expect(
       find.byKey(const ValueKey('watchlist-local-backup-notice')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(tester.takeException(), isNull);
   });
@@ -2135,12 +2640,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('等待确认'), findsOneWidget);
-      expect(find.text('等待订单确认结果'), findsOneWidget);
-      expect(find.byTooltip('等待订单确认结果'), findsOneWidget);
+      expect(find.text('结果待确认'), findsOneWidget);
+      expect(find.text('订单结果尚未确认，系统正在自动更新'), findsOneWidget);
+      expect(find.byTooltip('订单结果尚未确认，系统正在自动更新'), findsOneWidget);
       expect(find.text('结果未确认'), findsNothing);
       expect(find.textContaining('我已核对券商订单'), findsNothing);
-      expect(find.byTooltip('订单确认中'), findsOneWidget);
+      expect(find.byTooltip('订单状态正在更新，请稍后查看。'), findsOneWidget);
       expect(find.byTooltip('核对状态'), findsNothing);
       expect(orderReads, 1);
       expect(adapter.requests, isEmpty);
@@ -2166,6 +2671,10 @@ void main() {
       await tester.enterText(
         find.byKey(const ValueKey('trade-buy-limit-input')),
         '100.25',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('trade-sell-limit-input')),
+        '99.75',
       );
       await tester.tap(find.text('限价买'));
       await tester.pumpAndSettle();
@@ -2204,6 +2713,15 @@ void main() {
             .controller!
             .text,
         isEmpty,
+      );
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('trade-sell-limit-input')),
+            )
+            .controller!
+            .text,
+        '99.75',
       );
     },
   );
@@ -2340,16 +2858,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final cancelButton = find.ancestor(
+    final cancelButton = find.descendant(
       of: find.byTooltip('撤单'),
-      matching: find.byType(IconButton),
+      matching: find.byType(InkWell),
     );
     await tester.ensureVisible(cancelButton);
     await tester.pumpAndSettle();
-    tester.widget<IconButton>(cancelButton).onPressed!();
+    tester.widget<InkWell>(cancelButton).onTap!();
     await tester.pumpAndSettle();
 
     expect(find.text('确认撤单'), findsWidgets);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.textContaining('external-order-1'), findsNothing);
     expect(adapter.requests, isEmpty);
     await tester.tap(find.text('确认撤单').last);
     await tester.pumpAndSettle();
@@ -2379,12 +2900,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final cancelButton = find.ancestor(
+    final cancelButton = find.descendant(
       of: find.byTooltip('撤单'),
-      matching: find.byType(IconButton),
+      matching: find.byType(InkWell),
     );
     await tester.ensureVisible(cancelButton);
-    tester.widget<IconButton>(cancelButton).onPressed!();
+    tester.widget<InkWell>(cancelButton).onTap!();
     await tester.pumpAndSettle();
     await tester.tap(find.text('确认撤单').last);
     await tester.pump();
@@ -2394,11 +2915,11 @@ void main() {
       adapter.requests.where((request) => request.method == 'DELETE'),
       hasLength(1),
     );
-    final pendingCancelButton = find.ancestor(
+    final pendingCancelButton = find.descendant(
       of: find.byTooltip('撤单'),
-      matching: find.byType(IconButton),
+      matching: find.byType(InkWell),
     );
-    expect(tester.widget<IconButton>(pendingCancelButton).onPressed, isNull);
+    expect(tester.widget<InkWell>(pendingCancelButton).onTap, isNull);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('orders-table')),
@@ -2438,10 +2959,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final cancelAllButton = tester.widget<TextButton>(
+    final cancelAllButton = tester.widget<FilledButton>(
       find.byKey(const ValueKey('cancel-all-orders-button')),
     );
-    expect(find.text('等待确认'), findsOneWidget);
+    expect(find.text('结果待确认'), findsOneWidget);
     expect(cancelAllButton.onPressed, isNull);
     expect(
       adapter.requests.where((request) => request.method == 'DELETE'),
@@ -2466,7 +2987,7 @@ void main() {
     expect(find.text('确认撤单'), findsWidgets);
     final details = tester.widget<SelectableText>(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(Dialog),
         matching: find.byType(SelectableText),
       ),
     );
@@ -2498,6 +3019,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('批量撤单确认'), findsOneWidget);
+    expect(find.textContaining('external-order-1'), findsNothing);
     expect(adapter.requests, isEmpty);
     await tester.tap(find.text('确认一键撤单'));
     await tester.pumpAndSettle();
@@ -2597,6 +3119,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('改单说明'), findsOneWidget);
+    expect(find.byKey(const ValueKey('order-edit-hint')), findsNothing);
     expect(find.text('提示：双击订单载入；新总数量需大于已成交数量'), findsNothing);
 
     final priceField = find.byKey(const ValueKey('modify-order-price-input'));
@@ -2608,13 +3131,17 @@ void main() {
     expect(tester.widget<TextField>(quantityField).readOnly, isTrue);
     expect(tester.widget<OutlinedButton>(cancelButton).onPressed, isNull);
 
-    final orderRow = find.descendant(
-      of: find.byKey(const ValueKey('orders-table')),
-      matching: find.text('AAPL'),
+    final editOrderButton = find.byKey(
+      const ValueKey('edit-order-action-external-order-1'),
     );
-    await _doubleTap(tester, orderRow);
+    expect(editOrderButton, findsOneWidget);
+    expect(tester.getSize(editOrderButton), const Size(28, 28));
+    expect(tester.widget<InkWell>(editOrderButton).onTap, isNotNull);
+    await tester.ensureVisible(editOrderButton);
+    await tester.tap(editOrderButton);
     await tester.pumpAndSettle();
 
+    expect(find.text('已载入订单信息；可调整限价和数量'), findsOneWidget);
     expect(tester.widget<TextField>(priceField).readOnly, isFalse);
     expect(tester.widget<TextField>(quantityField).readOnly, isFalse);
     expect(tester.widget<TextField>(quantityField).controller!.text, '10');
@@ -2669,14 +3196,21 @@ void main() {
     expect(adapter.requests, isEmpty);
   });
 
-  testWidgets('submits a confirmed price and quantity replacement', (
+  testWidgets('clears the form after replacement and unlocks after sync', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final adapter = _TradingAdapter();
+    await tester.pumpWidget(
+      _workspace(
+        adapter,
+        ordersLoader: (loadCount) async => [
+          _order(status: loadCount == 2 ? 'UNKNOWN' : 'PENDING'),
+        ],
+      ),
+    );
 
-    await tester.pumpWidget(_workspace(adapter));
     await tester.pumpAndSettle();
     final orderRow = find.descendant(
       of: find.byKey(const ValueKey('orders-table')),
@@ -2699,7 +3233,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('确认改单'), findsWidgets);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
     expect(find.textContaining('新总数量 8 股'), findsOneWidget);
+    expect(find.textContaining('external-order-1'), findsNothing);
     expect(adapter.requests, isEmpty);
     await tester.tap(find.text('确认改单').last);
     await tester.pumpAndSettle();
@@ -2715,9 +3252,68 @@ void main() {
     expect(adapter.requestBody(0), containsPair('positionEffect', 'OPEN'));
     expect(adapter.requestBody(0), containsPair('quantity', 8));
     expect(adapter.requestBody(0), containsPair('limitPrice', 99.5));
-    expect(find.text('改单请求已提交；最终状态尚待核对'), findsOneWidget);
-    expect(find.byKey(const ValueKey('modify-order-notice')), findsOneWidget);
+    expect(find.text('改单已提交'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('replacement-result-notice')),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('modify-order-price-input')),
+          )
+          .controller!
+          .text,
+      isEmpty,
+    );
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('modify-order-quantity-input')),
+          )
+          .controller!
+          .text,
+      isEmpty,
+    );
+    final changeOrderPanel = find.byKey(const ValueKey('trade-panel-更改订单'));
+    expect(
+      find.descendant(
+        of: changeOrderPanel,
+        matching: find.byType(SingleChildScrollView),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('external-order-1'), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
+    expect(find.byTooltip('订单状态正在更新，请稍后查看。'), findsOneWidget);
+    expect(find.byTooltip('核对状态'), findsNothing);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(QuickTradeWorkspaceScreen)),
+    );
+    container.invalidate(ordersProvider);
+    await tester.pumpAndSettle();
+
+    expect(
+      adapter.requests.where(
+        (request) =>
+            request.path.endsWith('/status') && request.method == 'GET',
+      ),
+      isEmpty,
+    );
+    expect(find.byTooltip('改单'), findsOneWidget);
+    expect(find.byTooltip('撤单'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('edit-order-action-external-order-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.byKey(const ValueKey('replace-order-button')),
+          )
+          .onPressed,
+      isNotNull,
+    );
   });
 
   testWidgets('refreshes the order list when replacement is unconfirmed', (
@@ -2749,7 +3345,8 @@ void main() {
     await tester.tap(find.text('确认改单').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('mock unavailable'), findsOneWidget);
+    expect(find.text('改单结果尚未确认，请勿重复提交。'), findsOneWidget);
+    expect(find.textContaining('mock unavailable'), findsNothing);
     expect(find.byKey(const ValueKey('modify-order-notice')), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(orderProviderLoads, greaterThan(1));
@@ -2843,7 +3440,7 @@ void main() {
 Widget _workspace(
   _TradingAdapter adapter, {
   bool accountBound = true,
-  bool overrideAccountStatus = true,
+  bool checkAccountBindingViaApi = false,
   Object? accountError,
   ConnectionNotice? connectionNotice,
   List<OrderResponse>? orders,
@@ -2853,12 +3450,15 @@ Widget _workspace(
   Future<List<WatchlistItem>> Function(int loadCount)? watchlistLoader,
   Future<List<OrderResponse>> Function(int loadCount)? ordersLoader,
   Future<List<PositionResponse>> Function(int loadCount)? positionsLoader,
+  Map<String, MarketQuote>? marketQuotes,
+  StateProvider<int?>? brokerAccountIdState,
   void Function()? onOrdersLoaded,
   void Function()? onPositionsLoaded,
   void Function()? onAssetViewLoaded,
   void Function()? onSyncStatusLoaded,
   PortfolioSyncStatusResponse? syncStatus,
 }) {
+  adapter.currentAccountBound = accountBound;
   final dio = Dio(BaseOptions(baseUrl: 'https://test.example'));
   dio.httpClientAdapter = adapter;
   var watchlistLoadCount = 0;
@@ -2868,11 +3468,14 @@ Widget _workspace(
     overrides: [
       connectionNoticeProvider.overrideWith((ref) => connectionNotice),
       tradeRepositoryProvider.overrideWithValue(TradeRepository(dio)),
-      if (overrideAccountStatus)
-        currentAccountBoundProvider.overrideWith((ref) async {
-          if (accountError != null) throw accountError;
-          return accountBound;
-        }),
+      currentBrokerAccountIdProvider.overrideWith((ref) async {
+        if (brokerAccountIdState != null) {
+          return ref.watch(brokerAccountIdState);
+        }
+        if (accountError != null) throw accountError;
+        if (!checkAccountBindingViaApi) return accountBound ? 1 : null;
+        return ref.read(tradeRepositoryProvider).getCurrentAccountId();
+      }),
       ordersRepositoryProvider.overrideWithValue(OrdersRepository(dio)),
       watchlistRepositoryProvider.overrideWithValue(WatchlistRepository(dio)),
       ordersProvider.overrideWith((ref) {
@@ -2907,7 +3510,9 @@ Widget _workspace(
       stockSearchProvider.overrideWith(
         (ref, query) async => stockSearchResults,
       ),
-      marketQuotesProvider.overrideWith(_TestMarketQuotesNotifier.new),
+      marketQuotesProvider.overrideWith(
+        () => _TestMarketQuotesNotifier(initialQuotes: marketQuotes),
+      ),
     ],
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -2920,6 +3525,7 @@ Widget _workspace(
 
 OrderResponse _order({
   String id = '1',
+  String externalOrderId = 'external-order-1',
   String symbol = 'AAPL',
   String? createdAt,
   double quantity = 10,
@@ -2928,7 +3534,7 @@ OrderResponse _order({
   String status = 'PENDING',
 }) => OrderResponse(
   id: id,
-  externalOrderId: 'external-order-1',
+  externalOrderId: externalOrderId,
   symbol: symbol,
   side: 'BUY',
   positionEffect: 'OPEN',
@@ -3019,10 +3625,13 @@ OrderResponse _cancelledOrder() => OrderResponse(
   createdAt: DateTime.now().toIso8601String(),
 );
 
-OrderResponse _unknownOrder({String externalOrderId = ''}) => OrderResponse(
+OrderResponse _unknownOrder({
+  String externalOrderId = '',
+  String symbol = 'AAPL',
+}) => OrderResponse(
   id: '3',
   externalOrderId: externalOrderId,
-  symbol: 'AAPL',
+  symbol: symbol,
   side: 'BUY',
   positionEffect: 'OPEN',
   orderType: 'MARKET',
@@ -3074,15 +3683,22 @@ WatchlistItem _watchlistItem() => const WatchlistItem(
 );
 
 class _TestMarketQuotesNotifier extends MarketQuotesNotifier {
+  _TestMarketQuotesNotifier({Map<String, MarketQuote>? initialQuotes})
+    : _initialQuotes =
+          initialQuotes ??
+          const {
+            'AAPL': MarketQuote(
+              symbol: 'AAPL',
+              lastPrice: 100,
+              bidPrice: 99.9,
+              askPrice: 100.1,
+            ),
+          };
+
+  final Map<String, MarketQuote> _initialQuotes;
+
   @override
-  Future<Map<String, MarketQuote>> build() async => const {
-    'AAPL': MarketQuote(
-      symbol: 'AAPL',
-      lastPrice: 100,
-      bidPrice: 99.9,
-      askPrice: 100.1,
-    ),
-  };
+  Future<Map<String, MarketQuote>> build() async => _initialQuotes;
 
   void updateQuote(MarketQuote quote) {
     state = AsyncData({
@@ -3134,6 +3750,15 @@ class _TradingAdapter implements HttpClientAdapter {
       if (!currentAccountBound) {
         return _resourceNotFoundResponse();
       }
+      return ResponseBody.fromString(
+        jsonEncode({
+          'data': {'id': 1},
+        }),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
     }
     if (options.path == ApiConstants.placeOrder &&
         options.method == 'POST' &&
@@ -3146,6 +3771,15 @@ class _TradingAdapter implements HttpClientAdapter {
       return ResponseBody.fromString(
         jsonEncode({'message': 'mock unavailable'}),
         503,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
+    if (options.method == 'PUT') {
+      return ResponseBody.fromString(
+        jsonEncode({'externalOrderId': 'external-order-1'}),
+        200,
         headers: {
           Headers.contentTypeHeader: [Headers.jsonContentType],
         },

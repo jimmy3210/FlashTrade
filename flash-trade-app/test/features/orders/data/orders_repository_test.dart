@@ -34,7 +34,7 @@ void main() {
         '${ApiConstants.placeOrder}/broker-order-123',
       );
 
-      await repository.replaceOrder(
+      final replacementOrderId = await repository.replaceOrder(
         orders.single.externalOrderId,
         symbol: 'AAPL',
         side: 'BUY',
@@ -45,6 +45,7 @@ void main() {
         limitPrice: 190.25,
       );
 
+      expect(replacementOrderId, 'broker-order-replacement');
       expect(adapter.requestOptions?.method, 'PUT');
       expect(
         adapter.requestOptions?.path,
@@ -81,6 +82,15 @@ class _RecordingAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requestOptions = options;
+    if (options.method == 'PUT') {
+      return ResponseBody.fromString(
+        '{"externalOrderId":"broker-order-replacement"}',
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
     return ResponseBody.fromString(
       '[{"id":null,"externalOrderId":"broker-order-123","symbol":"AAPL",'
       '"side":"BUY","positionEffect":"OPEN","quantity":1.5,'

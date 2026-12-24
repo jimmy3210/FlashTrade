@@ -24,6 +24,7 @@ final watchlistRepositoryProvider = Provider<WatchlistRepository>((ref) {
 
 final watchlistProvider = FutureProvider<List<WatchlistItem>>((ref) {
   ref.watch(userSessionGenerationProvider);
+  ref.watch(currentBrokerAccountIdProvider);
   return readWithConnectionRetry(
     ref,
     key: 'watchlist',
@@ -43,6 +44,7 @@ class MarketQuotesNotifier
   Timer? _reconnectTimer;
   Timer? _connectionStableTimer;
   int _reconnectAttempt = 0;
+  int? _activeBrokerAccountId;
   final Map<String, MarketQuote> _quotes = {};
 
   @override
@@ -50,8 +52,19 @@ class MarketQuotesNotifier
     listenForNetworkAvailability(ref);
 
     ref.watch(userSessionGenerationProvider);
-    final accountBound = await ref.watch(currentAccountBoundProvider.future);
-    if (!accountBound) return _quotes;
+    final brokerAccountId = await ref.watch(
+      currentBrokerAccountIdProvider.future,
+    );
+    final accountChanged = _activeBrokerAccountId != brokerAccountId;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _connectionStableTimer?.cancel();
+    _connectionStableTimer = null;
+    await _channel?.sink.close();
+    _channel = null;
+    if (accountChanged) _quotes.clear();
+    _activeBrokerAccountId = brokerAccountId;
+    if (brokerAccountId == null) return _quotes;
     final selectedSymbol = ref
         .watch(selectedSymbolProvider)
         .trim()
@@ -122,6 +135,10 @@ class MarketQuotesNotifier
             'destination:/user/queue/orders\n'
             '\n\x00',
           );
+          if (ref.read(currentBrokerAccountIdProvider).valueOrNull ==
+              brokerAccountId) {
+            ref.invalidate(ordersProvider);
+          }
           _channel!.sink.add(
             'SUBSCRIBE\n'
             'id:sub-${subscriptionIndex++}\n'
@@ -148,6 +165,10 @@ class MarketQuotesNotifier
             .replaceAll('\x00', '')
             .trim();
         if (payload.isEmpty) return;
+        if (ref.read(currentBrokerAccountIdProvider).valueOrNull !=
+            brokerAccountId) {
+          return;
+        }
         try {
           final decoded = jsonDecode(payload) as Map<String, dynamic>;
           if (decoded['type'] == 'ORDERS_UPDATED') {
@@ -156,7 +177,19 @@ class MarketQuotesNotifier
           }
           if (decoded['type'] == 'POSITION_UPDATE') {
             final data = decoded['data'];
-            if (data is! List) return;
+            final pushedAccountId = decoded['brokerAccountId'];
+            if (pushedAccountId is num &&
+                pushedAccountId.toInt() != brokerAccountId) {
+              ref.invalidate(currentBrokerAccountIdProvider);
+              return;
+            }
+            if (pushedAccountId != brokerAccountId || data is! List) {
+              return;
+            }
+            if (ref.read(currentBrokerAccountIdProvider).valueOrNull !=
+                brokerAccountId) {
+              return;
+            }
             final positions = data
                 .map(
                   (item) => PositionResponse.fromJson(
@@ -166,7 +199,10 @@ class MarketQuotesNotifier
                 .toList(growable: false);
             final current = ref.read(realtimePortfolioSnapshotProvider);
             ref.read(realtimePortfolioSnapshotProvider.notifier).state = current
-                .copyWith(positions: positions);
+                .copyWith(
+                  brokerAccountId: brokerAccountId,
+                  positions: positions,
+                );
             return;
           }
           final quote = MarketQuote.fromJson(decoded);

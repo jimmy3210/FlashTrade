@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
+import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
 import com.tradex.flashtrade.broker.dto.MarketData;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.watchlist.WatchlistItemResponse;
@@ -87,13 +89,61 @@ public class WatchlistService {
         if (brokerSyncSupported) {
             scheduleBrokerWatchlistSync(userId, currentAccount);
         }
-        List<WatchlistItemResponse> responses = localResponses(userId, currentAccount, null);
+        List<WatchlistItemResponse> localResponses = localResponses(userId, currentAccount, null);
+        Map<String, Double> brokerChanges = localResponses.stream()
+                .anyMatch(response -> response.changePercent() == null)
+                ? brokerChangePercents(currentAccount)
+                : Map.of();
+        List<WatchlistItemResponse> responses = localResponses.stream()
+                .map(response -> withChangePercent(
+                        response,
+                        brokerChanges.get(response.symbol().toUpperCase(Locale.ROOT))))
+                .toList();
         log.info("Watchlist snapshot served broker={} item_count={} background_sync_supported={} duration_ms={}",
                 currentAccount == null ? "none" : currentAccount.getBrokerCode(),
                 responses.size(),
                 brokerSyncSupported,
                 elapsedMillis(startedAt));
         return responses;
+    }
+
+    private Map<String, Double> brokerChangePercents(BrokerAccountDto account) {
+        if (account == null) {
+            return Map.of();
+        }
+        try {
+            return brokerService.getWatchlist(account.getBrokerCode(), account.getAccountNo()).stream()
+                    .filter(item -> item.getSymbol() != null && item.getChangePercent() != null)
+                    .collect(Collectors.toMap(
+                            item -> item.getSymbol().toUpperCase(Locale.ROOT),
+                            BrokerWatchlistItem::getChangePercent,
+                            (left, right) -> right));
+        } catch (RuntimeException exception) {
+            log.warn("Could not read broker watchlist change percentages broker={} errorType={}",
+                    account.getBrokerCode(), exception.getClass().getSimpleName());
+            return Map.of();
+        }
+    }
+
+    private WatchlistItemResponse withChangePercent(
+            WatchlistItemResponse response, Double brokerChangePercent) {
+        Double changePercent = response.changePercent() != null
+                ? response.changePercent()
+                : brokerChangePercent != null
+                ? brokerChangePercent
+                : 0.0;
+        return new WatchlistItemResponse(
+                response.symbol(),
+                response.companyName(),
+                response.exchange(),
+                response.active(),
+                response.lastPrice(),
+                response.bidPrice(),
+                response.askPrice(),
+                changePercent,
+                response.timestamp(),
+                response.source(),
+                response.sourceUpdatedAt());
     }
 
     private void scheduleBrokerWatchlistSync(Long userId, BrokerAccountDto expectedAccount) {

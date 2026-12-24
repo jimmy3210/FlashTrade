@@ -204,6 +204,18 @@ void main() {
     });
   });
 
+  test('current account lookup returns the bound broker account ID', () async {
+    final adapter = _JsonRecordingAdapter({
+      'data': {'id': 42},
+    });
+    final dio = Dio(BaseOptions(baseUrl: 'https://test.example'));
+    dio.httpClientAdapter = adapter;
+
+    expect(await TradeRepository(dio).getCurrentAccountId(), 42);
+    expect(adapter.requestOptions?.method, 'GET');
+    expect(adapter.requestOptions?.path, ApiConstants.currentAccount);
+  });
+
   test(
     'current account lookup recognizes an explicitly unbound account',
     () async {
@@ -215,7 +227,7 @@ void main() {
       final dio = Dio(BaseOptions(baseUrl: 'https://test.example'));
       dio.httpClientAdapter = adapter;
 
-      expect(await TradeRepository(dio).hasCurrentBoundAccount(), isFalse);
+      expect(await TradeRepository(dio).getCurrentAccountId(), isNull);
       expect(adapter.requestOptions?.method, 'GET');
       expect(adapter.requestOptions?.path, ApiConstants.currentAccount);
     },

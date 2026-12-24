@@ -308,8 +308,14 @@ abstract class AppLocalizations {
   /// No description provided for @settingsPasswordLengthHint.
   ///
   /// In zh, this message translates to:
-  /// **'密码长度须为 6 至 100 个字符。'**
+  /// **'密码至少 12 位，最多 100 位；推荐 12 至 36 位。'**
   String get settingsPasswordLengthHint;
+
+  /// No description provided for @settingsPasswordAdvice.
+  ///
+  /// In zh, this message translates to:
+  /// **'• 至少包含一个大写字母、一个小写字母、一个数字和一个特殊字符。\n• 推荐密码长度为 12 至 36 个字符。\n• 不要使用姓名、生日、手机号等个人信息。'**
+  String get settingsPasswordAdvice;
 
   /// No description provided for @settingsCurrentPassword.
   ///
@@ -406,6 +412,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'用户信息'**
   String get settingsDisplayNameTitle;
+
+  /// No description provided for @settingsBasicProfile.
+  ///
+  /// In zh, this message translates to:
+  /// **'基本资料'**
+  String get settingsBasicProfile;
 
   /// No description provided for @settingsDisplayName.
   ///
@@ -620,7 +632,7 @@ abstract class AppLocalizations {
   /// No description provided for @performanceTitle.
   ///
   /// In zh, this message translates to:
-  /// **'业绩一览'**
+  /// **'业绩查询'**
   String get performanceTitle;
 
   /// No description provided for @performanceMonth.
@@ -628,6 +640,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'月份'**
   String get performanceMonth;
+
+  /// No description provided for @performanceDaily.
+  ///
+  /// In zh, this message translates to:
+  /// **'每日'**
+  String get performanceDaily;
+
+  /// No description provided for @performanceDate.
+  ///
+  /// In zh, this message translates to:
+  /// **'日期'**
+  String get performanceDate;
 
   /// No description provided for @performanceTotalPnl.
   ///
@@ -671,6 +695,36 @@ abstract class AppLocalizations {
   /// **'最近3个月'**
   String get performanceRecentThreeMonths;
 
+  /// No description provided for @performanceRecentOneMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近1个月'**
+  String get performanceRecentOneMonth;
+
+  /// No description provided for @performanceRecentTwoMonths.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近2个月'**
+  String get performanceRecentTwoMonths;
+
+  /// No description provided for @performanceDateRange.
+  ///
+  /// In zh, this message translates to:
+  /// **'按日期范围'**
+  String get performanceDateRange;
+
+  /// No description provided for @performanceQuery.
+  ///
+  /// In zh, this message translates to:
+  /// **'查询'**
+  String get performanceQuery;
+
+  /// No description provided for @performanceReset.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置'**
+  String get performanceReset;
+
   /// No description provided for @performancePeriod.
   ///
   /// In zh, this message translates to:
@@ -695,6 +749,12 @@ abstract class AppLocalizations {
   /// **'月末总盈亏走势'**
   String get performanceMonthlyTrend;
 
+  /// No description provided for @performanceDailyTrend.
+  ///
+  /// In zh, this message translates to:
+  /// **'每日总盈亏走势'**
+  String get performanceDailyTrend;
+
   /// No description provided for @performanceSnapshotDays.
   ///
   /// In zh, this message translates to:
@@ -713,23 +773,23 @@ abstract class AppLocalizations {
   /// **'期末已实现盈亏'**
   String get performanceMonthEndRealizedPnl;
 
-  /// No description provided for @performanceCopyReport.
+  /// No description provided for @performanceDownloadReport.
   ///
   /// In zh, this message translates to:
-  /// **'复制报告'**
-  String get performanceCopyReport;
+  /// **'下载 CSV'**
+  String get performanceDownloadReport;
 
-  /// No description provided for @performanceReportCopied.
+  /// No description provided for @performanceReportDownloaded.
   ///
   /// In zh, this message translates to:
-  /// **'业绩数据已复制，可粘贴到表格应用。'**
-  String get performanceReportCopied;
+  /// **'业绩 CSV 已下载。'**
+  String get performanceReportDownloaded;
 
-  /// No description provided for @performanceCopyRecentData.
+  /// No description provided for @performanceDownloadRecentData.
   ///
   /// In zh, this message translates to:
-  /// **'复制最近3个月数据'**
-  String get performanceCopyRecentData;
+  /// **'下载最近3个月 CSV'**
+  String get performanceDownloadRecentData;
 
   /// No description provided for @performanceLatestSnapshot.
   ///

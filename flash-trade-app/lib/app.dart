@@ -10,12 +10,13 @@ import 'core/theme/app_button_styles.dart';
 import 'features/auth/presentation/login_screen.dart';
 import 'features/auth/presentation/logout_action.dart';
 import 'features/auth/presentation/splash_screen.dart';
-import 'features/auth/providers/user_session_provider.dart';
-import 'features/desktop/desktop_dashboard.dart';
+import 'features/auth/providers/auth_provider.dart';
 import 'features/settings/presentation/settings_screen.dart';
 import 'features/notifications/presentation/notification_screen.dart';
 import 'features/notifications/providers/notification_provider.dart';
+import 'features/orders/providers/orders_provider.dart';
 import 'features/performance/presentation/performance_dialog.dart';
+import 'features/portfolio/providers/portfolio_provider.dart';
 import 'features/trade/domain/current_account_summary.dart';
 import 'features/trade/domain/order_validity_window.dart';
 import 'features/trade/presentation/quick_trade_workspace_screen.dart';
@@ -39,10 +40,6 @@ final _router = GoRouter(
       builder: (context, state, child) =>
           MainShell(location: state.uri.path, child: child),
       routes: [
-        GoRoute(
-          path: '/home/dashboard',
-          builder: (_, _) => const DesktopDashboard(),
-        ),
         GoRoute(
           path: '/home/quick-trade',
           builder: (_, _) => const QuickTradeWorkspaceScreen(),
@@ -76,6 +73,8 @@ class FlashTradeApp extends StatelessWidget {
   ThemeData _buildDarkTheme() => ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
+    fontFamily: 'Trebuchet MS',
+    fontFamilyFallback: const ['Microsoft YaHei', 'Roboto'],
     scaffoldBackgroundColor: AppColors.primaryBg,
     colorScheme: const ColorScheme.dark(
       primary: AppColors.accent,
@@ -341,17 +340,16 @@ class MainShell extends ConsumerWidget {
   final Widget child;
 
   int get _currentIndex {
-    if (location.startsWith('/home/quick-trade')) return 1;
+    if (location.startsWith('/home/quick-trade')) return 0;
     return 0;
   }
 
   void _onTap(BuildContext context, int index) {
-    if (index == 2) {
+    if (index == 1) {
       showPerformanceDialog(context);
       return;
     }
-    final routes = ['/home/dashboard', '/home/quick-trade'];
-    context.go(routes[index]);
+    context.go('/home/quick-trade');
   }
 
   @override
@@ -359,11 +357,6 @@ class MainShell extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final connectionNotice = ref.watch(connectionNoticeProvider);
     final destinations = [
-      _NavDestination(
-        icon: Icons.home_outlined,
-        activeIcon: Icons.home,
-        label: l10n.navHome,
-      ),
       _NavDestination(
         icon: Icons.bolt_outlined,
         activeIcon: Icons.bolt,
@@ -490,7 +483,8 @@ class _DesktopShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final notificationInbox = ref.watch(notificationInboxProvider);
-    final username = ref.watch(activeUsernameProvider);
+    final profile = ref.watch(currentProfileProvider).asData?.value;
+    final username = profile?.username;
     ref.watch(currentAccountSummaryUpdatesProvider);
     final accountSummary = ref.watch(currentAccountSummaryProvider);
     final marketWindow = ref.watch(currentOrderValidityWindowProvider);
@@ -508,10 +502,17 @@ class _DesktopShell extends ConsumerWidget {
             onNotifications: () => showNotificationDialog(context),
             onRefresh: () {
               ref
-                ..invalidate(currentAccountBoundProvider)
                 ..invalidate(currentAccountSummaryProvider)
                 ..invalidate(currentOrderValidityWindowProvider)
                 ..invalidate(watchlistProvider);
+              if (location == '/home/quick-trade') {
+                ref
+                  ..invalidate(ordersProvider)
+                  ..invalidate(positionsProvider)
+                  ..invalidate(assetViewProvider)
+                  ..invalidate(portfolioSyncStatusProvider)
+                  ..invalidate(marketQuotesProvider);
+              }
             },
           ),
           Expanded(
@@ -538,14 +539,6 @@ class _DesktopShell extends ConsumerWidget {
                     children: [
                       Column(
                         children: [
-                          _DesktopNavButton(
-                            icon: Icons.home,
-                            label: l10n.navHome,
-                            active: _isSelected('/home/dashboard'),
-                            onTap: () =>
-                                GoRouter.of(context).go('/home/dashboard'),
-                          ),
-                          const SizedBox(height: 12),
                           _DesktopNavButton(
                             icon: Icons.bolt_outlined,
                             label: '快速交易',

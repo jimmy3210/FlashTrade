@@ -1,58 +1,38 @@
 # 券商环境切换与 API 接入设计
 
-> **实现状态说明（2026-12-03）**：本文第 2–5 节中按 `t_broker_runtime_config` 选择全局券商模式的方案已被当前实现替代。该表和全局配置页面/API 写入口由 Flyway V035 移除。现行行为以[管理端账户级操作说明](./api/tastytrade/flashtrade-web-steps.md)为准：Tastytrade 环境和 OAuth 凭证绑定单个券商账户，其他券商的账户级环境与凭证流程尚未接入（TODO），只能使用 MOCK。
+> **实现状态说明（2026-12-22）**：全局券商运行配置表和写入口已由 Flyway V035 移除。Tastytrade 的 `MOCK`/`SANDBOX`/`LIVE` 环境及对应 OAuth 凭证由单个券商账户记录控制，不受 Spring Profile 或部署级环境开关限制；账户凭证仍须经后端验证和加密保存。其他券商的账户级环境与凭证流程尚未接入（TODO），只能使用 MOCK。真实 Sandbox/Production 端到端验收尚未完成。
 
 ## 1. 目的与边界
 
 定义 FlashTrade 从本地 Mock、券商 Sandbox 到生产 API 的安全切换方式。切换只影响后端 Adapter；Flutter、Web 和获授权 API 客户端始终调用 FlashTrade 后端，不直接访问券商。
 
-当前 Tastytrade 已实现按券商账户路由 Sandbox/Production REST 并使用账户级加密 OAuth 凭证，但真实 Sandbox/Production 端到端验收尚未完成。默认本地 `dev` 环境允许 Tastytrade 账户选择 `MOCK`/`SANDBOX`；`test` 仅允许 `MOCK`，`LIVE` 仅能在生产准入后开放。其他券商仍未接入账户级环境，使用 MOCK。
+当前 Tastytrade 已实现按券商账户路由 Sandbox/Production REST 并使用账户级加密 OAuth 凭证，但真实 Sandbox/Production 端到端验收尚未完成。任何部署都能为 Tastytrade 账户选择 `MOCK`、`SANDBOX` 或 `LIVE`；开发/测试部署若保存有效 Production 凭证，同样可能访问真实账户。其他券商仍未接入账户级环境，使用 MOCK。
 
 ## 2. 模式模型
 
-运行模式沿用 `t_broker_runtime_config.mode` 中的值：
-
 | 模式 | 含义 | 对外网络请求 |
 |---|---|---|
-| `MOCK` | 本地/隔离模拟数据与操作 | 不允许 |
-| `SANDBOX` | 券商提供的测试环境 | 只有部署明确允许且对应 Adapter 完成验收后才允许 |
-| `PRODUCTION` | 券商生产环境 | 只有独立授权、风险审批及发布门通过后才允许 |
+| `MOCK` | 本地/隔离 Adapter 测试桩；不是模拟交易撮合 | 不调用券商 |
+| `SANDBOX` | 券商提供的测试环境；Tastytrade 账户级选项 | 使用该账户的 Sandbox 凭证和固定 Sandbox 主机 |
+| `PRODUCTION`（管理端显示 `LIVE`） | 券商生产环境；Tastytrade 账户级选项 | 使用该账户的 Production 凭证和固定 Production 主机 |
 
-`mock_enabled` 是兼容字段，必须与 `mode` 一致：仅 `MOCK` 可为 `true`。配置不一致或未知时安全回退为 `MOCK`，并记录服务端告警日志；不得按 URL、凭证是否存在来推断模式。
+## 3. 账户环境与切换
 
-## 3. 配置优先级与切换
+Tastytrade 账户的 `api_environment` 是该账户外部请求的唯一环境依据；不会从全局券商模式、Spring Profile、请求参数或凭证存在与否推断环境。
 
-采用两层约束：
-
-1. **部署允许模式**由受控的服务端环境配置决定，是最高权限边界。数据库和管理 UI 不能扩大允许范围。
-2. **券商当前模式**由数据库 `t_broker_runtime_config` 按券商保存，只能在部署允许范围内选择。
-
-规则如下：
-
-- 测试部署只允许 `MOCK`；本地开发默认仅对 Tastytrade 允许 `MOCK`/`SANDBOX`，不开放 `LIVE`。其他券商使用 `MOCK`。
-- Sandbox 部署可按券商允许 `MOCK`、`SANDBOX`；某券商的 Sandbox Adapter、端点和凭证未完成专项验收前，不应将其加入允许集合。
-- 生产部署只有在单独授权后才允许对应券商的 `PRODUCTION`。不允许因数据库被修改、凭证存在或管理端操作而隐式开放。
-- 没有数据库配置、配置无法读取、模式无效或与允许集合不符时，采用 `MOCK` 或安全失败；不得回退到生产端点。
-- 环境切换通过部署配置和受控发布进行。高风险环境不允许从用户请求参数选择模式。
-
-当前默认配置：
-
-```yaml
-app:
-  broker:
-    allowed-modes: MOCK
-```
-
-进入 Sandbox 阶段后，只有完成对应券商 Adapter、Sandbox URL、凭证和测试验收，才在该环境的受控配置中增加 `SANDBOX`；生产模式同理，必须单独审批后开放 `PRODUCTION`。不应为了方便在共享的开发配置中开放外部模式。
-
-数据库 repeatable seed 已将 `ETRADE`、`SCHWAB`、`TASTYTRADE`、`TASTYWORKS` 初始化为 `MOCK` 且 `mock_enabled=1`。该 seed 用于初始化/维护 Mock 配置，不是开放外部 API 的授权机制。
+- 账户由有权限的平台管理员创建或切换环境；切换到 Sandbox/Live 时，必须提交目标环境对应的凭证。
+- 后端先验证 OAuth 凭证，再核对供应商授权账户包含输入的账户号；成功后按账户与环境加密保存。
+- 用户交易请求从后端解析出的绑定账户读取环境和凭证；客户端不能在请求中指定环境、账户号或 API URL 来改变路由。
+- 账户状态、身份/公司 Scope、资源归属、风控、幂等和审计仍由后端独立校验。环境配置不替代这些授权。
+- `LIVE` 在任何部署都可能产生真实交易。开发和测试环境不得存放 Production 凭证；测试使用 mock/test 凭证和隔离账户。
+- Tastytrade 以外的券商尚未接入账户级外部环境；这些账户仍限制为 `MOCK`。
 
 ## 4. API 地址与凭证
 
-- API 主机和 OAuth/Session 端点由后端按券商及部署环境配置；不得接受前端传入 URL，也不得以数据库中的任意 `base_url` 作为网络目标。
-- `base_url` 字段为既有数据库兼容字段。运行时使用券商属性和所选部署环境的固定配置；切换环境时使用经过审核的环境配置，不由管理 UI 自定义 URL。
-- 管理 API 不读取或回显数据库/API 配置中的 URL；页面只展示有效模式与是否会发起外部请求。
-- API key、client secret、OAuth refresh/access token、Session Token 等秘密通过环境变量或密钥管理系统注入。数据库只保存非秘密的模式、券商配置和必要的秘密引用；普通日志、API 响应及前端不得出现秘密。
+- Tastytrade API 主机和 OAuth 端点由服务端属性固定配置，并按 Sandbox/Production 环境映射；不得接受前端传入 URL，也不得以数据库中的任意 `base_url` 作为网络目标。
+- 服务端校验 Tastytrade 主机必须匹配相应官方 HTTPS 地址；配置无效时拒绝该环境，不回退到其他主机。
+- 管理 API 不读取或回显 API URL；管理端只展示服务器支持的账户环境。
+- Tastytrade Client Secret 和 OAuth Refresh Token 按券商账户及环境加密存储；Access Token 在服务端短期缓存。秘密不得出现在普通环境参数、API 响应、前端或日志中。
 - 需要分别确认各券商的认证、令牌刷新/撤销、账户授权、市场数据权限和 Sandbox 规则。仅有 URL 和 key 不足以完成接入。
 - 现有实现已体现券商认证差异，例如 Schwab OAuth 配置、E*TRADE OAuth 1.0a，以及 Tastyworks Session Token；Adapter 应继续封装提供方差异。
 
@@ -60,9 +40,9 @@ app:
 
 1. 用户请求先由 FlashTrade 后端完成身份、角色/Scope、账户归属、输入、风控和幂等校验。
 2. 后端从已授权账户映射取得券商标识；不能信任客户端传入券商模式或目标 API URL。
-3. 配置服务解析该券商的有效模式，并校验其在当前部署允许集合内。
-4. `MOCK` 路由到本地 Mock 实现；`SANDBOX`/`PRODUCTION` 只路由到该券商、该部署环境对应的 Adapter 与固定端点。
-5. 不同环境的凭证、账户、数据库数据和日志严格隔离。Mock 或 Sandbox 故障时不得自动降级/升级到其他环境。
+3. 后端读取账户数据库中的 `api_environment`，并解析该账户、该环境对应的已验证凭证。
+4. `MOCK` 路由到本地 Mock 实现；Tastytrade `SANDBOX`/`LIVE` 分别路由到固定 Sandbox/Production 主机。
+5. 不同环境使用各自的券商账户和凭证；FlashTrade 按账户隔离业务数据与凭证。生产部署的数据存储须与本地/开发部署分开。Mock 或 Sandbox 故障时不得自动降级/升级到其他环境。
 
 ## 6. 交易失败语义
 
@@ -72,32 +52,33 @@ app:
 
 ## 7. 管理与运维
 
-- 管理端只展示服务端返回的有效模式与状态，不提供绕过部署允许集合的切换或自定义 URL 功能。
-- 模式变更记录操作者、时间、券商、旧/新模式、审批/变更单标识和结果；不得记录凭证。
+- 管理端展示 `MOCK`、`SANDBOX` 和 `LIVE`，并在切换到 `LIVE` 时要求显式确认真实账户风险；不提供自定义 URL 功能。
+- 环境变更记录操作者、时间、券商账户、旧/新环境和结果；不得记录凭证。
 - 开放 Sandbox 前逐券商完成认证、行情、账户、下单、撤单、查单、限流、超时/未知状态和隔离测试。
 - 开放生产前另行完成明确授权、凭证管理、风险审批、操作确认、审计告警、限流、回退和专项验收。
-- 当前 `MOCK` 阶段不执行任何外部网络调用。打开 Sandbox 或生产模式不得作为常规开发调试手段。
+- `MOCK` 账户不执行券商网络调用。Sandbox/Live 请求只有在对应账户凭证有效时才会发出；不要在开发或测试部署配置真实 Production 凭证。
 
 ## 8. 当前实现与后续阶段
 
 当前阶段：
 
-- `MOCK` 是默认且唯一允许模式。
-- `test` 环境强制 `MOCK`；`dev` 环境默认允许 Tastytrade 账户选择 `MOCK`/`SANDBOX`，但不允许 `LIVE`。管理端选择的账户环境仍受后端部署准入限制。
+- Tastytrade 账户环境由账户记录控制；管理端提供 `MOCK`/`SANDBOX`/`LIVE`，各 Spring Profile 不限制账户环境。
+- `LIVE` 使用账户自身经验证的 Production OAuth 凭证；未配置该账户凭证时请求失败，不降级到 Mock 或 Sandbox。
+- 其他券商账户仍限制为 `MOCK`，直到其账户级环境和凭证流程完成实现。
 - 券商端点由服务端属性提供，数据库 URL 不作为请求目标。
-- 后端保留 `BrokerMode`、允许模式校验及按券商读取模式的扩展点；此阶段不开放外部模式。
 
 后续顺序：
 
 1. 完成本地 Mock 的 API、Flutter、Web 纵向闭环及验收。
 2. 针对选定券商单独评审并实现 Sandbox Adapter，配置隔离的测试账户和固定 Sandbox 端点，逐项验收。
-3. 只有 Sandbox 验收通过、取得生产授权并完成风险/运维审批后，才实现并开放生产连接。
+3. 生产凭证和账户级授权准备完成后，按账户配置 `LIVE`；交易写操作继续经过现有服务端风控、确认、幂等及审计流程。
 
 ## 9. 验收用例
 
-- 开发/测试配置为 MOCK 时，四种已配置券商均不触发外部 API；健康检查也不触发外部请求。
-- 数据库尝试将模式改为 `SANDBOX`/`PRODUCTION` 或写入任意 URL，在当前部署下被服务端拒绝。
-- 允许集合不含某模式时，读取到该模式也不能触发对应 Adapter。
-- 允许集合明确含某券商 Sandbox 模式时，仍只使用固定 Sandbox 端点和 Sandbox 凭证；不得访问生产端点。
-- 模式值未知、数据库不可用或模式与 `mock_enabled` 不一致时，不得按生产模式继续执行。
+- `MOCK` 账户不触发外部 API；没有绑定真实环境账户时，应用启动和健康检查不触发 Tastytrade 请求。
+- 账户选择 `SANDBOX` 时只使用 Sandbox 主机和该账户 Sandbox 凭证；选择 `LIVE` 时只使用 Production 主机和该账户 Production 凭证。
+- Sandbox 凭证不能用于 Live，Live 凭证不能用于 Sandbox；凭证验证必须确认授权账户包含该券商账户号。
+- 所有 Spring Profile 下均能读取 Tastytrade 三种可用账户环境；其他未接入券商的外部环境仍被拒绝。
+- 客户端传入账户环境、账户号或任意 URL 不能改变后端根据授权绑定和账户记录作出的路由。
+- 环境值未知、账户凭证缺失/无效或数据库不可用时，不得按生产模式继续执行或回退到其他环境。
 - 越权账户、重复订单、风控拒绝、超时/结果未知等场景，在切换模式前后仍由后端一致处理。

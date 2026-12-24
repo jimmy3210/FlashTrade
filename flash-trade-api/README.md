@@ -242,13 +242,15 @@ app:
 app:
   tastytrade:
     mock-enabled: true
-    base-url: ${TASTYTRADE_BASE_URL:https://api.cert.tastyworks.com}
+    base-url: ${TASTYTRADE_PRODUCTION_BASE_URL:https://api.tastyworks.com}
+    sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}
 
 # 生产环境
 app:
   tastytrade:
     mock-enabled: false
-    base-url: ${TASTYTRADE_BASE_URL:https://api.tastyworks.com}
+    base-url: ${TASTYTRADE_PRODUCTION_BASE_URL:https://api.tastyworks.com}
+    sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}
 ```
 
 > 说明：项目内部统一使用 `tastytrade` 命名；真实 API 域名仍可能保留 `api.cert.tastyworks.com` / `api.tastyworks.com`，这是官方历史域名，属于同一平台。
@@ -265,6 +267,16 @@ app:
 
 ## 配置说明
 
+### 平台手续费
+
+- 系统默认按每股 `$0.004` 计费（每成交 10,000 股 `$40`），可通过 `APP_FEES_DEFAULT_PER_SHARE` 调整；输入 NULL/留空的用户使用该默认费率。
+- 超级管理员可在新建或编辑用户时设置用户专属费率；设为 `0` 表示免平台费，清空后恢复系统默认。
+- **计算时点：**只有券商成交/执行记录首次同步并写入本系统时，才按该笔实际成交数量和当时用户适用费率计算平台费，并将费率与费用保存为该笔成交的快照。未成交订单（包括拒绝、取消或仅提交成功的订单）不计费；分笔成交按每笔实际成交数量分别计算。
+- **避免重复计费：**同一券商账户、券商和稳定的券商成交 ID 已存在时，同步会更新已有成交记录，不会再次计算或累加平台费；后续行情/持仓刷新、重复同步、盈亏汇总和费率修改都不会重新计费或重算旧成交。费率修改只影响之后首次同步入库的新成交，历史成交不补收。
+- **识别限制：**若券商未提供稳定成交 ID，当前同步无法可靠判断再次返回的记录是否为同一笔成交，因此不能保证此类记录不会重复入库和计费；需由适配器提供稳定唯一成交 ID，才能保证重复同步幂等。
+- 平台费按实际成交数量计算，不设最低收费或封顶；持仓盈亏按当前快照扣除未平仓部分的平台费，平仓盈亏扣除已平仓部分的平台费。券商佣金继续单独保存。
+- 平台手续费目前仅用于本系统费用记账及盈亏展示，不会实际从券商账户扣款或自动收款。
+
 ### 环境变量（生产环境必须设置）
 
 | 变量名 | 描述 | 示例 |
@@ -278,6 +290,7 @@ app:
 | `REDIS_PORT` | Redis 端口 | `6379` |
 | `REDIS_PASSWORD` | Redis 密码（可选） | `*****` |
 | `JWT_SECRET` | JWT 签名密钥（256 位以上）| `*****` |
+| `APP_FEES_DEFAULT_PER_SHARE` | 默认平台手续费（美元/股），默认 `0.004` | `0.004` |
 
 ---
 

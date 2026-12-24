@@ -234,8 +234,63 @@ class TastytradeMarketStreamServiceTest {
 
         assertTrue(service.isEnabled());
         assertEquals(Set.of("AAPL"), getField(service, "desiredSymbols"));
-        verify(tokenService, times(2)).credentialsMatch(
+        verify(tokenService, times(3)).credentialsMatch(
                 java.util.List.of("sandbox-account"), BrokerMode.SANDBOX);
+    }
+
+    @Test
+    void maintainsSeparateSubscriptionsForLiveAndSandboxAccounts() throws Exception {
+        BrokerAccountDto liveAccount = new BrokerAccountDto();
+        liveAccount.setAccountNo("live-account");
+        BrokerAccountDto sandboxAccount = new BrokerAccountDto();
+        sandboxAccount.setAccountNo("sandbox-account");
+        BrokerAccountService accountService = mock(BrokerAccountService.class);
+        when(accountService.getActiveBoundTastytradeAccountsForSync())
+                .thenReturn(List.of(liveAccount, sandboxAccount));
+        when(accountService.getTastytradeModeForAccount("live-account"))
+                .thenReturn(BrokerMode.PRODUCTION);
+        when(accountService.getTastytradeModeForAccount("sandbox-account"))
+                .thenReturn(BrokerMode.SANDBOX);
+        TastytradeTokenService tokenService = mock(TastytradeTokenService.class);
+        when(tokenService.credentialsMatch(List.of("live-account"), BrokerMode.PRODUCTION))
+                .thenReturn(true);
+        when(tokenService.credentialsMatch(List.of("sandbox-account"), BrokerMode.SANDBOX))
+                .thenReturn(true);
+        MarketSchedulerService marketScheduler = mock(MarketSchedulerService.class);
+        when(marketScheduler.getSubscribedSymbolsForBroker("TASTYTRADE", "LIVE"))
+                .thenReturn(Set.of("MSFT"));
+        when(marketScheduler.getSubscribedSymbolsForBroker("TASTYTRADE", "SANDBOX"))
+                .thenReturn(Set.of("AAPL"));
+        TastytradeMarketStreamService service = new TastytradeMarketStreamService(
+                mock(TastytradeRestClient.class),
+                mock(BrokerConfigService.class),
+                accountService,
+                tokenService,
+                mock(MarketDataService.class),
+                mock(MarketPushService.class),
+                marketScheduler,
+                new ObjectMapper(),
+                mock(TastytradeDxLinkSessionRegistry.class),
+                true);
+
+        service.updateSubscriptions(Set.of("AAPL", "MSFT"));
+
+        @SuppressWarnings("unchecked")
+        Map<BrokerMode, TastytradeMarketStreamService> streams =
+                getField(service, "environmentStreams");
+        assertTrue(service.isEnabled());
+        TastytradeMarketStreamService liveStream = streams.get(BrokerMode.PRODUCTION);
+        TastytradeMarketStreamService sandboxStream = streams.get(BrokerMode.SANDBOX);
+        assertEquals(Set.of("MSFT"), getField(liveStream, "desiredSymbols"));
+        assertEquals(Set.of("AAPL"), getField(sandboxStream, "desiredSymbols"));
+        assertEquals("live-account", getField(liveStream, "streamAccountNumber"));
+        assertEquals(BrokerMode.PRODUCTION, getField(liveStream, "streamMode"));
+        assertEquals("sandbox-account", getField(sandboxStream, "streamAccountNumber"));
+        assertEquals(BrokerMode.SANDBOX, getField(sandboxStream, "streamMode"));
+        setField(liveStream, "feedReady", true);
+        setField(liveStream, "outbound", Sinks.many().replay().limit(64));
+        assertTrue(service.isStreaming("LIVE"));
+        assertFalse(service.isStreaming("SANDBOX"));
     }
 
     @Test
@@ -268,8 +323,12 @@ class TastytradeMarketStreamServiceTest {
                 .collect(Collectors.toSet());
 
         service.updateSubscriptions(firstSymbols);
-        setField(service, "feedReady", true);
-        setField(service, "outbound", Sinks.many().replay().limit(64));
+        @SuppressWarnings("unchecked")
+        Map<BrokerMode, TastytradeMarketStreamService> streams =
+                getField(service, "environmentStreams");
+        TastytradeMarketStreamService sandboxStream = streams.get(BrokerMode.SANDBOX);
+        setField(sandboxStream, "feedReady", true);
+        setField(sandboxStream, "outbound", Sinks.many().replay().limit(64));
         service.updateSubscriptions(firstSymbols);
 
         BusinessException exception = assertThrows(BusinessException.class,

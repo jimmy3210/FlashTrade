@@ -50,6 +50,15 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="每股平台手续费（美元）" prop="platformFeePerShare">
+          <el-input
+            v-model="form.platformFeePerShare"
+            inputmode="decimal"
+            placeholder="留空使用系统默认费率"
+            :disabled="saving"
+          />
+          <div class="field-help">设置为 0 表示免平台费；不设置时使用系统默认费率。</div>
+        </el-form-item>
         <el-form-item label="初始密码" prop="password">
           <el-input
             v-model="form.password"
@@ -57,11 +66,12 @@
             show-password
             autocomplete="new-password"
             placeholder="请输入初始密码"
-            minlength="6"
+            minlength="12"
             maxlength="100"
             :disabled="saving"
             @keyup.enter="save"
           />
+          <div class="field-help">{{ passwordPolicyHint }}</div>
         </el-form-item>
         <el-alert
           title="新用户将以交易用户身份创建并归属所选公司，不要求先创建券商账户。券商账户可独立创建；绑定请在“用户账户绑定”页面操作。密码不会在创建后再次显示。"
@@ -114,11 +124,13 @@ import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import request from '@/utils/request'
 import { loadAdminCompanies, type AdminCompanyOption } from '@/utils/adminCompanies'
+import { passwordPolicyHint, validatePasswordPolicy } from '@/utils/passwordPolicy'
 
 interface UserForm {
   userId: string
   username: string
   companyId: number | null
+  platformFeePerShare: string
   password: string
 }
 
@@ -133,6 +145,7 @@ const form = reactive<UserForm>({
   userId: '',
   username: '',
   companyId: null,
+  platformFeePerShare: '',
   password: ''
 })
 const activeCompanies = computed(() => companies.value.filter(company => company.isActive))
@@ -146,9 +159,8 @@ const requiredRule = (label: string) => ({
 })
 
 const passwordRule = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-  if (!value) callback(new Error('初始密码不能为空'))
-  else if (value.length < 6 || value.length > 100) callback(new Error('密码长度须在 6~100 字符之间'))
-  else callback()
+  const error = validatePasswordPolicy(value)
+  callback(error ? new Error(error) : undefined)
 }
 
 const companyRule = (_rule: unknown, value: number | null, callback: (error?: Error) => void) => {
@@ -162,6 +174,19 @@ const rules: FormRules<UserForm> = {
   userId: [requiredRule('登录 ID')],
   username: [requiredRule('用户名')],
   companyId: [{ validator: companyRule, trigger: ['blur', 'change'] }],
+  platformFeePerShare: [{
+    validator: (_rule, value: string, callback) => {
+      if (!value.trim()
+          || (/^\d+(\.\d{1,8})?$/.test(value.trim())
+            && Number.isFinite(Number(value))
+            && Number(value) <= 9999.99999999)) {
+        callback()
+      } else {
+        callback(new Error('请输入 0 到 9999.99999999 之间、最多 8 位小数的金额'))
+      }
+    },
+    trigger: ['blur', 'change']
+  }],
   password: [{ validator: passwordRule, trigger: ['blur', 'change'] }]
 }
 
@@ -205,6 +230,9 @@ const save = async () => {
       userId: form.userId.trim(),
       username: form.username.trim(),
       companyId: form.companyId,
+      platformFeePerShare: form.platformFeePerShare.trim()
+        ? Number(form.platformFeePerShare)
+        : null,
       password: form.password
     })
     ElMessage.success('用户已创建')
@@ -237,6 +265,13 @@ onMounted(() => {
 
 .user-form {
   max-width: 520px;
+}
+
+.field-help {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .actions {

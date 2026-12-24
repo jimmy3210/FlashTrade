@@ -31,7 +31,7 @@ class OrdersRepository {
     );
   }
 
-  Future<void> replaceOrder(
+  Future<String> replaceOrder(
     String orderId, {
     required String symbol,
     required String side,
@@ -41,7 +41,7 @@ class OrdersRepository {
     required String timeInForce,
     double? limitPrice,
   }) async {
-    await _dio.put(
+    final response = await _dio.put(
       '${ApiConstants.placeOrder}/${Uri.encodeComponent(orderId)}',
       data: {
         'symbol': symbol,
@@ -53,6 +53,13 @@ class OrdersRepository {
         if (limitPrice != null) 'limitPrice': limitPrice,
       },
     );
+    final data = response.data;
+    if (data is! Map<String, dynamic> ||
+        data['externalOrderId'] is! String ||
+        (data['externalOrderId'] as String).isEmpty) {
+      throw const FormatException('改单响应缺少订单标识');
+    }
+    return data['externalOrderId'] as String;
   }
 
   Future<void> refreshOrderStatus(String orderId) async {

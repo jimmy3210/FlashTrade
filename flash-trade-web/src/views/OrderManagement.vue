@@ -33,7 +33,7 @@
                 <el-option label="待处理" value="PENDING" />
                 <el-option label="已成交" value="FILLED" />
                 <el-option label="部分成交" value="PARTIALLY_FILLED" />
-                <el-option label="已取消" value="CANCELLED" />
+                <el-option label="已撤销" value="CANCELLED" />
                 <el-option label="已拒绝" value="REJECTED" />
               </el-select>
             </el-form-item>
@@ -93,8 +93,8 @@
 
       <!-- 订单列表 -->
       <el-alert
-        title="撤单暂不可用：现有后端接口只更新本地订单状态，未确认券商侧撤单结果。"
-        description="为避免本地显示已取消而券商订单仍有效，当前管理端不发送撤单请求。"
+        title="撤单操作暂不可用：管理端尚未接入撤单结果核验。"
+        description="当前管理端不发送撤单请求；状态列只展示券商同步后的已确认终态。"
         type="warning"
         show-icon
         :closable="false"
@@ -139,7 +139,7 @@
           <template #default="{ row }">
             <el-tooltip
               v-if="row.status === 'CANCELLED'"
-              content="表示管理系统中的订单状态已更新，不代表券商侧已确认撤单。"
+              content="该状态来自券商订单同步，表示委托已结束撤销。"
               placement="top"
             >
               <el-tag :type="getStatusColor(row.status)">
@@ -547,7 +547,7 @@ const getStatusLabel = (status: string): string => {
     PENDING: '待处理',
     FILLED: '已成交',
     PARTIALLY_FILLED: '部分成交',
-    CANCELLED: '本地状态已取消',
+    CANCELLED: '已撤销',
     REJECTED: '已拒绝'
   }
   return labels[status] || status

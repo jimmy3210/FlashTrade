@@ -87,6 +87,7 @@ public class PortfolioSnapshotPersistenceService {
             Optional<Order> existingOrder = orderRepository
                     .findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                             user.getId(), accountId, "TASTYTRADE", brokerOrder.getExternalOrderId());
+            boolean matchedByExternalOrderId = existingOrder.isPresent();
             if (existingOrder.isEmpty() && brokerOrder.getClientOrderId() != null
                     && !brokerOrder.getClientOrderId().isBlank()) {
                 existingOrder = orderRepository
@@ -95,22 +96,40 @@ public class PortfolioSnapshotPersistenceService {
             }
             Order order = existingOrder.orElseGet(
                     () -> newBrokerOrder(user, accountId, brokerAccountId, brokerOrder));
+            String clientOrderId = brokerOrder.getClientOrderId();
+            if (matchedByExternalOrderId
+                    && clientOrderId != null
+                    && !clientOrderId.isBlank()
+                    && !Objects.equals(order.getClientOrderId(), clientOrderId)) {
+                Optional<Order> clientOrderOwner = orderRepository
+                        .findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
+                                user.getId(), accountId, "TASTYTRADE", clientOrderId);
+                if (clientOrderOwner.isPresent()
+                        && !sameOrderRecord(clientOrderOwner.get(), order)) {
+                    if (!isReplacementClientOrderIdAlias(
+                            order, clientOrderOwner.get(), brokerAccountId)) {
+                        throw invalidBrokerResponse(
+                                "Tastytrade order client ID is already associated with another order");
+                    }
+                    clientOrderId = order.getClientOrderId();
+                }
+            }
             if (order.getBrokerAccountId() != null
                     && !order.getBrokerAccountId().equals(brokerAccountId)) {
                 throw invalidBrokerResponse("Tastytrade order is associated with a different account");
             }
-            if (order.getClientOrderId() != null && brokerOrder.getClientOrderId() != null
-                    && !order.getClientOrderId().equals(brokerOrder.getClientOrderId())) {
+            if (order.getClientOrderId() != null && clientOrderId != null
+                    && !order.getClientOrderId().equals(clientOrderId)) {
                 throw invalidBrokerResponse("Tastytrade order client ID does not match the stored order");
             }
 
-            if (!hasOrderSnapshotChanged(order, brokerOrder, brokerAccountId)) {
+            if (!hasOrderSnapshotChanged(order, brokerOrder, brokerAccountId, clientOrderId)) {
                 continue;
             }
             order.setBrokerAccountId(brokerAccountId);
             order.setExternalOrderId(brokerOrder.getExternalOrderId());
-            if (brokerOrder.getClientOrderId() != null) {
-                order.setClientOrderId(brokerOrder.getClientOrderId());
+            if (clientOrderId != null) {
+                order.setClientOrderId(clientOrderId);
             }
             order.setSymbol(brokerOrder.getSymbol());
             order.setSide(parseSide(brokerOrder.getSide()));
@@ -143,12 +162,12 @@ public class PortfolioSnapshotPersistenceService {
     private boolean hasOrderSnapshotChanged(
             Order order,
             BrokerOrder brokerOrder,
-            Long brokerAccountId) {
+            Long brokerAccountId,
+            String clientOrderId) {
         return order.getId() == null
                 || !Objects.equals(order.getBrokerAccountId(), brokerAccountId)
                 || !Objects.equals(order.getExternalOrderId(), brokerOrder.getExternalOrderId())
-                || (brokerOrder.getClientOrderId() != null
-                        && !Objects.equals(order.getClientOrderId(), brokerOrder.getClientOrderId()))
+                || (clientOrderId != null && !Objects.equals(order.getClientOrderId(), clientOrderId))
                 || !Objects.equals(order.getSymbol(), brokerOrder.getSymbol())
                 || !Objects.equals(order.getSide(), parseSide(brokerOrder.getSide()))
                 || !Objects.equals(order.getPositionEffect(), brokerOrder.getPositionEffect())
@@ -166,6 +185,24 @@ public class PortfolioSnapshotPersistenceService {
                         && !decimalEquals(order.getFilledQuantity(), brokerOrder.getFilledQuantity()))
                 || (brokerOrder.getFilledAt() != null
                         && !Objects.equals(order.getFilledAt(), brokerOrder.getFilledAt()));
+    }
+
+    private boolean sameOrderRecord(Order first, Order second) {
+        return first == second
+                || (first.getId() != null && Objects.equals(first.getId(), second.getId()));
+    }
+
+    private boolean isReplacementClientOrderIdAlias(
+            Order replacement, Order original, Long brokerAccountId) {
+        return replacement.getClientOrderId() == null
+                && replacement.getOrderSource() != null
+                && replacement.getOrderSource() == original.getOrderSource()
+                && Objects.equals(replacement.getBrokerAccountId(), brokerAccountId)
+                && Objects.equals(original.getBrokerAccountId(), brokerAccountId)
+                && replacement.getSymbol() != null
+                && original.getSymbol() != null
+                && replacement.getSymbol().equalsIgnoreCase(original.getSymbol())
+                && replacement.getSide() == original.getSide();
     }
 
     private boolean decimalEquals(BigDecimal current, BigDecimal incoming) {

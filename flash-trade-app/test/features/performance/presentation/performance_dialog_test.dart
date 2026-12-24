@@ -19,7 +19,7 @@ void main() {
     await tester.pumpWidget(_createApp(now));
     await tester.pumpAndSettle();
 
-    expect(find.text('业绩一览'), findsOneWidget);
+    expect(find.text('业绩查询'), findsOneWidget);
     expect(find.textContaining('最近3个月'), findsWidgets);
     expect(find.text('+1,234.50'), findsWidgets);
     expect(find.text('月末总盈亏走势'), findsOneWidget);
@@ -53,7 +53,7 @@ void main() {
     expect(find.byType(BarChart), findsNothing);
   });
 
-  testWidgets('shows a safe error state with a retry action', (tester) async {
+  testWidgets('shows a safe error state', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -74,7 +74,7 @@ void main() {
 
     expect(find.text('业绩数据加载失败，请稍后重试。'), findsOneWidget);
     expect(find.textContaining('internal query details'), findsNothing);
-    expect(find.text('刷新业绩'), findsOneWidget);
+    expect(find.text('刷新业绩'), findsNothing);
   });
 }
 

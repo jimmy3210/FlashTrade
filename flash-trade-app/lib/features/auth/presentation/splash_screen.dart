@@ -25,7 +25,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     final authState = await ref.read(authProvider.future);
     if (!mounted) return;
     if (authState is AuthAuthenticated) {
-      context.go('/home/dashboard');
+      context.go('/home/quick-trade');
     } else {
       context.go('/login');
     }

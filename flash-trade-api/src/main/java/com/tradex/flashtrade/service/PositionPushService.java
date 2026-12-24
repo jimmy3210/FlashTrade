@@ -26,13 +26,16 @@ public class PositionPushService {
     private final SimpMessagingTemplate messagingTemplate;
     private final UserRepository userRepository;
     private final BrokerAccountService brokerAccountService;
+    private final PositionAggregatorService positionAggregatorService;
 
     public PositionPushService(SimpMessagingTemplate messagingTemplate,
                                UserRepository userRepository,
-                               BrokerAccountService brokerAccountService) {
+                               BrokerAccountService brokerAccountService,
+                               PositionAggregatorService positionAggregatorService) {
         this.messagingTemplate = messagingTemplate;
         this.userRepository = userRepository;
         this.brokerAccountService = brokerAccountService;
+        this.positionAggregatorService = positionAggregatorService;
     }
 
     public void pushFreshPositions(
@@ -61,9 +64,11 @@ public class PositionPushService {
                 .filter(position -> position.getQuantity().signum() != 0)
                 .peek(position -> requireUniqueSymbol(symbols, position.getSymbol()))
                 .toList();
+        positions = positionAggregatorService.deductOpenPlatformFees(userId, accountId, positions);
 
         messagingTemplate.convertAndSendToUser(
-                user.getUserId(), POSITION_QUEUE, new PositionPushMessage(positions));
+                user.getUserId(), POSITION_QUEUE,
+                new PositionPushMessage(boundAccount.getId(), positions));
     }
 
     private PositionResponse toPositionResponse(

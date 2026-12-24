@@ -270,7 +270,7 @@ POST /accounts/{account_number}/orders
 - `POST /accounts/{account_number}/orders` 返回 HTTP `422` 且错误码为 `illegal_buy_and_sell_on_same_symbol` 时，订单会被明确标记为未接受，并显示“同一标的存在方向相反的未完成订单，请先处理后再提交”；系统不会自动撤销冲突订单或重发卖单。
 - `Received`、`Routed`、`In Flight`、`Contingent`、`Live`、`Cancel Requested` 和 `Replace Requested` 都是非终态，系统统一显示为处理中；例如 `Cancel Requested` 不等同于已撤销。终态 `Filled` 的 fills 可能稍后才齐全，必要时应再次读取详情。
 - 如果提交响应没有可用 ID，或请求超时、连接中断、5xx 导致结果未知，禁止立即重发。通过 `GET /accounts/{account_number}/orders` 按提交时间范围查询；`start-date` 或 `start-at` 至少提供一个，按 `page-offset`/`per-page` 遍历完整结果，并在返回订单中比对 `external-identifier`。该字段是关联标识，不是券商去重键；仅凭空页、单页或 `/orders/live` 查不到，不能断定订单不存在。
-- `BrokerSyncService` 默认每 5 秒检查仍为 `PENDING`、`PARTIALLY_FILLED` 或 `UNKNOWN` 的 Tastytrade 订单账户（由 `app.broker-sync.order-poll-interval-ms` 配置）。订单列表查询必须使用完整分页结果批量更新本地已有订单；后台轮询不得逐个调用 `GET /accounts/{account_number}/orders/{id}`，也不得因某订单未出现在本次列表中就推断其已过期、拒绝或取消。只有券商列表明确返回的状态才能作为状态更新依据；请求或分页失败时同步标记失败并保留最后已知状态。
+- `BrokerSyncService` 默认每 3 秒检查仍为 `PENDING`、`PARTIALLY_FILLED` 或 `UNKNOWN` 的 Tastytrade 订单账户（由 `app.broker-sync.order-poll-interval-ms` 配置）。订单列表查询必须使用完整分页结果批量更新本地已有订单；后台轮询不得逐个调用 `GET /accounts/{account_number}/orders/{id}`，也不得因某订单未出现在本次列表中就推断其已过期、拒绝或取消。只有券商列表明确返回的状态才能作为状态更新依据；请求或分页失败时同步标记失败并保留最后已知状态。
 - 订单历史按 `America/New_York` 日历日切分。通常 `start-date` 为纽约当天；若本地仍有更早日期的未完成订单，则纽约时间次日 `00:00` 至 `00:10` 继续按快速轮询频率批量回查，覆盖日终附近尚未返回最终结果的订单。超过 `00:10` 仍未终结的旧订单，降为每分钟一次批量回查，直到取得券商明确终态；有当天未完成订单时，当天订单仍按快速频率查询。回查起始日取最早未完成订单的本地创建日期，以免有更早的未终结记录被漏掉。
 - 快速交易客户端可以按当天规则过滤可见订单，但显示过滤不能裁剪后端订单同步范围，也不能删除或终止数据库中的旧未完成订单。订单状态变化持久化成功且快照确有变化时，后端通过认证的私有 STOMP 队列通知客户端重读本地订单快照；无变化的轮询不触发列表刷新。提交后立即进行的单笔详情回读是独立路径，不替代后台批量对账。
 - `/accounts/{account_number}/orders/live` 返回本交易日创建或更新的订单（包括当日已成交、撤销、拒绝、过期的订单，也可能包含仍有效的旧 GTC 订单），名称中的 `live` 不等于“只返回活动/未成交订单”。

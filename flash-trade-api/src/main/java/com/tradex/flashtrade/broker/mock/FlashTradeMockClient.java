@@ -114,7 +114,8 @@ public class FlashTradeMockClient {
                 .uri("/mock/{broker}/watchlist", brokerName)
                 .retrieve().body(WATCHLIST))
                 .stream()
-                .map(item -> new BrokerWatchlistItem(brokerName, "Main", item.symbol()))
+                .map(item -> new BrokerWatchlistItem(
+                        brokerName, "Main", item.symbol(), item.changePercent()))
                 .toList();
     }
 

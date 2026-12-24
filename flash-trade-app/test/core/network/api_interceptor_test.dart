@@ -155,6 +155,19 @@ void main() {
       expect(error.traceId, 'trace-legacy');
       expect(error.fieldErrors, isEmpty);
     });
+
+    test('hides provider and environment details from user-facing errors', () {
+      final error = ApiError.tryParse({
+        'code': 'ORDER_RESULT_UNCONFIRMED',
+        'message': 'Tastytrade Live request was not confirmed',
+        'data': {'traceId': 'trace-unknown', 'fieldErrors': []},
+      });
+
+      expect(error, isNotNull);
+      expect(error!.message, '订单提交结果尚未确认；请勿重复提交');
+      expect(error.message, isNot(contains('Tastytrade')));
+      expect(error.message, isNot(contains('Live')));
+    });
   });
 
   group('ApiInterceptor token refresh', () {

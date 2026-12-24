@@ -9,10 +9,21 @@ class TradeRepository {
   const TradeRepository(this._dio);
   final Dio _dio;
 
-  Future<bool> hasCurrentBoundAccount() async {
+  Future<int?> getCurrentAccountId() async {
     try {
-      await _dio.get(ApiConstants.currentAccount);
-      return true;
+      final response = await _dio.get(ApiConstants.currentAccount);
+      final responseData = response.data;
+      final data = responseData is Map && responseData.containsKey('data')
+          ? responseData['data']
+          : responseData;
+      if (data is! Map) {
+        throw const FormatException('Current account response is invalid');
+      }
+      final id = data['id'];
+      if (id is! num || !id.isFinite || id <= 0 || id.toInt() != id) {
+        throw const FormatException('Current account ID is invalid');
+      }
+      return id.toInt();
     } on DioException catch (exception) {
       final responseError = exception.error;
       final apiError = responseError is ApiError
@@ -20,11 +31,14 @@ class TradeRepository {
           : ApiError.tryParse(exception.response?.data);
       if (exception.response?.statusCode == 404 &&
           apiError?.code == 'RESOURCE_NOT_FOUND') {
-        return false;
+        return null;
       }
       rethrow;
     }
   }
+
+  Future<bool> hasCurrentBoundAccount() async =>
+      await getCurrentAccountId() != null;
 
   Future<OrderValidityWindow> getCurrentOrderValidityWindow() async {
     final response = await _dio.get(ApiConstants.currentOrderValidity);

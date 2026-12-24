@@ -23,6 +23,10 @@ public class TradeResponse {
     private BigDecimal price;
     @Schema(description = "交易佣金", example = "1.50")
     private BigDecimal commission;
+    @Schema(description = "平台手续费", example = "0.40")
+    private BigDecimal platformFee;
+    @Schema(description = "成交时适用的平台手续费单价（美元/股）", example = "0.004")
+    private BigDecimal platformFeeRatePerShare;
     @Schema(description = "券商名称", example = "SCHWAB")
     private String brokerName;
     @Schema(description = "外部成交编号")
@@ -44,6 +48,11 @@ public class TradeResponse {
         public Builder quantity(BigDecimal v)      { r.quantity = v; return this; }
         public Builder price(BigDecimal v)         { r.price = v; return this; }
         public Builder commission(BigDecimal v)    { r.commission = v; return this; }
+        public Builder platformFee(BigDecimal v)   { r.platformFee = v; return this; }
+        public Builder platformFeeRatePerShare(BigDecimal v) {
+            r.platformFeeRatePerShare = v;
+            return this;
+        }
         public Builder brokerName(String v)        { r.brokerName = v; return this; }
         public Builder externalTradeId(String v)   { r.externalTradeId = v; return this; }
         public Builder orderId(Long v)             { r.orderId = v; return this; }
@@ -59,6 +68,8 @@ public class TradeResponse {
     public BigDecimal getQuantity()  { return quantity; }
     public BigDecimal getPrice()     { return price; }
     public BigDecimal getCommission(){ return commission; }
+    public BigDecimal getPlatformFee() { return platformFee; }
+    public BigDecimal getPlatformFeeRatePerShare() { return platformFeeRatePerShare; }
     public String getBrokerName()    { return brokerName; }
     public String getExternalTradeId(){ return externalTradeId; }
     public Long getOrderId()         { return orderId; }

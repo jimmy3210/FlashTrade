@@ -3,16 +3,18 @@ package com.tradex.flashtrade.config;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.io.IOException;
+import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ProductionProfileConfigurationTest {
 
     @Test
-    void productionConfigurationDefaultsToMockAndKeepsOnlyTastytradeEligible() throws IOException {
+    void productionConfigurationDoesNotDefineAccountEnvironmentAdmission() throws IOException {
         MockEnvironment environment = new MockEnvironment();
         new YamlPropertySourceLoader()
                 .load("application-prod", new ClassPathResource("application-prod.yml"))
@@ -24,8 +26,8 @@ class ProductionProfileConfigurationTest {
                 .isEqualTo("false");
         assertThat(environment.getProperty("springdoc.swagger-ui.enabled"))
                 .isEqualTo("false");
-        assertThat(environment.getProperty("app.broker.allowed-modes")).isEqualTo("MOCK");
-        assertThat(environment.getProperty("app.broker.production-brokers")).isEqualTo("TASTYTRADE");
+        assertThat(environment.getProperty("app.broker.allowed-modes")).isNull();
+        assertThat(environment.getProperty("app.broker.production-brokers")).isNull();
         assertThat(environment.getProperty("app.security.bootstrap-super-admin.enabled"))
                 .isEqualTo("false");
         assertThat(environment.getProperty("app.schwab.client-id")).isEmpty();
@@ -88,18 +90,6 @@ class ProductionProfileConfigurationTest {
     }
 
     @Test
-    void productionConfigurationRequiresExplicitEnvironmentOptIn() throws IOException {
-        MockEnvironment environment = new MockEnvironment();
-        environment.setProperty("APP_BROKER_ALLOWED_MODES", "MOCK,PRODUCTION");
-        new YamlPropertySourceLoader()
-                .load("application-prod", new ClassPathResource("application-prod.yml"))
-                .forEach(environment.getPropertySources()::addLast);
-
-        assertThat(environment.getProperty("app.broker.allowed-modes"))
-                .isEqualTo("MOCK,PRODUCTION");
-    }
-
-    @Test
     void sandboxConfigurationUsesTastytradeSandboxAndEnablesMarketStream() throws IOException {
         MockEnvironment environment = new MockEnvironment();
         environment.setProperty("TASTYTRADE_SANDBOX_BASE_URL", "https://api.cert.tastyworks.com");
@@ -107,9 +97,25 @@ class ProductionProfileConfigurationTest {
                 .load("application-sandbox", new ClassPathResource("application-sandbox.yml"))
                 .forEach(environment.getPropertySources()::addLast);
 
-        assertThat(environment.getProperty("app.broker.allowed-modes")).isEqualTo("MOCK,SANDBOX");
+        assertThat(environment.getProperty("app.broker.allowed-modes")).isNull();
         assertThat(environment.getProperty("app.tastytrade.sandbox-base-url"))
                 .isEqualTo("https://api.cert.tastyworks.com");
         assertThat(environment.getProperty("app.tastytrade.market-stream.enabled")).isEqualTo("true");
+    }
+
+    @Test
+    void developmentConfigServerKeepsProductionAndSandboxUrlsSeparate() throws IOException {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setProperty("TASTYTRADE_PRODUCTION_BASE_URL", "https://api.tastyworks.com");
+        environment.setProperty("TASTYTRADE_SANDBOX_BASE_URL", "https://api.cert.tastyworks.com");
+        new YamlPropertySourceLoader()
+                .load("flashtradeapi-dev",
+                        new FileSystemResource(Path.of("docker", "config-repo", "flashtradeapi-dev.yml")))
+                .forEach(environment.getPropertySources()::addLast);
+
+        assertThat(environment.getProperty("app.tastytrade.base-url"))
+                .isEqualTo("https://api.tastyworks.com");
+        assertThat(environment.getProperty("app.tastytrade.sandbox-base-url"))
+                .isEqualTo("https://api.cert.tastyworks.com");
     }
 }

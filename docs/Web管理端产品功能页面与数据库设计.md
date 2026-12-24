@@ -201,7 +201,7 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 
 - 审计页按时间、操作者、目标用户/账户、动作、结果筛选，采用服务端分页；提供详情但脱敏凭证、请求敏感字段和完整账户标识。
 - 公司/租户页面维护名称、状态及组关系；对多租户可见范围必须由后端 Scope 过滤，不依赖前端过滤。
-- 不提供全局券商配置页面或 API 写入口。Tastytrade 的环境选择与 Client Secret/Refresh Token 只在券商账户新建/编辑页配置；后端执行部署准入、OAuth 校验、账户归属校验和加密存储，绝不回显凭证。
+- 不提供全局券商配置页面或 API 写入口。Tastytrade 的环境选择与 Client Secret/Refresh Token 只在券商账户新建/编辑页配置；后端执行 OAuth 校验、账户归属校验和加密存储，绝不回显凭证。
 - E*TRADE、Schwab、Tastyworks 等尚未实现账户级环境及凭证接入，管理端只允许其账户使用 MOCK；不得通过环境字段或其他券商配置绕过此限制。
 - 列表页面提供加载、空结果、失败重试、无权限和过期状态；所有写操作显示明确成功/失败，不吞掉错误。
 
@@ -365,7 +365,7 @@ HTTP/1.1 400 Bad Request
 - `t_broker_account_permission` 当前保留待确认，但没有运行时代码调用；不能将其视为已经强制执行的账户权限控制。
 - `t_group` 依赖公司但尚无成员关系表；`t_user_scope` 已移除，当前细粒度账户 Scope 未实现，风控写操作继续拒绝。
 - 风控状态应以稳定的账户内部标识关联账户主数据，避免仅以可变或格式不统一的券商账户字符串关联。
-- 对 Tastytrade，`t_broker_account.api_environment` 选择账户 REST 环境（`MOCK`/`SANDBOX`/`LIVE`）；`APP_BROKER_ALLOWED_MODES` 和对应账户级加密凭证是服务端门禁。其他券商账户环境接入标记为 TODO，目前只能使用 MOCK。
+- 对 Tastytrade，`t_broker_account.api_environment` 选择账户 REST 环境（`MOCK`/`SANDBOX`/`LIVE`），账户级环境和凭证在所有部署中生效；`LIVE` 使用真实 Production API。其他券商账户环境接入标记为 TODO，目前只能使用 MOCK。
 - 订单、持仓、成交和审计历史应保留业务关联；用户停用/账户关闭不应级联删除交易证据。
 
 ### 5.5 数据安全、迁移与查询要求

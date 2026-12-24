@@ -4,7 +4,7 @@
 **日期**: 2026-07-26  
 **状态**: 一对一绑定 + 交易端账户查询完整实现
 
-> **历史版本说明**：本文是 2026-07-26 的 V1.2 快照，不是当前 API 契约。尤其不要把旧示例中的 `LIVE` 默认值或客户端直连券商端点用于现行实现。当前 Tastytrade 环境由管理端券商账户的 `apiEnvironment` 选择（`MOCK`/`SANDBOX`/`LIVE`），并由服务端部署准入和对应 Secret 限制；参见 [Tastytrade 账户说明](./api/tastytrade/accounts.md)、[生产接入 Runbook](./api/tastytrade/production-setup.md) 和 [MOCK/Sandbox 测试说明](./api/tastytrade/mock-and-sandbox-test-plan.md)。
+> **历史版本说明**：本文是 2026-07-26 的 V1.2 快照，不是当前 API 契约。尤其不要把旧示例中的 `LIVE` 默认值或客户端直连券商端点用于现行实现。当前 Tastytrade 环境由管理端券商账户的 `apiEnvironment` 选择（`MOCK`/`SANDBOX`/`LIVE`），并使用该账户对应的加密凭证；参见 [Tastytrade 账户说明](./api/tastytrade/accounts.md)、[生产接入 Runbook](./api/tastytrade/production-setup.md) 和 [MOCK/Sandbox 测试说明](./api/tastytrade/mock-and-sandbox-test-plan.md)。
 
 **响应格式状态**：当前后端及 Flutter/Web 自有客户端使用 `code/message/data` 响应封装；`code` 使用稳定业务码，HTTP 状态独立表达。HTTP 与 WebSocket JSON 对象字段统一使用 `snake_case`，错误 `data` 包含 `field_errors` 和服务端生成/验证的 `trace_id`。本文件中早期端点示例可能保留历史包装和旧字段名，实际响应以当前运行代码为准。
 

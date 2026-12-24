@@ -83,7 +83,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       next.whenOrNull(
         data: (state) {
           if (state is AuthAuthenticated) {
-            context.go('/home/dashboard');
+            context.go('/home/quick-trade');
           }
         },
         error: (e, _) {

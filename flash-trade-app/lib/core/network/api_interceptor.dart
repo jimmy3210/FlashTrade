@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../constants/api_constants.dart';
 import '../storage/secure_storage.dart';
+import 'user_error_message.dart';
 
 class ApiFieldError {
   const ApiFieldError({
@@ -52,13 +53,17 @@ class ApiError {
           return null;
         }
         fieldErrors.add(
-          ApiFieldError(field: field, code: fieldCode, message: fieldMessage),
+          ApiFieldError(
+            field: field,
+            code: fieldCode,
+            message: sanitizeProviderMessage(fieldMessage, fallback: '请检查输入'),
+          ),
         );
       }
 
       return ApiError(
         code: code,
-        message: message,
+        message: sanitizeApiErrorMessage(message, code),
         fieldErrors: List.unmodifiable(fieldErrors),
         traceId: traceId,
       );
@@ -76,7 +81,7 @@ class ApiError {
       }
       return ApiError(
         code: legacyCode,
-        message: legacyMessage,
+        message: sanitizeApiErrorMessage(legacyMessage, legacyCode),
         fieldErrors: const [],
         traceId: traceId is String ? traceId : null,
       );

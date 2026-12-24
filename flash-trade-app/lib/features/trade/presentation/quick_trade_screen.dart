@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/network/user_error_message.dart';
 import '../../orders/domain/models.dart';
 import '../../orders/providers/orders_provider.dart';
 import '../../portfolio/domain/models.dart';
@@ -168,7 +169,7 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
           style: TextStyle(color: AppColors.textPrimary),
         ),
         content: Text(
-          '${order.symbol} ${order.side} ${order.quantity}股\n订单号：${order.externalOrderId}',
+          '${order.symbol} ${order.side} ${order.quantity}股',
           style: const TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -198,12 +199,12 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
       _showMessage('取消请求已提交，最终状态会在订单一览更新', AppColors.gain);
     } on DioException catch (exception) {
       if (!mounted) return;
-      final response = exception.response?.data;
-      final responseMessage = response is Map ? response['message'] : null;
       _showMessage(
-        responseMessage is String && responseMessage.isNotEmpty
-            ? responseMessage
-            : '取消结果尚未确认，请勿重复提交。',
+        sanitizeApiResponseMessage(
+              exception.response?.data,
+              fallback: '取消结果尚未确认，请勿重复提交。',
+            ) ??
+            '取消结果尚未确认，请勿重复提交。',
         AppColors.loss,
       );
     }
@@ -248,7 +249,7 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
                 children: [
                   Text(
                     '${order.symbol} $sideLabel$positionEffectLabel '
-                    '${order.quantity.toInt()}股\n订单号：${order.externalOrderId}',
+                    '${order.quantity.toInt()}股',
                     style: const TextStyle(
                       color: AppColors.textSecondary,
                       height: 1.6,
@@ -336,12 +337,12 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
       _showMessage('改单请求已提交；最终状态尚待核对', AppColors.gain);
     } on DioException catch (exception) {
       if (!mounted) return;
-      final response = exception.response?.data;
-      final responseMessage = response is Map ? response['message'] : null;
       _showMessage(
-        responseMessage is String && responseMessage.isNotEmpty
-            ? responseMessage
-            : '改单结果尚未确认，请勿重复提交。',
+        sanitizeApiResponseMessage(
+              exception.response?.data,
+              fallback: '改单结果尚未确认，请勿重复提交。',
+            ) ??
+            '改单结果尚未确认，请勿重复提交。',
         AppColors.loss,
       );
     } finally {

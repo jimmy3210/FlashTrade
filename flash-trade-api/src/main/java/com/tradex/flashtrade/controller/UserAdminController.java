@@ -45,7 +45,7 @@ public class UserAdminController {
 
     @PostMapping
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "创建用户", description = "仅创建交易用户并关联有效公司；券商账户须在券商账户管理接口单独创建和绑定")
+    @Operation(summary = "创建用户", description = "仅创建交易用户并关联有效公司；可设置用户专属平台手续费；券商账户须单独创建和绑定")
     public ResponseEntity<ApiResponse<UserAdminDto>> createUser(
             @Valid @RequestBody UserCreateRequest request) {
         return ResponseEntity.ok(ApiResponse.success(adminUserService.createUser(request)));
@@ -53,7 +53,7 @@ public class UserAdminController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "更新用户", description = "修改用户信息或密码；券商账户绑定仅由券商账户管理接口负责")
+    @Operation(summary = "更新用户", description = "修改用户信息、用户专属平台手续费或密码；券商账户绑定仅由券商账户管理接口负责")
     public ResponseEntity<ApiResponse<UserAdminDto>> updateUser(
             @PathVariable Long id,
             Authentication authentication,

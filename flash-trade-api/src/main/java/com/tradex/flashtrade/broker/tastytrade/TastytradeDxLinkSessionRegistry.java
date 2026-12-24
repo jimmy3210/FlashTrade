@@ -14,6 +14,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
+import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 
@@ -62,16 +63,32 @@ public class TastytradeDxLinkSessionRegistry {
     }
 
     public boolean tryAcquire() {
-        return claim();
+        return claim(registryKey);
+    }
+
+    public boolean tryAcquire(BrokerMode mode) {
+        return claim(registryKey(mode));
     }
 
     public boolean renew() {
-        return claim();
+        return claim(registryKey);
+    }
+
+    public boolean renew(BrokerMode mode) {
+        return claim(registryKey(mode));
     }
 
     public void release() {
+        release(registryKey);
+    }
+
+    public void release(BrokerMode mode) {
+        release(registryKey(mode));
+    }
+
+    private void release(String key) {
         try {
-            Long removed = redisTemplate.execute(RELEASE_SCRIPT, List.of(registryKey), sessionId);
+            Long removed = redisTemplate.execute(RELEASE_SCRIPT, List.of(key), sessionId);
             if (removed == null) {
                 log.error("Tastytrade DXLink session lease release returned no result");
             }
@@ -81,12 +98,12 @@ public class TastytradeDxLinkSessionRegistry {
         }
     }
 
-    private boolean claim() {
+    private boolean claim(String key) {
         Long claimed;
         try {
             claimed = redisTemplate.execute(
                     CLAIM_SCRIPT,
-                    List.of(registryKey),
+                    List.of(key),
                     sessionId,
                     Integer.toString(MAX_SESSIONS_PER_ENVIRONMENT),
                     Long.toString(SESSION_LEASE_MILLIS));
@@ -101,6 +118,15 @@ public class TastytradeDxLinkSessionRegistry {
                     "Tastytrade DXLink 会话协调服务未返回结果");
         }
         return claimed == 1;
+    }
+
+    private String registryKey(BrokerMode mode) {
+        return switch (mode) {
+            case PRODUCTION -> registryKey("https://api.tastyworks.com");
+            case SANDBOX -> registryKey("https://api.cert.tastyworks.com");
+            case MOCK -> throw new IllegalArgumentException(
+                    "MOCK does not have a Tastytrade DXLink session");
+        };
     }
 
     private static String registryKey(String baseUrl) {

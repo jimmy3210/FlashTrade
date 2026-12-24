@@ -14,9 +14,10 @@ final positionsProvider = FutureProvider.autoDispose<List<PositionResponse>>((
   ref,
 ) async {
   ref.watch(userSessionGenerationProvider);
-  if (!await ref.watch(currentAccountBoundProvider.future)) {
-    return const [];
-  }
+  final brokerAccountId = await ref.watch(
+    currentBrokerAccountIdProvider.future,
+  );
+  if (brokerAccountId == null) return const [];
   return readWithConnectionRetry(
     ref,
     key: 'positions',
@@ -28,9 +29,10 @@ final assetViewProvider = FutureProvider.autoDispose<List<AssetViewResponse>>((
   ref,
 ) async {
   ref.watch(userSessionGenerationProvider);
-  if (!await ref.watch(currentAccountBoundProvider.future)) {
-    return const [];
-  }
+  final brokerAccountId = await ref.watch(
+    currentBrokerAccountIdProvider.future,
+  );
+  if (brokerAccountId == null) return const [];
   return readWithConnectionRetry(
     ref,
     key: 'assetView',
@@ -39,25 +41,36 @@ final assetViewProvider = FutureProvider.autoDispose<List<AssetViewResponse>>((
 });
 
 class RealtimePortfolioSnapshot {
-  const RealtimePortfolioSnapshot({this.positions});
+  const RealtimePortfolioSnapshot({this.brokerAccountId, this.positions});
 
+  final int? brokerAccountId;
   final List<PositionResponse>? positions;
 
-  RealtimePortfolioSnapshot copyWith({List<PositionResponse>? positions}) =>
-      RealtimePortfolioSnapshot(positions: positions ?? this.positions);
+  RealtimePortfolioSnapshot copyWith({
+    int? brokerAccountId,
+    List<PositionResponse>? positions,
+  }) => RealtimePortfolioSnapshot(
+    brokerAccountId: brokerAccountId ?? this.brokerAccountId,
+    positions: positions ?? this.positions,
+  );
 }
 
 final realtimePortfolioSnapshotProvider =
     StateProvider.autoDispose<RealtimePortfolioSnapshot>((ref) {
       ref.watch(userSessionGenerationProvider);
-      ref.watch(currentAccountBoundProvider);
-      return const RealtimePortfolioSnapshot();
+      final brokerAccountId = ref
+          .watch(currentBrokerAccountIdProvider)
+          .valueOrNull;
+      return RealtimePortfolioSnapshot(brokerAccountId: brokerAccountId);
     });
 
 final portfolioSyncStatusProvider =
     FutureProvider.autoDispose<PortfolioSyncStatusResponse>((ref) async {
       ref.watch(userSessionGenerationProvider);
-      if (!await ref.watch(currentAccountBoundProvider.future)) {
+      final brokerAccountId = await ref.watch(
+        currentBrokerAccountIdProvider.future,
+      );
+      if (brokerAccountId == null) {
         throw const CurrentAccountNotBoundException();
       }
       final status = await readWithConnectionRetry(

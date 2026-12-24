@@ -8,7 +8,7 @@
 
 - 当前在本地/隔离环境使用券商 API Mock 作为下游测试桩；不连接真实券商 API、真实账户或生产数据。正常业务服务仍处理认证、账户授权、风控、幂等、订单记录和 Adapter 路由。
 - `BrokerMode.MOCK` 表示券商 API 测试替身，不是模拟交易引擎：不提供虚拟资金账本、撮合成交或完整持仓演算。需要面向用户的模拟交易时，应另行设计和开发；不可把 API Mock 验收当作模拟交易或真实交易验收。
-- 生产 profile 固定 `MOCK` 只用于禁止真实外部券商调用和隔离业务流程验证；使用该配置的部署不代表已具备生产交易能力，也不代表已完成真实服务器验收。券商账户凭证、密码及 Token 由后端配置/Secret 管理，不下发客户端。
+- `MOCK` 账户用于禁止该账户的真实券商调用和隔离业务流程验证；Tastytrade 的 `SANDBOX`/`LIVE` 由账户环境及该账户凭证控制，不受 Spring Profile 限制。任何部署若配置有效 Production 凭证，都可能访问真实账户；本地/测试不得配置真实凭证。
 - 用户此前确定的券商顺序保留在全栈计划的阶段 8：Tastytrade、Binance、Schwab、E*TRADE、Tastyworks。它不改变阶段 0–7 的项目依赖顺序，也不授权启用真实 API。
 - 下表“已实现”仅表示在代码中找到实现；未通过相应集成/安全验收的能力标为“部分”或“未验证”。
 
@@ -17,7 +17,7 @@
 | 功能域 | 当前证据 | 状态与差距 |
 |---|---|---|
 | 认证与会话 | API 提供 JSON 客户端登录/刷新/登出及 Web Cookie 登录/刷新/登出；Flutter 使用 JSON 令牌对，Web 使用 HttpOnly Refresh Cookie | **部分**。Flutter 使用模拟 HTTP Adapter 验证登录、401 刷新、令牌对轮换、读取重试及登出；API 使用 MockMvc 验证 JSON 与 Web 会话流程、旧令牌重用拒绝、CSRF 失败、Cookie 属性和登出撤销。Redis、用户库和凭证认证仍为测试替身；真实 DB/Redis 部署端到端仍未验收。 |
-| 用户、券商账户与授权 | API 有用户及账户管理、绑定端点；V28 增加 `users.company_id`，V41 新增账户 `company_id` 迁移 | **部分/未验收**。用户与账户分别创建；账户归属公司并可未绑定，唯一绑定页只允许同公司用户和账户建立 1:1 当前关系。V41 尚未在目标数据库执行，API/Web 回归仍待验收；旧数据库仍以账户归属用户推导公司 Scope，不能将新模型描述为已部署能力。所有跨公司访问仍须后端拒绝；Tastytrade 账户环境与部署准入独立。 |
+| 用户、券商账户与授权 | API 有用户及账户管理、绑定端点；V28 增加 `users.company_id`，V41 新增账户 `company_id` 迁移 | **部分/未验收**。用户与账户分别创建；账户归属公司并可未绑定，唯一绑定页只允许同公司用户和账户建立 1:1 当前关系。V41 尚未在目标数据库执行，API/Web 回归仍待验收；旧数据库仍以账户归属用户推导公司 Scope，不能将新模型描述为已部署能力。所有跨公司访问仍须后端拒绝；Tastytrade 环境由账户记录控制。 |
 | 报价与搜索 | API 有股票搜索端点及市场数据服务；Flutter 搜索走 API Provider | **部分**。可确认股票搜索代码存在；未确认有完整、端到端可用的报价查询契约。Flutter Dashboard 底部指数显示固定值，买卖价等字段仍为空/占位。 |
 | Watchlist | API 有按当前用户查询、添加、删除；数据使用用户 ID 持久化 | **部分**。Flutter 已实现查询/添加/搜索选择，但未见页面调用删除操作；远端券商 Watchlist 同步不等于本地列表闭环已验收。 |
 | 下单、订单与成交 | API 有下单、撤单、订单状态查询和订单/成交查询；请求有 `clientOrderId`；V27 增加本地唯一索引；Tastytrade BrokerClient 的 Mock 分支可作为下游 API 测试桩 | **部分**。业务服务会照常执行，但券商测试桩返回的 `PENDING`/进程内订单不代表模拟成交或交易账本。Redis `SUBMITTING` 协调和本地成功订单持久化已有代码，但券商调用前没有持久化订单意图；调用异常后的 `UNKNOWN` 状态及恢复/对账路径尚未形成可验证闭环。Flutter 下单 UI 未提交 TIF。 |
@@ -88,7 +88,7 @@ V38 曾规定每个交易用户跨所有券商最多归属一条 `t_broker_accou
    - Refresh Token 成功刷新后，API 现在返回新的 Access/Refresh Token 对并撤销旧 Refresh Token；Flutter 拦截器保存新令牌对，避免后续请求继续使用已撤销的 Refresh Token。
    - API 的 `JwtTokenProvider` 为每个 JWT 增加唯一 `jti`；会话集成测试发现同一秒内为同一用户签发的令牌原本可能完全相同，导致刷新返回的 Refresh Token 已被旧令牌黑名单命中。新增 `AuthSessionIntegrationTest` 覆盖该轮换路径及旧令牌拒绝。
    - Flutter 登出会调用 `/api/v1/auth/logout` 并提交当前 Refresh Token；本地凭证在请求完成或 Dio 失败后都会清除，远端撤销未确认时通过本地化提示告知用户。API 仍兼容不带请求体的旧客户端；有效 Refresh Token 必须与当前 Access Token 属于同一主体，其他主体的 Refresh Token 不会被撤销。
-   - `MOCK` 默认配置已存在，但阶段 0–7 的外部 API 总开关还需要部署级不可覆盖的验证，不能仅依赖默认配置。
+   - 环境由 Tastytrade 账户记录控制；阶段 0–7 的本地/测试验证不得配置真实 Production 凭证，并须使用隔离账户与测试替身。
    - 本地开发配置存在便于开发的默认凭证；需在隔离环境规范中处理，并确保不复用到生产。
    - Web 管理端已迁移到独立 Cookie 会话接口：Refresh Token 仅通过 `HttpOnly; SameSite=Strict` Cookie 传输，生产启用 `Secure`；CSRF Cookie 与请求头校验覆盖 Web 登录/刷新/登出。Access Token 仅保存在内存中；安全写请求不会因 401 自动重放。Flutter 原 JSON 令牌契约保持兼容。MockMvc 已覆盖 Cookie 轮换、缺失 Refresh Cookie、旧 Cookie 重用、CSRF 拒绝及登出撤销；真实 DB/Redis 与部署端到端仍未验收。
    - 后端 `dto.common.ApiResponse`、`dto.ApiResponse`、全局异常、Spring Security 与 FIX Gateway 错误出口已迁移到 `code/message/data`；校验错误按稳定字段码写入 `data.fieldErrors`，并保留响应头/体一致的 trace ID。Flutter Dio 与 Web Axios 已解包成功数据并解析稳定错误码。响应相关定向测试及本轮 API 全量 166 项回归通过；已部署调用方升级尚未验收。
@@ -415,13 +415,12 @@ REDIS_PASSWORD=<secret>
 JWT_SECRET=<at-least-256-bit-secret>
 APP_SECURITY_TRUSTED_PROXIES=<verified-nginx-cidr>
 APP_CORS_ALLOWED_ORIGINS=<exact-admin-and-client-origins>
-APP_BROKER_ALLOWED_MODES=MOCK
 APP_SECURITY_WEB_AUTH_REFRESH_COOKIE_SECURE=true
 ```
 
-此处的 `MOCK` 是券商 Adapter 下游测试桩开关，用于隔离验证 FlashTrade 业务服务链路；它不是模拟交易模式。生产 Compose 默认只开放 `MOCK`。在完成准入和生产检查后，运维可按需将 `APP_BROKER_ALLOWED_MODES` 显式设为包含 `SANDBOX` 和/或 `PRODUCTION` 的白名单；生产 profile 的券商白名单仅包含 `TASTYTRADE`，其它券商仍强制 `MOCK`。Tastytrade REST 环境由管理端账户的 `api_environment` 选择（`MOCK`、`SANDBOX`、`LIVE`），部署准入和对应 Secret 是必要门禁，不依赖管理员切换全局运行模式。
+此处的 `MOCK` 是券商 Adapter 下游测试桩，不是模拟交易模式。Tastytrade REST 环境由管理端单个账户的 `api_environment` 选择（`MOCK`、`SANDBOX`、`LIVE`），不受部署 Profile 或全局准入开关限制；账户级 Production Secret 可在任何部署中发起真实请求。
 
-Tastytrade 的 Sandbox/Production 外部开通、凭证管理、隔离验收、生产启用与回退步骤已单独整理在 [Tastytrade Sandbox 与 Production 接入 Runbook](./api/tastytrade/production-setup.md)。生产默认仍为 `MOCK`；生产 profile 的券商白名单仅包含 Tastytrade。Runbook 记录的外部联调尚未执行，不能据此宣称真实账户已验收。
+Tastytrade 的 Sandbox/Production 账户环境、凭证管理、隔离验收与回退步骤已单独整理在 [Tastytrade Sandbox 与 Production 接入 Runbook](./api/tastytrade/production-setup.md)。Runbook 记录的外部联调尚未执行，不能据此宣称真实账户已验收。
 
 #### D.1 首次超级管理员初始化
 

@@ -27,6 +27,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -84,6 +85,7 @@ class AdminUserServiceTest {
         request.setUserId("operator");
         request.setUsername("operator-updated");
         request.setCompanyId(7L);
+        request.setPlatformFeePerShare(new BigDecimal("0.0025"));
 
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(
@@ -95,7 +97,9 @@ class AdminUserServiceTest {
 
         ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(contains("UPDATE users SET user_name"), arguments.capture());
-        assertThat(arguments.getValue()).containsExactly("operator-updated", 7L, "ROLE_ADMIN", true, 12L);
+        assertThat(arguments.getValue()).containsExactly(
+                "operator-updated", 7L, "ROLE_ADMIN", true,
+                new BigDecimal("0.0025"), 12L);
         verify(jdbc, never()).queryForList(contains("FROM t_broker"), any(Object[].class));
         verify(passwordEncoder, never()).encode(anyString());
         verify(auditLogger).logOperation(
@@ -108,6 +112,21 @@ class AdminUserServiceTest {
                 eq(5L),
                 eq(7L),
                 eq("更新用户公司 Scope"),
+                isNull(),
+                eq("/users/12"),
+                eq("PUT"),
+                eq(200),
+                isNull());
+        verify(auditLogger).logOperation(
+                isNull(),
+                eq("platform-admin"),
+                eq("UPDATE_USER_PLATFORM_FEE"),
+                eq("USER"),
+                eq(12L),
+                eq("operator"),
+                isNull(),
+                eq(new BigDecimal("0.0025")),
+                eq("更新用户专属平台手续费"),
                 isNull(),
                 eq("/users/12"),
                 eq("PUT"),
@@ -150,6 +169,37 @@ class AdminUserServiceTest {
 
         verify(jdbc, never()).update(contains("UPDATE users SET user_name"), any(Object[].class));
         verifyNoInteractions(passwordEncoder, auditLogger);
+    }
+
+    @Test
+    void updateWithoutFeeFieldPreservesExistingUserRate() {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(7L))).thenReturn(1);
+        UserAdminDto existing = new UserAdminDto();
+        existing.setUserId(12L);
+        existing.setLoginId("operator");
+        existing.setUsername("operator");
+        existing.setRole("ROLE_TRADER");
+        existing.setDeleteFlag(0);
+        existing.setCompanyId(7L);
+        existing.setPlatformFeePerShare(new BigDecimal("0.001"));
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(12L)))
+                .thenReturn(List.of(existing));
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUserId("operator");
+        request.setUsername("operator-updated");
+        request.setCompanyId(7L);
+
+        service.updateUser(12L, request);
+
+        ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).update(contains("UPDATE users SET user_name"), arguments.capture());
+        assertThat(arguments.getValue()).containsExactly(
+                "operator-updated", 7L, "ROLE_TRADER", true, new BigDecimal("0.001"), 12L);
+        verify(auditLogger, never()).logOperation(
+                any(), any(), eq("UPDATE_USER_PLATFORM_FEE"), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

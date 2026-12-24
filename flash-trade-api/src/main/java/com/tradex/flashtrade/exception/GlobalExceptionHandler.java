@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.exception;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -21,6 +22,8 @@ import com.tradex.flashtrade.logging.TraceIdSupport;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final Pattern INTERNAL_PROVIDER_DETAILS = Pattern.compile(
+            "(?i)\\b(?:tastytrade|tastyworks|e\\*?trade|schwab|sandbox|live|production|broker)\\b|券商");
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<ApiResponse.ErrorData>> handleBusiness(
@@ -28,7 +31,7 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(ex.getErrorCode().getHttpStatus())
                 .body(ApiResponse.error(
-                        ex.getErrorCode().getCode(), ex.getMessage(), currentTraceId(response)));
+                        ex.getErrorCode().getCode(), userFacingMessage(ex), currentTraceId(response)));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -58,8 +61,23 @@ public class GlobalExceptionHandler {
                 .header("Retry-After", "30")
                 .body(ApiResponse.error(
                         ErrorCode.BROKER_UNAVAILABLE.getCode(),
-                        "券商 [" + ex.getBrokerName() + "] 服务暂时不可用，请稍后重试",
+                        ErrorCode.BROKER_UNAVAILABLE.getMessage(),
                         currentTraceId(response)));
+    }
+
+    private String userFacingMessage(BusinessException exception) {
+        return switch (exception.getErrorCode()) {
+            case TOO_MANY_REQUESTS -> "请求繁忙，请稍后重试";
+            case BROKER_UNAVAILABLE -> ErrorCode.BROKER_UNAVAILABLE.getMessage();
+            case BROKER_REJECTED -> ErrorCode.BROKER_REJECTED.getMessage();
+            default -> {
+                String message = exception.getMessage();
+                if (message == null || INTERNAL_PROVIDER_DETAILS.matcher(message).find()) {
+                    yield "请求暂时无法完成，请稍后重试";
+                }
+                yield message;
+            }
+        };
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

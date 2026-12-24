@@ -71,16 +71,15 @@ Market data 面板需要调用方提供 DXLink URL、短期行情 Token 和标�
 4. 后续 REST 请求按账户当前 `api_environment` 读取对应凭证；Access Token 在服务端 Redis 短期缓存。刷新 Refresh Token 时，只有数据库中的当前凭证仍与刷新请求一致才更新，避免覆盖并发轮换。
 5. 编辑账户时，同环境凭证字段留空表示保留当前已保存的凭证；更换凭证需同时填写两项。停用/关闭账户会在同一数据库事务中删除该账户所有 Tastytrade OAuth 凭证。
 
-一个 DXLink/account stream 可供多个 Tastytrade 账户共享：`MOCK` 账户会排除在外；其余启用账户必须处于相同外部环境并保存相同 OAuth Grant 指纹，否则流会安全禁用。行情订阅与推送也按 `api_environment` 过滤，Sandbox 报价不会发送给 `LIVE` 或 `MOCK` 账户。
+Live 与 Sandbox 各自使用独立的 DXLink 会话；同一环境内的多个 Tastytrade 账户只有在保存相同 OAuth Grant 指纹时才共用该环境会话。`MOCK` 账户不会进入 DXLink 会话。行情订阅与推送按 `api_environment` 过滤，Sandbox 报价不会发送给 `LIVE` 或 `MOCK` 账户；两种外部环境同时存在时分别连接各自环境，不会互相禁用，也不会跨环境回退。
 
-## 部署准入与环境
+## 账户环境与 API 地址
 
-- `APP_BROKER_ALLOWED_MODES` 与 Spring Profile 是服务端部署硬性准入边界，不是账户配置，也不能由前端绕过。
-- 默认 `dev` Profile 对 Tastytrade 开放 `MOCK`/`SANDBOX`（由 `APP_BROKER_ALLOWED_MODES` 控制，默认值为 `MOCK,SANDBOX`），对其他券商仍只开放 `MOCK`；`test` Profile 强制 `MOCK`。`sandbox` Profile 限制为 `MOCK`/`SANDBOX`；`prod` Profile 只为部署白名单中的券商开放被批准的外部环境。
-- `dev` 和 `sandbox` Profile 均不开放 `LIVE`。Production 仅能在 `prod` Profile、券商在 `APP_BROKER_PRODUCTION_BROKERS` 白名单内且 `APP_BROKER_ALLOWED_MODES` 明确批准时选择。
+- Tastytrade 的 `MOCK`、`SANDBOX`、`LIVE` 由券商账户记录控制，不受 Spring Profile 或部署级准入开关限制；账户选择的环境用于该账户的每次 REST 请求。
+- 任何部署中配置有效的 Production 凭证都可能访问真实账户。开发和测试环境不得配置真实生产凭证；自动化测试使用隔离环境。
+- 后端只使用固定的 Tastytrade 官方 HTTPS 主机，并分别使用 Sandbox/Production 对应的账户级 OAuth 凭证，不接受客户端传入 API 地址。
 - API 地址必须匹配 Tastytrade 官方 HTTPS 主机；Sandbox 与 Production Token 请求分别校验 host。
-- `GET /admin/brokers/configs/TASTYTRADE` 仅返回部署可用的账户环境选项，不再读取或修改全局模式和凭证。没有对应环境选项时，请由运维检查 Profile、`APP_BROKER_ALLOWED_MODES` 和 API URL。
-- 生产默认只允许 `MOCK`。开放 `SANDBOX` 或 `PRODUCTION` 前，必须有变更审批、账户所有者授权、密钥保护、风控和未知结果处置方案。
+- `GET /admin/brokers/configs/TASTYTRADE` 返回受支持且官方 API 地址有效的账户环境选项，不读取或修改全局模式和凭证。若选项缺失，应检查该环境的官方 API 地址配置。
 
 ## 加密密钥和旧配置
 

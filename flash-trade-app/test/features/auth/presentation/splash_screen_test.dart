@@ -54,7 +54,7 @@ void main() {
       routes: [
         GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
         GoRoute(
-          path: '/home/dashboard',
+          path: '/home/quick-trade',
           builder: (_, _) => Consumer(
             builder: (_, ref, _) =>
                 Text(ref.watch(activeUsernameProvider) ?? 'missing-username'),

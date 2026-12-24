@@ -73,5 +73,19 @@ class GlobalExceptionHandlerTraceIdTest {
         assertThat(result.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(result.getHeaders().getFirst("Retry-After")).isEqualTo("30");
         assertThat(result.getBody().code()).isEqualTo(ErrorCode.BROKER_UNAVAILABLE.getCode());
+        assertThat(result.getBody().message()).isEqualTo("暂时不可用");
+        assertThat(result.getBody().message()).doesNotContain("TASTYTRADE");
+    }
+
+    @Test
+    void businessErrorDoesNotExposeProviderDetails() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        var result = exceptionHandler.handleBusiness(
+                new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "Tastytrade 请求繁忙"),
+                response);
+
+        assertThat(result.getBody().message()).isEqualTo("请求繁忙，请稍后重试");
+        assertThat(result.getBody().message()).doesNotContain("Tastytrade");
     }
 }

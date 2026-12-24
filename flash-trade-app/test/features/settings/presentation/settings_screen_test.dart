@@ -47,9 +47,7 @@ void main() {
     expect(find.text('请再次输入新密码。'), findsOneWidget);
   });
 
-  testWidgets('profile shows account details and an editable username', (
-    tester,
-  ) async {
+  testWidgets('profile shows only the editable display name', (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(createApp());
@@ -57,10 +55,10 @@ void main() {
 
     expect(find.byType(TextFormField), findsOneWidget);
     expect(find.text('交易用户'), findsWidgets);
-    expect(find.text('用户名'), findsWidgets);
-    expect(find.text('trader-login-id'), findsOneWidget);
-    expect(find.text('账户 ID:'), findsOneWidget);
-    expect(find.text('交易账户'), findsOneWidget);
+    expect(find.text('用户名'), findsNothing);
+    expect(find.text('trader-login-id'), findsNothing);
+    expect(find.text('账户 ID:'), findsNothing);
+    expect(find.text('交易账户'), findsNothing);
     expect(find.text('当前会话'), findsOneWidget);
     expect(find.text('已登录'), findsOneWidget);
   });

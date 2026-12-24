@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -53,7 +54,7 @@ class PositionAggregatorServiceTest {
         account.setStatus("ACTIVE");
         when(brokerAccountService.findCurrentAccountForUser(7L))
                 .thenReturn(Optional.of(account));
-        when(marketDataService.getLastPrice(7L, 42L, "AAPL"))
+        lenient().when(marketDataService.getLastPrice(7L, 42L, "AAPL"))
                 .thenReturn(new BigDecimal("125"));
     }
 
@@ -160,6 +161,68 @@ class PositionAggregatorServiceTest {
 
         assertThat(views).singleElement().satisfies(view ->
                 assertThat(view.getTotalQuantity()).isEqualByComparingTo("200"));
+    }
+
+    @Test
+    void allocatesPlatformFeesBetweenRealizedAndUnrealizedPnlForPartialClose() {
+        LocalDate today = LocalDate.now(ZoneId.of("America/New_York"));
+        Trade opening = trade("10", today.atTime(10, 0), OrderSide.BUY);
+        opening.setPrice(new BigDecimal("100"));
+        opening.setPlatformFee(new BigDecimal("0.04000000"));
+        Trade closing = trade("4", today.atTime(11, 0), OrderSide.SELL);
+        closing.setPrice(new BigDecimal("110"));
+        closing.setPlatformFee(new BigDecimal("0.01600000"));
+        when(tradeRepository.findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtAsc(
+                7L, "account-1", "TASTYTRADE"))
+                .thenReturn(List.of(opening, closing));
+        when(marketDataService.getLastPrice(7L, 42L, "AAPL"))
+                .thenReturn(new BigDecimal("125"));
+
+        List<PositionView> views = service.aggregateByAccount(7L, "account-1");
+
+        assertThat(views).singleElement().satisfies(view -> {
+            assertThat(view.getRealizedPnl()).isEqualByComparingTo("39.9680");
+            assertThat(view.getUnrealizedPnl()).isEqualByComparingTo("149.9760");
+            assertThat(view.getTotalPnl()).isEqualByComparingTo("189.9440");
+        });
+    }
+
+    @Test
+    void deductsAllPlatformFeesWhenPositionIsFullyClosed() {
+        LocalDate today = LocalDate.now(ZoneId.of("America/New_York"));
+        Trade opening = trade("10000", today.atTime(10, 0), OrderSide.BUY);
+        opening.setPrice(new BigDecimal("100"));
+        opening.setPlatformFee(new BigDecimal("40.00000000"));
+        Trade closing = trade("10000", today.atTime(11, 0), OrderSide.SELL);
+        closing.setPrice(new BigDecimal("101"));
+        closing.setPlatformFee(new BigDecimal("40.00000000"));
+        when(tradeRepository.findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtAsc(
+                7L, "account-1", "TASTYTRADE"))
+                .thenReturn(List.of(opening, closing));
+
+        List<PositionView> views = service.aggregateByAccount(7L, "account-1");
+
+        assertThat(views).singleElement().satisfies(view -> {
+            assertThat(view.getRealizedPnl()).isEqualByComparingTo("9920.0000");
+            assertThat(view.getUnrealizedPnl()).isEqualByComparingTo("0.0000");
+        });
+    }
+
+    @Test
+    void deductsOpenPlatformFeesFromBrokerPositionSnapshots() {
+        LocalDate today = LocalDate.now(ZoneId.of("America/New_York"));
+        Trade opening = trade("10000", today.atTime(10, 0), OrderSide.BUY);
+        opening.setPlatformFee(new BigDecimal("40.00000000"));
+        when(tradeRepository.findByUserIdAndAccountIdAndBrokerNameOrderByTradedAtAsc(
+                7L, "account-1", "TASTYTRADE"))
+                .thenReturn(List.of(opening));
+        PositionResponse brokerPosition = position("10000", "100", "1000000", "10000");
+
+        List<PositionResponse> adjusted =
+                service.deductOpenPlatformFees(7L, "account-1", List.of(brokerPosition));
+
+        assertThat(adjusted).singleElement().satisfies(position ->
+                assertThat(position.getUnrealizedPnl()).isEqualByComparingTo("9960.0000"));
     }
 
     @Test
