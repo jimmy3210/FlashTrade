@@ -18,7 +18,7 @@ COPY src ./src
 RUN --mount=type=cache,id=flashtrade-maven,target=/root/.m2,sharing=locked mvn -e -B package -DskipTests
 
 # ---- ステージ 2: ランタイム ----
-FROM eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 
 # セキュリティ: 非 root ユーザーでアプリを実行
 RUN groupadd -r appgroup && useradd -r -g appgroup appuser
