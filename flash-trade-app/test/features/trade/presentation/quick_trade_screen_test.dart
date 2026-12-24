@@ -34,6 +34,7 @@ void main() {
                 ),
               ],
             ),
+            currentBrokerAccountIdProvider.overrideWith((ref) async => 42),
             watchlistProvider.overrideWith(
               (ref) async => const [
                 WatchlistItem(

@@ -14,6 +14,7 @@ import 'package:flash_trade_app/features/orders/providers/orders_provider.dart';
 import 'package:flash_trade_app/features/portfolio/data/portfolio_repository.dart';
 import 'package:flash_trade_app/features/portfolio/domain/models.dart';
 import 'package:flash_trade_app/features/portfolio/providers/portfolio_provider.dart';
+import 'package:flash_trade_app/features/trade/providers/trade_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -207,6 +208,7 @@ void main() {
           ),
           ordersRepositoryProvider.overrideWithValue(ordersRepository),
           portfolioRepositoryProvider.overrideWithValue(portfolioRepository),
+          currentBrokerAccountIdProvider.overrideWith((ref) async => 42),
         ],
       );
       addTearDown(container.dispose);
