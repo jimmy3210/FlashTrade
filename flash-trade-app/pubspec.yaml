@@ -29,7 +29,7 @@ dependencies:
   flutter_secure_storage: ^9.2.4
 
   # チャート
-  fl_chart: ^0.68.0
+  fl_chart: ^1.3.2
 
   # 日付フォーマット
   intl: 0.20.3
