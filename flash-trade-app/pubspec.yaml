@@ -39,7 +39,7 @@ dependencies:
   json_annotation: ^4.9.0
 
   # ウィンドウ管理
-  window_manager: ^0.5.1
+  window_manager: ^0.7.2
   web_socket_channel: ^3.0.3
   connectivity_plus: ^7.3.2
   file_saver: ^0.2.14
