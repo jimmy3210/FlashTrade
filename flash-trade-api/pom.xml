@@ -323,7 +323,7 @@
             <plugin>
                 <groupId>org.flywaydb</groupId>
                 <artifactId>flyway-maven-plugin</artifactId>
-                <version>10.5.0</version>
+                <version>13.15.0</version>
                 <configuration>
                     <url>jdbc:mysql://${env.DB_HOST}:${env.DB_PORT}/flash_trade_dev?useUnicode=true&amp;characterEncoding=UTF-8&amp;serverTimezone=Asia/Shanghai&amp;allowPublicKeyRetrieval=true&amp;useSSL=false</url>
                     <user>${env.DB_USERNAME}</user>
