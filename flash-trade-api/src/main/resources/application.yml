@@ -27,6 +27,20 @@ app:
     retry-base-delay-millis: ${TRADIER_RETRY_BASE_DELAY_MILLIS:1000}
     max-read-retries: ${TRADIER_MAX_READ_RETRIES:3}
     trading-enabled: ${TRADIER_TRADING_ENABLED:false}
+  etrade:
+    consumer-key: ${ETRADE_CONSUMER_KEY:}
+    consumer-secret: ${ETRADE_CONSUMER_SECRET:}
+    sandbox-consumer-key: ${ETRADE_SANDBOX_CONSUMER_KEY:}
+    sandbox-consumer-secret: ${ETRADE_SANDBOX_CONSUMER_SECRET:}
+    production-consumer-key: ${ETRADE_PRODUCTION_CONSUMER_KEY:}
+    production-consumer-secret: ${ETRADE_PRODUCTION_CONSUMER_SECRET:}
+    base-url: ${ETRADE_PRODUCTION_BASE_URL:https://api.etrade.com/v1}
+    sandbox-base-url: ${ETRADE_SANDBOX_BASE_URL:https://apisb.etrade.com/v1}
+    request-token-url: ${ETRADE_REQUEST_TOKEN_URL:https://api.etrade.com/oauth/request_token}
+    access-token-url: ${ETRADE_ACCESS_TOKEN_URL:https://api.etrade.com/oauth/access_token}
+    token-cache-key-prefix: etrade:oauth:token
+    connect-timeout-ms: ${ETRADE_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${ETRADE_READ_TIMEOUT_MS:15000}
   tastytrade:
     base-url: ${TASTYTRADE_PRODUCTION_BASE_URL:https://api.tastyworks.com}
     sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}

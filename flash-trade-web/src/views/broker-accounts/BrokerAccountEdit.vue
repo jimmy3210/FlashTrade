@@ -24,6 +24,31 @@
           />
         </el-form-item>
       </template>
+      <template v-if="isEtrade && form.apiEnvironment === 'SANDBOX'">
+        <el-alert
+          title="填写已通过 E*TRADE 官方授权获得的 Sandbox Access Token 和 Token Secret。留空表示保留已保存凭证。"
+          type="info"
+          show-icon
+          :closable="false"
+          class="environment-notice"
+        />
+        <el-form-item label="Access Token">
+          <el-input
+            v-model="form.etradeAccessToken"
+            type="password"
+            show-password
+            autocomplete="new-password"
+          />
+        </el-form-item>
+        <el-form-item label="Token Secret">
+          <el-input
+            v-model="form.etradeTokenSecret"
+            type="password"
+            show-password
+            autocomplete="new-password"
+          />
+        </el-form-item>
+      </template>
 
       <el-skeleton v-if="loading" :rows="7" animated />
       <el-alert
@@ -209,12 +234,15 @@ const form = ref({
   apiEnvironment: 'SANDBOX',
   tastytradeClientSecret: '',
   tastytradeRefreshToken: '',
-  tradierAccessToken: ''
+  tradierAccessToken: '',
+  etradeAccessToken: '',
+  etradeTokenSecret: ''
 })
 
 const isLive = computed(() => form.value.apiEnvironment === 'LIVE')
 const isTastytrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'TASTYTRADE')
 const isTradier = computed(() => form.value.brokerName.trim().toUpperCase() === 'TRADIER')
+const isEtrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'ETRADE')
 const requiresTastytradeCredentials = computed(() => isTastytrade.value
   && ['SANDBOX', 'LIVE'].includes(form.value.apiEnvironment))
 const selectedBrokerName = computed(() =>
@@ -258,7 +286,9 @@ const loadData = async () => {
       apiEnvironment: account.apiEnvironment || 'SANDBOX',
       tastytradeClientSecret: '',
       tastytradeRefreshToken: '',
-      tradierAccessToken: ''
+      tradierAccessToken: '',
+      etradeAccessToken: '',
+      etradeTokenSecret: ''
     }
     await loadDevAccounts()
   } catch (error) {
@@ -316,6 +346,13 @@ const save = async () => {
     return
   }
   const tradierAccessToken = form.value.tradierAccessToken.trim()
+  const etradeAccessToken = form.value.etradeAccessToken.trim()
+  const etradeTokenSecret = form.value.etradeTokenSecret.trim()
+  if (isEtrade.value
+      && (Boolean(etradeAccessToken) !== Boolean(etradeTokenSecret))) {
+    ElMessage.warning('请同时填写 E*TRADE Access Token 和 Token Secret')
+    return
+  }
 
   saving.value = true
   try {
@@ -330,13 +367,18 @@ const save = async () => {
             tastytradeRefreshToken: refreshToken
           }
         : {}),
-      ...(tradierAccessToken ? { tradierAccessToken } : {})
+      ...(tradierAccessToken ? { tradierAccessToken } : {}),
+      ...(etradeAccessToken && etradeTokenSecret
+        ? { etradeAccessToken, etradeTokenSecret }
+        : {})
     }
     await request.put(`/admin/broker-accounts/${id}`, {
       ...payload
     })
     form.value.tastytradeClientSecret = ''
     form.value.tastytradeRefreshToken = ''
+    form.value.etradeAccessToken = ''
+    form.value.etradeTokenSecret = ''
     ElMessage.success('券商账户已更新')
     await router.push({ name: 'BrokerAccountList' })
   } catch (error) {

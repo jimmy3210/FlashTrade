@@ -190,6 +190,31 @@
             />
           </el-form-item>
         </template>
+        <template v-if="isEtrade && form.apiEnvironment === 'SANDBOX'">
+          <el-alert
+            title="填写已通过 E*TRADE 官方授权获得的 Sandbox Access Token 和 Token Secret。凭证会由后端按账户和环境加密保存。"
+            type="info"
+            show-icon
+            :closable="false"
+            class="environment-notice"
+          />
+          <el-form-item label="Access Token" required>
+            <el-input
+              v-model="form.etradeAccessToken"
+              type="password"
+              show-password
+              autocomplete="new-password"
+            />
+          </el-form-item>
+          <el-form-item label="Token Secret" required>
+            <el-input
+              v-model="form.etradeTokenSecret"
+              type="password"
+              show-password
+              autocomplete="new-password"
+            />
+          </el-form-item>
+        </template>
         <el-form-item>
           <el-button @click="cancel">取消</el-button>
           <el-button
@@ -284,10 +309,13 @@ const form = ref({
   apiEnvironment: '',
   tastytradeClientSecret: '',
   tastytradeRefreshToken: '',
-  tradierAccessToken: ''
+  tradierAccessToken: '',
+  etradeAccessToken: '',
+  etradeTokenSecret: ''
 })
 const isTastytrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'TASTYTRADE')
 const isTradier = computed(() => form.value.brokerName.trim().toUpperCase() === 'TRADIER')
+const isEtrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'ETRADE')
 const requiresTastytradeCredentials = computed(() => isTastytrade.value
   && ['SANDBOX', 'LIVE'].includes(form.value.apiEnvironment))
 
@@ -355,7 +383,7 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
   brokerEnvironmentError.value = ''
   tastytradeEnvironments.value = []
   externalEnvironments.value = []
-  if (!isTastytrade.value && !isTradier.value) {
+  if (!isTastytrade.value && !isTradier.value && !isEtrade.value) {
     externalEnvironments.value = ['MOCK']
     if (resetEnvironment) form.value.apiEnvironment = 'MOCK'
     brokerEnvironmentLoading.value = false
@@ -364,7 +392,9 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
 
   brokerEnvironmentLoading.value = true
   try {
-    const brokerCode = isTradier.value ? 'TRADIER' : 'TASTYTRADE'
+    const brokerCode = isTradier.value
+      ? 'TRADIER'
+      : isEtrade.value ? 'ETRADE' : 'TASTYTRADE'
     const config = await request.get<BrokerRuntimeConfig>(`/admin/brokers/configs/${brokerCode}`)
     if (!Array.isArray(config?.availableAccountEnvironments)) {
       throw new Error('服务器未返回可用的券商账户环境')
@@ -400,6 +430,8 @@ watch(() => form.value.brokerName, (brokerCode, previousCode) => {
     form.value.tastytradeClientSecret = ''
     form.value.tastytradeRefreshToken = ''
     form.value.tradierAccessToken = ''
+    form.value.etradeAccessToken = ''
+    form.value.etradeTokenSecret = ''
     form.value.apiEnvironment = ''
   }
   void loadDevAccounts()
@@ -410,6 +442,8 @@ watch(() => form.value.apiEnvironment, (environment, previousEnvironment) => {
   if (environment !== previousEnvironment) {
     form.value.tastytradeClientSecret = ''
     form.value.tastytradeRefreshToken = ''
+    form.value.etradeAccessToken = ''
+    form.value.etradeTokenSecret = ''
   }
 })
 
@@ -427,7 +461,7 @@ const save = async () => {
     ElMessage.warning('请选择有效公司和券商，并填写账户号')
     return
   }
-  if ((isTastytrade.value || isTradier.value) && (brokerEnvironmentLoading.value
+  if ((isTastytrade.value || isTradier.value || isEtrade.value) && (brokerEnvironmentLoading.value
     || Boolean(brokerEnvironmentError.value)
     || !externalEnvironments.value.includes(form.value.apiEnvironment))) {
     ElMessage.warning(brokerEnvironmentError.value || '所选券商环境当前不可用')
@@ -447,6 +481,13 @@ const save = async () => {
       && ['SANDBOX', 'LIVE'].includes(form.value.apiEnvironment)
       && !form.value.tradierAccessToken.trim()) {
     ElMessage.warning('请填写 Tradier 对应环境的 Access Token')
+    return
+  }
+  if (isEtrade.value
+      && form.value.apiEnvironment === 'SANDBOX'
+      && (!form.value.etradeAccessToken.trim()
+        || !form.value.etradeTokenSecret.trim())) {
+    ElMessage.warning('请填写 E*TRADE Sandbox 对应的 Access Token 和 Token Secret')
     return
   }
 
@@ -476,6 +517,12 @@ const save = async () => {
         : {}),
       ...(isTradier.value
         ? { tradierAccessToken: form.value.tradierAccessToken.trim() }
+        : {}),
+      ...(isEtrade.value
+        ? {
+            etradeAccessToken: form.value.etradeAccessToken.trim(),
+            etradeTokenSecret: form.value.etradeTokenSecret.trim()
+          }
         : {})
     }
     await request.post('/admin/broker-accounts', {
@@ -483,6 +530,8 @@ const save = async () => {
     })
     form.value.tastytradeClientSecret = ''
     form.value.tastytradeRefreshToken = ''
+    form.value.etradeAccessToken = ''
+    form.value.etradeTokenSecret = ''
     ElMessage.success('券商账户已创建')
     await router.push({ name: 'BrokerAccountList' })
   } catch (error) {

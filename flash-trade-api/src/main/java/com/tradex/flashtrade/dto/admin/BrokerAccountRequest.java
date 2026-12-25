@@ -43,6 +43,14 @@ public class BrokerAccountRequest {
             accessMode = Schema.AccessMode.WRITE_ONLY)
     private String tradierAccessToken;
 
+    @Schema(description = "E*TRADE OAuth 1.0a Access Token；仅保存对应 Sandbox 环境",
+            accessMode = Schema.AccessMode.WRITE_ONLY)
+    private String etradeAccessToken;
+
+    @Schema(description = "E*TRADE OAuth 1.0a Token Secret；仅保存对应 Sandbox 环境",
+            accessMode = Schema.AccessMode.WRITE_ONLY)
+    private String etradeTokenSecret;
+
     public Long getCompanyId() { return companyId; }
     public void setCompanyId(Long companyId) { this.companyId = companyId; }
 
@@ -77,5 +85,15 @@ public class BrokerAccountRequest {
     public String getTradierAccessToken() { return tradierAccessToken; }
     public void setTradierAccessToken(String tradierAccessToken) {
         this.tradierAccessToken = tradierAccessToken;
+    }
+
+    public String getEtradeAccessToken() { return etradeAccessToken; }
+    public void setEtradeAccessToken(String etradeAccessToken) {
+        this.etradeAccessToken = etradeAccessToken;
+    }
+
+    public String getEtradeTokenSecret() { return etradeTokenSecret; }
+    public void setEtradeTokenSecret(String etradeTokenSecret) {
+        this.etradeTokenSecret = etradeTokenSecret;
     }
 }

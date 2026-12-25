@@ -456,6 +456,103 @@ class BrokerAccountServiceScopeTest {
     }
 
     @Test
+    void etradeSandboxAccountStoresAccessTokenAndTokenSecretEncrypted() {
+        BrokerAccountService service = new BrokerAccountService(
+                jdbc,
+                tenantScopeService,
+                null,
+                null,
+                null,
+                null,
+                credentialStore,
+                null);
+        BrokerAccountRequest request = new BrokerAccountRequest();
+        request.setBrokerName("ETRADE");
+        request.setAccountNo("etrade-account-key");
+        request.setCompanyId(42L);
+        request.setAccountType("CASH");
+        request.setStatus("ACTIVE");
+        request.setApiEnvironment("SANDBOX");
+        request.setEtradeAccessToken("sandbox-access-token");
+        request.setEtradeTokenSecret("sandbox-token-secret");
+        when(jdbc.queryForList(contains("FROM t_broker WHERE"),
+                eq("etrade"), eq("etrade")))
+                .thenReturn(List.of(Map.of("id", 8L)));
+        when(jdbc.queryForList(contains("FROM t_company WHERE id = ? AND is_active = 1"), eq(42L)))
+                .thenReturn(List.of(Map.of("id", 42L)));
+        when(jdbc.queryForObject(contains("WHERE broker_id = ? AND account_no = ?"),
+                eq(Integer.class), eq(8L), eq("etrade-account-key")))
+                .thenReturn(0);
+        when(jdbc.update(contains("INSERT INTO t_broker_account"), any(Object[].class)))
+                .thenReturn(1);
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(),
+                eq(8L), eq("etrade-account-key")))
+                .thenReturn(List.of(account(93L, 42L, "ACTIVE")));
+
+        service.createAccount(request);
+
+        verify(credentialStore).saveAccessToken(
+                93L,
+                "ETRADE",
+                "SANDBOX",
+                "ACCESS_TOKEN",
+                "sandbox-access-token",
+                "system");
+        verify(credentialStore).saveAccessToken(
+                93L,
+                "ETRADE",
+                "SANDBOX",
+                "TOKEN_SECRET",
+                "sandbox-token-secret",
+                "system");
+    }
+
+    @Test
+    void etradeSandboxAccountUpdatePreservesCredentialsWhenFieldsAreBlank() {
+        BrokerAccountService service = new BrokerAccountService(
+                jdbc,
+                tenantScopeService,
+                null,
+                null,
+                null,
+                null,
+                credentialStore,
+                null);
+        BrokerAccountDto existing = account(93L, 42L, "ACTIVE");
+        existing.setBrokerId(8L);
+        existing.setBrokerCode("ETRADE");
+        existing.setBrokerName("E*TRADE");
+        existing.setApiEnvironment("SANDBOX");
+        existing.setAccountNo("etrade-account-key");
+        BrokerAccountDto updated = account(93L, 42L, "ACTIVE");
+        updated.setBrokerId(8L);
+        updated.setBrokerCode("ETRADE");
+        updated.setBrokerName("E*TRADE");
+        updated.setApiEnvironment("SANDBOX");
+        updated.setAccountNo("etrade-account-key");
+        BrokerAccountRequest request = new BrokerAccountRequest();
+        request.setBrokerName("ETRADE");
+        request.setAccountNo("etrade-account-key");
+        request.setCompanyId(42L);
+        request.setAccountType("CASH");
+        request.setStatus("ACTIVE");
+        request.setApiEnvironment("SANDBOX");
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(93L)))
+                .thenReturn(List.of(existing), List.of(updated));
+        when(jdbc.queryForList(contains("FROM t_broker WHERE"),
+                eq("etrade"), eq("etrade")))
+                .thenReturn(List.of(Map.of("id", 8L)));
+        when(jdbc.update(contains("UPDATE t_broker_account SET account_type = ?"), any(Object[].class)))
+                .thenReturn(1);
+
+        service.updateAccount(93L, request);
+
+        verify(credentialStore, org.mockito.Mockito.never()).saveAccessToken(
+                any(), anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
     void accountUpdateRejectsChangingCompanyScope() {
         BrokerAccountService service = new BrokerAccountService(jdbc, tenantScopeService);
         BrokerAccountDto existing = account(91L, 42L, "ACTIVE");

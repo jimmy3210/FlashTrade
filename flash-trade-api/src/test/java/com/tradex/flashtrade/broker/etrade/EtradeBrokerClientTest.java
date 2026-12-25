@@ -23,6 +23,7 @@ import com.tradex.flashtrade.broker.etrade.config.EtradeProperties;
 import com.tradex.flashtrade.broker.etrade.dto.EtradePortfolioResponse;
 import com.tradex.flashtrade.broker.etrade.dto.EtradeTransactionResponse;
 import com.tradex.flashtrade.config.BrokerMode;
+import com.tradex.flashtrade.service.BrokerAccountService;
 import com.tradex.flashtrade.service.BrokerConfigService;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,6 +41,8 @@ class EtradeBrokerClientTest {
 
     @Mock
     private BrokerConfigService brokerConfigService;
+    @Mock
+    private BrokerAccountService brokerAccountService;
     @Mock
     private FlashTradeMockClient flashTradeMockClient;
 
@@ -94,14 +97,14 @@ class EtradeBrokerClientTest {
                 .brokerName("ETRADE")
                 .build();
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
-        when(etradeRestClient.getPortfolio(anyString()))
+        when(etradeRestClient.getPortfolio(anyString(), any(BrokerMode.class)))
                 .thenReturn(new EtradePortfolioResponse());
         when(etradeMapper.toPortfolio(any(EtradePortfolioResponse.class))).thenReturn(expected);
 
         BrokerPortfolio result = client.getPortfolio("account-001");
 
         assertThat(result.getBrokerName()).isEqualTo("ETRADE");
-        verify(etradeRestClient).getPortfolio("account-001");
+        verify(etradeRestClient).getPortfolio("account-001", BrokerMode.SANDBOX);
         verify(etradeMapper).toPortfolio(any(EtradePortfolioResponse.class));
     }
 
@@ -109,7 +112,7 @@ class EtradeBrokerClientTest {
     @DisplayName("Real 模式: getTrades 会调用 RestClient 和 Mapper")
     void getTrades_realMode_callsRestClientAndMapper() {
         when(brokerConfigService.getEffectiveMode(anyString())).thenReturn(BrokerMode.SANDBOX);
-        when(etradeRestClient.getTransactions(anyString()))
+        when(etradeRestClient.getTransactions(anyString(), any(BrokerMode.class)))
                 .thenReturn(new EtradeTransactionResponse());
         when(etradeMapper.toTrades(any(EtradeTransactionResponse.class)))
                 .thenReturn(List.of());
@@ -117,7 +120,29 @@ class EtradeBrokerClientTest {
         List<BrokerTrade> result = client.getTrades("account-001");
 
         assertThat(result).isEmpty();
-        verify(etradeRestClient).getTransactions("account-001");
+        verify(etradeRestClient).getTransactions("account-001", BrokerMode.SANDBOX);
         verify(etradeMapper).toTrades(any(EtradeTransactionResponse.class));
+    }
+
+    @Test
+    @DisplayName("账户环境: 使用账户记录中的 E*TRADE Sandbox 环境")
+    void accountEnvironment_usesAccountModeForRestClient() {
+        client = new EtradeBrokerClient(
+                etradeProps, etradeRestClient, etradeMapper,
+                brokerConfigService, brokerAccountService, flashTradeMockClient);
+        when(brokerAccountService.getEtradeModeForAccount("account-001"))
+                .thenReturn(BrokerMode.SANDBOX);
+        when(etradeRestClient.getPortfolio("account-001", BrokerMode.SANDBOX))
+                .thenReturn(new EtradePortfolioResponse());
+        when(etradeMapper.toPortfolio(any(EtradePortfolioResponse.class)))
+                .thenReturn(BrokerPortfolio.builder()
+                        .accountId("account-001")
+                        .brokerName("ETRADE")
+                        .build());
+
+        client.getPortfolio("account-001");
+
+        verify(brokerConfigService).requireAccountMode("ETRADE", BrokerMode.SANDBOX);
+        verify(etradeRestClient).getPortfolio("account-001", BrokerMode.SANDBOX);
     }
 }
