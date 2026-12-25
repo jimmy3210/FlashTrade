@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
+import com.tradex.flashtrade.broker.tradier.config.TradierProperties;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
@@ -47,6 +48,37 @@ class BrokerConfigServiceTest {
                 .getAvailableAccountEnvironments().contains("SANDBOX"));
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.requireAccountMode("TASTYTRADE", BrokerMode.SANDBOX));
+        assertEquals(ErrorCode.BROKER_UNAVAILABLE, exception.getErrorCode());
+    }
+
+    @Test
+    void tradierAccountEnvironmentsDoNotRequireGlobalAccessTokens() {
+        TradierProperties properties = new TradierProperties();
+        BrokerConfigService service = new BrokerConfigService(
+                new TastytradeProperties(), properties);
+
+        assertEquals(java.util.List.of("MOCK", "SANDBOX", "LIVE"),
+                service.getBrokerConfig("TRADIER").getAvailableAccountEnvironments());
+        service.requireAccountMode("TRADIER", BrokerMode.MOCK);
+        service.requireAccountMode("TRADIER", BrokerMode.SANDBOX);
+        service.requireAccountMode("TRADIER", BrokerMode.PRODUCTION);
+    }
+
+    @Test
+    void tradierSandboxAndProductionRequireCanonicalHosts() {
+        TradierProperties properties = new TradierProperties();
+        BrokerConfigService service = new BrokerConfigService(
+                new TastytradeProperties(), properties);
+
+        service.requireAccountMode("TRADIER", BrokerMode.MOCK);
+        service.requireAccountMode("TRADIER", BrokerMode.SANDBOX);
+        service.requireAccountMode("TRADIER", BrokerMode.PRODUCTION);
+
+        properties.setSandboxBaseUrl("https://attacker.example/v1");
+        assertFalse(service.getBrokerConfig("TRADIER")
+                .getAvailableAccountEnvironments().contains("SANDBOX"));
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.requireAccountMode("TRADIER", BrokerMode.SANDBOX));
         assertEquals(ErrorCode.BROKER_UNAVAILABLE, exception.getErrorCode());
     }
 

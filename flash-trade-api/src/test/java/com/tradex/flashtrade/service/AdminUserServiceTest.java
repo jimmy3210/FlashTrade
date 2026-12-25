@@ -4,6 +4,7 @@ import com.tradex.flashtrade.dto.admin.UserAdminDto;
 import com.tradex.flashtrade.dto.admin.UserCreateRequest;
 import com.tradex.flashtrade.audit.AuditLogger;
 import com.tradex.flashtrade.exception.BusinessException;
+import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.security.TenantScopeService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -85,7 +86,7 @@ class AdminUserServiceTest {
         request.setUserId("operator");
         request.setUsername("operator-updated");
         request.setCompanyId(7L);
-        request.setPlatformFeePerShare(new BigDecimal("0.0025"));
+        request.setPlatformFeePer10000Shares(new BigDecimal("25"));
 
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(
@@ -99,7 +100,7 @@ class AdminUserServiceTest {
         verify(jdbc).update(contains("UPDATE users SET user_name"), arguments.capture());
         assertThat(arguments.getValue()).containsExactly(
                 "operator-updated", 7L, "ROLE_ADMIN", true,
-                new BigDecimal("0.0025"), 12L);
+                250000L, 12L);
         verify(jdbc, never()).queryForList(contains("FROM t_broker"), any(Object[].class));
         verify(passwordEncoder, never()).encode(anyString());
         verify(auditLogger).logOperation(
@@ -125,7 +126,7 @@ class AdminUserServiceTest {
                 eq(12L),
                 eq("operator"),
                 isNull(),
-                eq(new BigDecimal("0.0025")),
+                eq(new BigDecimal("25")),
                 eq("更新用户专属平台手续费"),
                 isNull(),
                 eq("/users/12"),
@@ -183,7 +184,7 @@ class AdminUserServiceTest {
         existing.setRole("ROLE_TRADER");
         existing.setDeleteFlag(0);
         existing.setCompanyId(7L);
-        existing.setPlatformFeePerShare(new BigDecimal("0.001"));
+        existing.setPlatformFeePer10000Shares(new BigDecimal("10.0000"));
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(12L)))
                 .thenReturn(List.of(existing));
         UserCreateRequest request = new UserCreateRequest();
@@ -196,10 +197,38 @@ class AdminUserServiceTest {
         ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(contains("UPDATE users SET user_name"), arguments.capture());
         assertThat(arguments.getValue()).containsExactly(
-                "operator-updated", 7L, "ROLE_TRADER", true, new BigDecimal("0.001"), 12L);
+                "operator-updated", 7L, "ROLE_TRADER", true, 100000L, 12L);
         verify(auditLogger, never()).logOperation(
                 any(), any(), eq("UPDATE_USER_PLATFORM_FEE"), any(), any(), any(),
                 any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void explicitNullFeeClearsTheUserOverride() {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(7L))).thenReturn(1);
+        UserAdminDto existing = new UserAdminDto();
+        existing.setUserId(12L);
+        existing.setLoginId("operator");
+        existing.setUsername("operator");
+        existing.setRole("ROLE_TRADER");
+        existing.setDeleteFlag(0);
+        existing.setCompanyId(7L);
+        existing.setPlatformFeePer10000Shares(new BigDecimal("10.0000"));
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(12L)))
+                .thenReturn(List.of(existing));
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUserId("operator");
+        request.setUsername("operator");
+        request.setCompanyId(7L);
+        request.setPlatformFeePer10000Shares(null);
+
+        service.updateUser(12L, request);
+
+        ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).update(contains("UPDATE users SET user_name"), arguments.capture());
+        assertThat(arguments.getValue()[4]).isNull();
     }
 
     @Test
@@ -285,10 +314,13 @@ class AdminUserServiceTest {
     @Test
     void adminPasswordResetInvalidatesExistingTraderSessions() {
         AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
-        when(jdbc.queryForObject(
-                contains("SELECT COUNT(1) FROM users WHERE id = ?"),
-                eq(Integer.class),
-                eq(12L))).thenReturn(1);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        UserAdminDto target = new UserAdminDto();
+        target.setUserId(12L);
+        target.setLoginId("trader-login");
+        target.setUsername("Trader Name");
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(12L)))
+                .thenReturn(List.of(target));
         when(passwordEncoder.encode("new-password")).thenReturn("hashed-password");
 
         service.changePassword(12L, "new-password");
@@ -297,6 +329,78 @@ class AdminUserServiceTest {
                 contains("auth_version = auth_version + 1"),
                 eq("hashed-password"),
                 eq(12L));
+    }
+
+    @Test
+    void adminPasswordResetRejectsPasswordContainingTargetIdentity() {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        UserAdminDto target = new UserAdminDto();
+        target.setUserId(12L);
+        target.setLoginId("trader-login");
+        target.setUsername("Trader Name");
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(12L)))
+                .thenReturn(List.of(target));
+
+        assertThatThrownBy(() ->
+                service.changePassword(12L, "Strong-TRADER-LOGIN-91!"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getErrorCode())
+                        .isEqualTo(ErrorCode.PASSWORD_CONTAINS_IDENTITY));
+
+        verify(passwordEncoder, never()).encode(anyString());
+        verify(jdbc, never()).update(contains("auth_version = auth_version + 1"),
+                anyString(), anyLong());
+    }
+
+    @Test
+    void createUserRejectsPasswordContainingLoginId() {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(7L))).thenReturn(1);
+        when(jdbc.queryForObject(
+                contains("FROM users WHERE user_id"), eq(Integer.class), eq("new-user"))).thenReturn(0);
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUserId("new-user");
+        request.setUsername("Friendly Trader");
+        request.setPassword("Strong-New-User-Password1!");
+        request.setCompanyId(7L);
+
+        assertThatThrownBy(() -> service.createUser(request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getErrorCode())
+                        .isEqualTo(ErrorCode.PASSWORD_CONTAINS_IDENTITY));
+
+        verify(passwordEncoder, never()).encode(anyString());
+        verify(jdbc, never()).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+    }
+
+    @Test
+    void updateUserRejectsPasswordContainingUsername() {
+        AdminUserService service = new AdminUserService(jdbc, passwordEncoder, tenantScopeService, auditLogger);
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.queryForObject(contains("FROM t_company"), eq(Integer.class), eq(7L))).thenReturn(1);
+        UserAdminDto existing = new UserAdminDto();
+        existing.setUserId(12L);
+        existing.setLoginId("trader-login");
+        existing.setUsername("Trader Name");
+        existing.setRole("ROLE_TRADER");
+        existing.setDeleteFlag(0);
+        existing.setCompanyId(7L);
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<UserAdminDto>>any(), eq(12L)))
+                .thenReturn(List.of(existing));
+        UserCreateRequest request = new UserCreateRequest();
+        request.setUserId("trader-login");
+        request.setUsername("Friendly Trader");
+        request.setPassword("Strong-Friendly Trader-91!");
+        request.setCompanyId(7L);
+
+        assertThatThrownBy(() -> service.updateUser(12L, request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getErrorCode())
+                        .isEqualTo(ErrorCode.PASSWORD_CONTAINS_IDENTITY));
+
+        verify(passwordEncoder, never()).encode(anyString());
+        verify(jdbc, never()).update(contains("UPDATE users SET user_name"), any(Object[].class));
     }
 
     @Test

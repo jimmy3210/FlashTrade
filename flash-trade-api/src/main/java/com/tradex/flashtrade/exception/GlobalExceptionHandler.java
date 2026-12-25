@@ -48,6 +48,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BrokerApiException.class)
     public ResponseEntity<ApiResponse<ApiResponse.ErrorData>> handleBrokerApi(
             BrokerApiException ex, HttpServletResponse response) {
+        if (ex.getStatusCode() == 429) {
+            return ResponseEntity
+                    .status(ErrorCode.TOO_MANY_REQUESTS.getHttpStatus())
+                    .header("Retry-After", "30")
+                    .body(ApiResponse.error(
+                            ErrorCode.TOO_MANY_REQUESTS.getCode(),
+                            "请求繁忙，请稍后重试",
+                            currentTraceId(response)));
+        }
         if (ex.getStatusCode() == HttpStatus.UNPROCESSABLE_ENTITY.value()) {
             return ResponseEntity
                     .status(ErrorCode.BROKER_REJECTED.getHttpStatus())

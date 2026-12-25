@@ -6,6 +6,7 @@ import com.tradex.flashtrade.broker.dto.BrokerResponseDetails;
 import com.tradex.flashtrade.broker.dto.BrokerPortfolio;
 import com.tradex.flashtrade.broker.dto.BrokerWatchlistItem;
 import com.tradex.flashtrade.broker.dto.BrokerWatchlist;
+import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeBalances;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeWatchlist;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeWatchlistResponse;
 import com.tradex.flashtrade.broker.tastytrade.dto.TastytradeCurrentEquitiesSession;
@@ -79,6 +80,24 @@ class TastytradeBrokerClientTest {
                 marketHours);
         lenient().when(accountService.getTastytradeModeForAccount(anyString())).thenReturn(BrokerMode.MOCK);
         lenient().when(properties.isOrderDryRunEnabled()).thenReturn(true);
+    }
+
+    @Test
+    void mapsTastytradeCashBalanceAndEquityBuyingPowerToAccountSummary() {
+        when(accountService.getTastytradeModeForAccount("account-1"))
+                .thenReturn(BrokerMode.SANDBOX);
+        TastytradeBalances balances = new TastytradeBalances();
+        balances.setCashBalance(new BigDecimal("7218.997"));
+        balances.setEquityBuyingPower(new BigDecimal("45657.048"));
+        balances.setNetLiquidatingValue(new BigDecimal("32520.734"));
+        when(restClient.getBalances("account-1", BrokerMode.SANDBOX))
+                .thenReturn(balances);
+
+        var summary = client.getAccountSummary("account-1");
+
+        assertThat(summary.getCashBalance()).isEqualByComparingTo("7218.997");
+        assertThat(summary.getBuyingPower()).isEqualByComparingTo("45657.048");
+        assertThat(summary.getNetLiquidatingValue()).isEqualByComparingTo("32520.734");
     }
 
     @Test

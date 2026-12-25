@@ -10,9 +10,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.tradex.flashtrade.dto.broker.BrokerConfigResponse;
+import com.tradex.flashtrade.dto.broker.BrokerMasterUrlRequest;
 import com.tradex.flashtrade.dto.common.ApiResponse;
 import com.tradex.flashtrade.service.BrokerConfigService;
 import com.tradex.flashtrade.service.PositionAggregatorService;
@@ -110,6 +113,16 @@ public class AdminController {
     public ResponseEntity<ApiResponse<BrokerConfigResponse>> getBrokerConfig(
             @PathVariable String brokerName) {
         return ResponseEntity.ok(ApiResponse.success(brokerConfigService.getBrokerConfig(brokerName)));
+    }
+
+    @PutMapping("/brokers/configs/{brokerName}/urls")
+    @Operation(summary = "更新券商 Master URL", description = "由超级管理员维护官方 Mock/Sandbox/Production 基础 URL")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<ApiResponse<BrokerConfigResponse>> updateBrokerMasterUrls(
+            @PathVariable String brokerName,
+            @RequestBody BrokerMasterUrlRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                brokerConfigService.updateMasterUrls(brokerName, request)));
     }
 
 }

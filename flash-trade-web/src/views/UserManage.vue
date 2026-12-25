@@ -98,7 +98,7 @@ const toggle = async (u: any) => {
 const changePwd = async (u: any) => {
   const pwd = prompt(`请输入 ${u.userId} 的新密码`);
   if (!pwd) return;
-  const policyError = validatePasswordPolicy(pwd);
+  const policyError = validatePasswordPolicy(pwd, [u.username, u.loginId]);
   if (policyError) {
     alert(policyError);
     return;

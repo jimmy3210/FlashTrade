@@ -5,6 +5,7 @@ import com.tradex.flashtrade.entity.Role;
 import com.tradex.flashtrade.entity.AdminUser;
 import com.tradex.flashtrade.repository.OperationLogRepository;
 import com.tradex.flashtrade.repository.AdminUserRepository;
+import com.tradex.flashtrade.security.PasswordPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +61,10 @@ public class SuperAdminBootstrapRunner implements ApplicationRunner {
         if (password.length() < 16) {
             throw new IllegalStateException(
                     "Super-admin bootstrap password must be at least 16 characters");
+        }
+        if (PasswordPolicy.containsIdentity(password, normalizedUsername)) {
+            throw new IllegalStateException(
+                    "Super-admin bootstrap password must not contain the username");
         }
 
         AdminUser user = adminUserRepository.findByUsername(normalizedUsername).orElse(null);

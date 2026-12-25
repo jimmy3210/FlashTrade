@@ -33,6 +33,8 @@ import com.tradex.flashtrade.dto.trade.CloseAllPositionsExecuteRequest;
 import com.tradex.flashtrade.dto.trade.CloseAllPositionsExecutionResponse;
 import com.tradex.flashtrade.dto.trade.CloseAllPositionsPreviewRequest;
 import com.tradex.flashtrade.dto.trade.CloseAllPositionsPreviewResponse;
+import com.tradex.flashtrade.dto.trade.CloseAllConflictCancellationRequest;
+import com.tradex.flashtrade.dto.trade.CloseAllConflictCancellationResponse;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.service.BrokerAccountService;
@@ -69,7 +71,7 @@ public class TradeController {
 
     @PostMapping("/positions/close-all/preview")
     @Operation(summary = "预览全部持仓平仓计划",
-            description = "实时读取当前账户持仓，并逐笔执行券商预览；不会提交订单。")
+            description = "实时读取当前账户持仓及订单；无同标的冲突时逐笔执行券商预览，不会提交交易订单。")
     public ResponseEntity<ApiResponse<CloseAllPositionsPreviewResponse>> previewCloseAllPositions(
             @AuthenticationPrincipal UserDetails userDetails,
             @RequestParam(required = false) Long accountId,
@@ -77,6 +79,22 @@ public class TradeController {
         return ResponseEntity.ok(ApiResponse.success(
                 tradeExecutionService.previewCloseAllPositions(
                         userDetails.getUsername(), accountId, request.clientOperationId())));
+    }
+
+    @PostMapping("/positions/close-all/cancel-conflicts")
+    @Operation(summary = "撤销一键平仓的同标的冲突订单",
+            description = "仅处理预览指纹对应、当前用户账户内已持久化的同标的订单；撤单后直接核验一次终态，未确认时停止且不重试。")
+    public ResponseEntity<ApiResponse<CloseAllConflictCancellationResponse>> cancelCloseAllConflicts(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @RequestParam(required = false) Long accountId,
+            @Valid @RequestBody CloseAllConflictCancellationRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                tradeExecutionService.cancelCloseAllConflicts(
+                        userDetails.getUsername(),
+                        accountId,
+                        request.clientOperationId(),
+                        request.snapshotFingerprint(),
+                        request.conflictFingerprint())));
     }
 
     @PostMapping("/positions/close-all")

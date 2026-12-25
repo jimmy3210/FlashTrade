@@ -15,7 +15,7 @@
 - HTTP 和 WebSocket JSON 请求/响应字段均使用 `snake_case`；自有 Web/Flutter 客户端在网络边界转换字段。URL 查询参数不属于 JSON，保持各端点既有名称。
 - 交易用户使用 `users.user_id` 作为不可变、唯一的登录 ID；`users.user_name` 是可修改的表示名。交易用户登录请求字段为 `user_id`，不再使用 `user_name` 登录。管理端用户 DTO 中的数字 `user_id` 仍是数据库主键，登录标识另以 `login_id` 返回。
 - 交易用户资料：`GET /api/v1/auth/profile`；更新表示名：`PATCH /api/v1/auth/profile`，请求体为 `{"user_name":"新表示名"}`。修改密码：`POST /api/v1/auth/change-password`，验证当前密码后轮换令牌。
-- 管理员通知计划：`GET/POST /api/v1/admin/notifications` 查询和创建；`PUT /api/v1/admin/notifications/{id}` 修改仍启用的计划；`PATCH /api/v1/admin/notifications/{id}/deactivate` 手动停用；`DELETE /api/v1/admin/notifications/{id}` 软删除计划并停止后续调度。删除后计划从管理列表隐藏，已送达用户收件箱的通知保留。支持 `ALL`、`COMPANY`、`USER` 对象，以及 `ONCE`、`DAILY`、`WEEKLY`、`MONTHLY` 频率；重复计划设置结束时间时，结束时间必须晚于第二次计划发送时间，否则请求被拒绝。全体广播仅限平台超级管理员，公司管理员只能操作当前公司 Scope 内对象。
+- 管理员通知计划：`GET/POST /api/v1/admin/notifications` 查询和创建；`PUT /api/v1/admin/notifications/{id}` 修改仍启用的计划；`PATCH /api/v1/admin/notifications/{id}/deactivate` 手动停用；`DELETE /api/v1/admin/notifications/{id}` 软删除计划并停止后续调度。删除后计划从管理列表隐藏，已送达用户收件箱的通知保留。支持 `ALL`、`COMPANY`、`USER` 对象，以及 `ONCE`、`DAILY`、`WEEKLY`、`MONTHLY` 频率；重复计划设置结束时间时，结束时间必须晚于第二次计划发送时间，否则请求被拒绝。全体广播仅限平台超级管理员，公司管理员只能操作当前公司 Scope 内对象。仅平台超级管理员可通过 `GET/PUT /api/v1/admin/notifications/broker-incident-settings` 管理自动故障/恢复客户端通知；设置默认关闭，启用时须选择至少一家有效公司。关闭只抑制自动客户端通知，不影响故障事件或手动通知计划。
 - 数据库日志保留策略：仅 `SUPER_ADMIN` 可管理 `OPERATION`、`LOGIN`、`API_CALL`、`SYSTEM_EVENT`。策略通过 `GET /api/v1/admin/log-retention-policies` 查询、`PUT /api/v1/admin/log-retention-policies/{log_type}` 更新，包含保留天数和分类有效开关；全局归档期限及执行窗口通过 `GET/PUT /api/v1/admin/log-retention-policies/schedule` 管理。V045 将已有策略设为有效但保留原天数，为缺失策略插入 365/180/90/180 天默认值；开发环境的 `R__09_seed_log_retention_policy.sql` 仅负责 seed/upsert 策略值，不代替 V045 schema 迁移。启用类别会在全局时区/窗口内分批归档，默认时区为纽约、窗口为 02:00–03:45。归档保留默认 360 天且须为 30 天倍数，到期后永久删除；未解决系统事件留在活动表。归档与活动表位于同一 MySQL，当前审计查询 API 不查询归档表。该策略只管数据库审计日志，不管服务器/Logback/容器日志文件；后者须单独配置轮转与保留。
 - 公司业务数据保留期限：`GET/PUT /api/v1/admin/companies/{companyId}/data-retention` 由公司管理员仅管理本公司，超级管理员可管理任意公司；服务端校验公司 Scope 并记录配置变更审计。V046 为现有和新公司设定 90 天默认值，只允许 90/120/180 天，保存后立即生效。清理任务在全局配置的执行窗口内按公司分批直接永久删除超期业务历史，不进入日志归档；该窗口默认纽约时间 02:00–03:45。活动/结果未知订单、未平仓或待核对持仓以及未完成对账关联的数据受保护。最新余额、市场状态和持仓读模型快照不删除；每日盈亏历史快照则至少保留到覆盖业绩 API 当前允许的自然月查询区间（当前月及之前两个月），因此在区间边界可能长于配置天数。
 - 交易用户收件箱：`GET /api/v1/notifications?limit=100`、`POST /api/v1/notifications/{id}/read`、`POST /api/v1/notifications/read-all`。后端按认证用户隔离数据，只返回最近 7 天；过期通知由定时任务清理。
@@ -254,7 +254,7 @@ Content-Type: application/json
 }
 ```
 
-预览会逐笔请求券商订单预览，不提交订单。响应包含账户当前所有非零持仓对应的市价 `DAY` 平仓计划及持仓指纹：
+预览会读取账户当前持仓及订单，不提交交易委托。若没有同标的未完成订单，服务端逐笔请求券商订单预览，并返回市价 `DAY` 平仓计划、持仓指纹和冲突指纹：
 
 ```json
 {
@@ -262,6 +262,7 @@ Content-Type: application/json
   "data": {
     "clientOperationId": "a1b2c3d4e5f6478899aabbccddeeff00",
     "snapshotFingerprint": "<sha256>",
+    "conflictFingerprint": "<sha256>",
     "orders": [
       {
         "symbol": "AAPL",
@@ -271,12 +272,72 @@ Content-Type: application/json
         "orderType": "MARKET",
         "timeInForce": "DAY"
       }
+    ],
+    "conflicts": []
+  }
+}
+```
+
+若持仓标的有未完成订单，响应会返回这些冲突订单摘要和 `conflictFingerprint`，并将 `orders` 返回为空。冲突只按平仓计划中的标的识别；结果未知或无法与当前用户、账户内持久化订单关联的订单会标记为不可自动撤销。客户端不得提交平仓计划。
+
+```json
+{
+  "success": true,
+  "data": {
+    "clientOperationId": "a1b2c3d4e5f6478899aabbccddeeff00",
+    "snapshotFingerprint": "<sha256>",
+    "conflictFingerprint": "<sha256>",
+    "orders": [],
+    "conflicts": [
+      {
+        "symbol": "AAPL",
+        "side": "BUY",
+        "quantity": 2,
+        "status": "PENDING",
+        "cancellable": true
+      }
     ]
   }
 }
 ```
 
-客户端必须展示完整订单清单并取得用户明确确认后，才能调用执行接口。券商预览失败、存在其他未完成/结果未知的订单，或持仓数量不能安全表示为整数时，服务端拒绝生成计划。
+客户端须展示冲突订单并取得明确撤单确认；仅当所有冲突均可安全撤销时，才调用以下接口。请求不得携带客户端选择的订单 ID，服务端会重新读取并校验当前用户账户、持仓指纹和冲突指纹，只处理服务端识别出的同标的订单。
+
+#### 撤销同标的冲突订单
+
+```http
+POST /api/v1/trade/positions/close-all/cancel-conflicts
+Authorization: Bearer {token}
+Content-Type: application/json
+
+{
+  "clientOperationId": "a1b2c3d4e5f6478899aabbccddeeff00",
+  "snapshotFingerprint": "<sha256>",
+  "conflictFingerprint": "<sha256>"
+}
+```
+
+服务端串行请求撤单，并在每笔撤单后直接查询一次券商状态。只有全部订单均已确认进入终态，客户端才可重新调用预览接口；该预览会重新读取持仓并生成新的平仓计划，客户端必须再次展示并取得用户确认。撤单失败、订单仍未终结、结果未知或指纹变化时均停止，不继续提交平仓订单，也不得自动重试。未能关联到当前用户账户内持久化订单的券商原生订单不会通过外部订单 ID 直接撤销。
+
+成功确认所有冲突订单终态时，响应中的 `allTerminal` 为 `true`；否则为 `false`，`results` 会标记 `UNKNOWN` 或 `NOT_SUBMITTED`，客户端必须停止流程：
+
+```json
+{
+  "success": true,
+  "data": {
+    "clientOperationId": "a1b2c3d4e5f6478899aabbccddeeff00",
+    "allTerminal": true,
+    "results": [
+      {
+        "symbol": "AAPL",
+        "side": "BUY",
+        "quantity": 2,
+        "status": "CANCELLED"
+      }
+    ]
+  }
+}
+```
 
 #### 执行
 
@@ -291,7 +352,7 @@ Content-Type: application/json
 }
 ```
 
-执行前服务端重新读取持仓并比较指纹；持仓变化时拒绝执行，用户须重新预览和确认。订单按计划串行提交，并在首个拒绝或结果未知时停止后续提交。返回结果中的 `ACCEPTED` 仅代表券商受理，**不代表成交**；`UNKNOWN` 必须先核对券商订单，客户端不得自动重试。
+执行前服务端重新读取持仓、重新检查同标的订单并比较指纹；持仓变化或出现冲突订单时拒绝执行，用户须重新预览和确认。订单按计划串行提交，并在首个拒绝或结果未知时停止后续提交。返回结果中的 `ACCEPTED` 仅代表券商受理，**不代表成交**；`UNKNOWN` 必须先核对券商订单，客户端不得自动重试。
 
 #### 管理员代目标用户平仓
 
@@ -451,7 +512,9 @@ Content-Type: application/json
 
 **验证规则**:
 - ✅ companyId 必须与账户原所属公司一致；普通更新不得转移账户公司归属
+- ✅ brokerName 和 apiEnvironment 必须与账户创建成功时的值一致；账户路由永久固定，变更会返回 `INVALID_ARGUMENT`，需要其他券商或环境时应创建独立账户记录
 - ✅ 账户更新不创建或切换当前绑定；绑定只通过专用绑定接口完成
+- ✅ accountNo 为只读字段；凭证轮换仅限账户当前固定券商和环境
 - ✅ 并发创建冲突由券商账户号唯一约束兜底，返回 `INVALID_ARGUMENT`
 
 **响应** (200 OK): 同创建接口
@@ -733,6 +796,24 @@ Authorization: Bearer {token}
 ```
 
 `targetType` 为 `ALL`、`COMPANY` 或 `USER`；指定公司/用户时 `targetId` 为对应数据库主键。周期为 `ONCE`、`DAILY`、`WEEKLY` 或 `MONTHLY`。交易用户收件箱只可读取和标记本人通知；列表及未读数均限定最近 7 天。
+
+自动故障通知设置仅平台超级管理员可读写：
+
+```http
+GET /api/v1/admin/notifications/broker-incident-settings
+PUT /api/v1/admin/notifications/broker-incident-settings
+```
+
+更新请求示例：
+
+```json
+{
+  "enabled": true,
+  "company_ids": [42, 84]
+}
+```
+
+响应包含 `enabled` 和 `company_ids`。启用时至少选择一家有效公司；通知仅发送给所选公司中符合故障券商/环境和账户条件的交易用户。关闭设置不影响故障系统事件，也不影响手动通知计划。
 
 ---
 

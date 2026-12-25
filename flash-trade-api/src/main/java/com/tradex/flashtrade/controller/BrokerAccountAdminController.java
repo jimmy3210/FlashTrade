@@ -75,7 +75,8 @@ public class BrokerAccountAdminController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "更新券商账户", description = "更新账户信息和 API 环境；不修改公司归属或当前绑定")
+    @Operation(summary = "更新券商账户",
+            description = "更新账户类型、状态、开发者账号及当前环境凭证；券商和 API 环境创建后不可修改")
     public ResponseEntity<ApiResponse<BrokerAccountDto>> updateBrokerAccount(
             @PathVariable Long id,
             @Valid @RequestBody BrokerAccountRequest request) {

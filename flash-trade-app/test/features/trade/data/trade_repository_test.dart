@@ -112,6 +112,7 @@ void main() {
       final adapter = _JsonRecordingAdapter({
         'clientOperationId': 'a1b2c3d4e5f6478899aabbccddeeff00',
         'snapshotFingerprint': List.filled(64, 'a').join(),
+        'conflictFingerprint': List.filled(64, 'b').join(),
         'orders': [
           {
             'symbol': 'AAPL',
@@ -122,6 +123,7 @@ void main() {
             'timeInForce': 'DAY',
           },
         ],
+        'conflicts': [],
       });
       final dio = Dio(BaseOptions(baseUrl: 'https://test.example'));
       dio.httpClientAdapter = adapter;
@@ -140,6 +142,45 @@ void main() {
       });
       expect(preview.orders.single.symbol, 'AAPL');
       expect(preview.orders.single.quantity, 2);
+      expect(preview.conflictFingerprint, List.filled(64, 'b').join());
+    },
+  );
+
+  test(
+    'close-all conflict cancellation sends both preview fingerprints',
+    () async {
+      final adapter = _JsonRecordingAdapter({
+        'clientOperationId': 'a1b2c3d4e5f6478899aabbccddeeff00',
+        'allTerminal': true,
+        'results': [
+          {
+            'symbol': 'AAPL',
+            'side': 'BUY',
+            'quantity': 2,
+            'status': 'CANCELLED',
+          },
+        ],
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.example'));
+      dio.httpClientAdapter = adapter;
+
+      final result = await TradeRepository(dio).cancelCloseAllConflicts(
+        clientOperationId: 'a1b2c3d4e5f6478899aabbccddeeff00',
+        snapshotFingerprint: List.filled(64, 'a').join(),
+        conflictFingerprint: List.filled(64, 'b').join(),
+      );
+
+      expect(
+        adapter.requestOptions?.path,
+        ApiConstants.closeAllPositionsCancelConflicts,
+      );
+      expect(adapter.requestOptions?.data, {
+        'clientOperationId': 'a1b2c3d4e5f6478899aabbccddeeff00',
+        'snapshotFingerprint': List.filled(64, 'a').join(),
+        'conflictFingerprint': List.filled(64, 'b').join(),
+      });
+      expect(result.allTerminal, isTrue);
+      expect(result.results.single.status, 'CANCELLED');
     },
   );
 

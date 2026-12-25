@@ -3,6 +3,7 @@ package com.tradex.flashtrade.dto.admin;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 @Schema(description = "管理员用户列表 DTO")
 public class UserAdminDto {
@@ -34,11 +35,11 @@ public class UserAdminDto {
     @Schema(description = "启用状态，0=启用，1=停用")
     private Integer deleteFlag;
 
-    @Schema(description = "用户专属平台手续费，空值表示使用系统默认费率", example = "0.004")
-    private BigDecimal platformFeePerShare;
+    @Schema(description = "用户专属平台手续费（美元/10,000 股），空值表示使用系统默认费率", example = "40")
+    private BigDecimal platformFeePer10000Shares;
 
-    @Schema(description = "系统默认平台手续费", example = "0.004")
-    private BigDecimal defaultPlatformFeePerShare;
+    @Schema(description = "当前生效的系统默认平台手续费（美元/10,000 股）", example = "40")
+    private BigDecimal defaultPlatformFeePer10000Shares;
 
     public UserAdminDto() {}
 
@@ -69,13 +70,45 @@ public class UserAdminDto {
     public Integer getDeleteFlag() { return deleteFlag; }
     public void setDeleteFlag(Integer deleteFlag) { this.deleteFlag = deleteFlag; }
 
-    public BigDecimal getPlatformFeePerShare() { return platformFeePerShare; }
-    public void setPlatformFeePerShare(BigDecimal platformFeePerShare) {
-        this.platformFeePerShare = platformFeePerShare;
+    public BigDecimal getPlatformFeePer10000Shares() { return platformFeePer10000Shares; }
+    public void setPlatformFeePer10000Shares(BigDecimal platformFeePer10000Shares) {
+        this.platformFeePer10000Shares = platformFeePer10000Shares;
     }
 
-    public BigDecimal getDefaultPlatformFeePerShare() { return defaultPlatformFeePerShare; }
+    public BigDecimal getDefaultPlatformFeePer10000Shares() {
+        return defaultPlatformFeePer10000Shares;
+    }
+    public void setDefaultPlatformFeePer10000Shares(BigDecimal defaultPlatformFeePer10000Shares) {
+        this.defaultPlatformFeePer10000Shares = defaultPlatformFeePer10000Shares;
+    }
+
+    @Deprecated
+    @Schema(description = "旧版兼容字段：用户专属平台手续费（美元/股）", example = "0.004",
+            deprecated = true)
+    public BigDecimal getPlatformFeePerShare() {
+        return platformFeePer10000Shares == null
+                ? null
+                : platformFeePer10000Shares.movePointLeft(4).setScale(8);
+    }
+    @Deprecated
+    public void setPlatformFeePerShare(BigDecimal platformFeePerShare) {
+        this.platformFeePer10000Shares = platformFeePerShare == null
+                ? null
+                : platformFeePerShare.movePointRight(4).setScale(4, RoundingMode.UNNECESSARY);
+    }
+
+    @Deprecated
+    @Schema(description = "旧版兼容字段：系统默认平台手续费（美元/股）", example = "0.004",
+            deprecated = true)
+    public BigDecimal getDefaultPlatformFeePerShare() {
+        return defaultPlatformFeePer10000Shares == null
+                ? null
+                : defaultPlatformFeePer10000Shares.movePointLeft(4).setScale(8);
+    }
+    @Deprecated
     public void setDefaultPlatformFeePerShare(BigDecimal defaultPlatformFeePerShare) {
-        this.defaultPlatformFeePerShare = defaultPlatformFeePerShare;
+        this.defaultPlatformFeePer10000Shares = defaultPlatformFeePerShare == null
+                ? null
+                : defaultPlatformFeePerShare.movePointRight(4).setScale(4, RoundingMode.UNNECESSARY);
     }
 }

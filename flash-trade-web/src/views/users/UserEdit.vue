@@ -39,16 +39,12 @@
             :disabled="saving"
           />
         </el-form-item>
-        <el-form-item label="每股平台手续费（美元）" prop="platformFeePerShare">
+        <el-form-item label="每 10,000 股平台手续费（美元）" prop="platformFeePer10000Shares">
           <el-input
-            v-model="form.platformFeePerShare"
+            v-model="form.platformFeePer10000Shares"
             inputmode="decimal"
-            placeholder="留空使用系统默认费率"
             :disabled="saving"
           />
-          <div class="field-help">
-            系统默认：${{ formatFee(currentUser?.defaultPlatformFeePerShare) }}/股；设置为 0 表示免平台费。
-          </div>
         </el-form-item>
         <el-form-item label="券商账户绑定状态">
           <el-input :model-value="brokerBindingStatus" disabled />
@@ -149,14 +145,14 @@ interface UserAdmin {
   companyName: string | null
   role: string
   deleteFlag: number
-  platformFeePerShare: number | null
-  defaultPlatformFeePerShare: number
+  platformFeePer10000Shares: number | null
+  defaultPlatformFeePer10000Shares: number
 }
 
 interface UserForm {
   username: string
   companyId: number | null
-  platformFeePerShare: string
+  platformFeePer10000Shares: string
 }
 
 const router = useRouter()
@@ -174,7 +170,7 @@ const currentUser = ref<UserAdmin | null>(null)
 const form = reactive<UserForm>({
   username: '',
   companyId: null,
-  platformFeePerShare: ''
+  platformFeePer10000Shares: ''
 })
 const brokerBindingStatus = computed(() => {
   if (!currentUser.value?.accountUserId) return '未绑定'
@@ -191,16 +187,16 @@ let activeRequest = 0
 
 const rules: FormRules<UserForm> = {
   username: [{ required: true, whitespace: true, message: '请输入用户名', trigger: ['blur', 'change'] }],
-  platformFeePerShare: [{
+  platformFeePer10000Shares: [{
     validator: (_rule, value: string, callback) => {
       if (!value.trim()) {
         callback()
         return
       }
-      if (!/^\d+(\.\d{1,8})?$/.test(value.trim())
+      if (!/^\d+(\.\d{1,4})?$/.test(value.trim())
           || !Number.isFinite(Number(value))
-          || Number(value) > 9999.99999999) {
-        callback(new Error('请输入 0 到 9999.99999999 之间、最多 8 位小数的金额'))
+          || Number(value) > 99999999.9999) {
+        callback(new Error('请输入 0 到 99999999.9999 之间、最多 4 位小数的金额'))
       } else {
         callback()
       }
@@ -237,7 +233,7 @@ const roleLabel = computed(() => {
 
 const formatFee = (fee: number | null | undefined) => {
   if (fee == null || !Number.isFinite(fee)) return '—'
-  return fee.toFixed(8).replace(/0+$/, '').replace(/\.$/, '')
+  return fee.toFixed(4)
 }
 
 const errorMessage = (error: unknown, fallback: string) => {
@@ -283,9 +279,9 @@ const loadUser = async () => {
         || result.userId !== id
         || typeof result.loginId !== 'string'
         || typeof result.username !== 'string'
-        || !Number.isFinite(result.defaultPlatformFeePerShare)
-        || (result.platformFeePerShare != null
-          && !Number.isFinite(result.platformFeePerShare))
+        || !Number.isFinite(result.defaultPlatformFeePer10000Shares)
+        || (result.platformFeePer10000Shares != null
+          && !Number.isFinite(result.platformFeePer10000Shares))
         || (result.companyId != null
           && (!Number.isSafeInteger(result.companyId) || result.companyId <= 0))
         || (result.companyName != null && typeof result.companyName !== 'string')) {
@@ -295,9 +291,9 @@ const loadUser = async () => {
       currentUser.value = result
       form.username = result.username
       form.companyId = result.companyId ?? null
-      form.platformFeePerShare = result.platformFeePerShare == null
-        ? ''
-        : String(result.platformFeePerShare)
+      form.platformFeePer10000Shares = result.platformFeePer10000Shares == null
+        ? formatFee(result.defaultPlatformFeePer10000Shares)
+        : String(result.platformFeePer10000Shares)
       loaded.value = true
     }
   } catch (error: unknown) {
@@ -325,8 +321,8 @@ const save = async () => {
       userId: currentUser.value.loginId,
       username: form.username.trim(),
       companyId: form.companyId,
-      platformFeePerShare: form.platformFeePerShare.trim()
-        ? Number(form.platformFeePerShare)
+      platformFeePer10000Shares: form.platformFeePer10000Shares.trim()
+        ? Number(form.platformFeePer10000Shares)
         : null
     })
     ElMessage.success('用户信息已更新')

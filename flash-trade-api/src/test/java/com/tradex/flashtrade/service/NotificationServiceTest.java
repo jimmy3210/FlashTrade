@@ -1,8 +1,9 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.audit.AuditLogger;
-import com.tradex.flashtrade.dto.notification.NotificationCampaignResponse;
+import com.tradex.flashtrade.dto.notification.BrokerIncidentNotificationSettingsRequest;
 import com.tradex.flashtrade.dto.notification.NotificationCampaignRequest;
+import com.tradex.flashtrade.dto.notification.NotificationCampaignResponse;
 import com.tradex.flashtrade.dto.notification.NotificationScheduleType;
 import com.tradex.flashtrade.dto.notification.NotificationTargetType;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -23,6 +24,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -131,6 +134,183 @@ class NotificationServiceTest {
         service.purgeExpiredNotifications();
 
         verify(jdbc).update(contains("WHERE delivered_at < UTC_TIMESTAMP(6) - INTERVAL 7 DAY"));
+    }
+
+    @Test
+    void brokerOutageNoticeTargetsOnlyEligibleBoundUsersAndKeepsContentGeneric() {
+        when(jdbc.queryForList(contains("SELECT enabled"), eq(Integer.class)))
+                .thenReturn(List.of(1));
+        when(jdbc.queryForList(contains("SELECT company_id"), eq(Long.class)))
+                .thenReturn(List.of(42L));
+        when(jdbc.queryForObject(
+                contains("COUNT(DISTINCT u.id)"),
+                eq(Integer.class),
+                eq("TASTYTRADE"),
+                eq("TASTYTRADE"),
+                eq("LIVE")))
+                .thenReturn(1);
+        when(jdbc.queryForObject(
+                contains("SELECT COUNT(*)"),
+                eq(Integer.class),
+                eq("TASTYTRADE"),
+                eq("LIVE")))
+                .thenReturn(1);
+        when(jdbc.update(any(PreparedStatementCreator.class), any(KeyHolder.class)))
+                .thenAnswer(invocation -> {
+                    KeyHolder keyHolder = invocation.getArgument(1);
+                    keyHolder.getKeyList().add(Map.of("GENERATED_KEY", 123L));
+                    return 1;
+                });
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+
+        Long campaignId = service.notifyBrokerApiUnavailable("TASTYTRADE", "LIVE");
+
+        org.assertj.core.api.Assertions.assertThat(campaignId).isEqualTo(123L);
+        verify(jdbc).queryForObject(
+                argThat(sql -> sql.contains("u.enabled = 1")
+                        && sql.contains("u.role = 'ROLE_TRADER'")
+                        && sql.contains("ba.status = 'ACTIVE'")
+                        && sql.contains("ba.company_id = u.company_id")
+                        && sql.contains("target_company_scope.company_id = ba.company_id")
+                        && sql.contains("UPPER(ba.api_environment) = ?")),
+                eq(Integer.class),
+                eq("TASTYTRADE"),
+                eq("TASTYTRADE"),
+                eq("LIVE"));
+        verify(jdbc).update(
+                contains("INSERT INTO t_user_notification"),
+                eq(123L),
+                eq("服务暂时不可用"),
+                argThat((String content) -> content.contains("交易操作结果未确认")
+                        && !content.contains("TASTYTRADE")
+                        && !content.contains("LIVE")),
+                eq("TASTYTRADE"),
+                eq("LIVE"));
+    }
+
+    @Test
+    void automaticIncidentNotificationsAreDisabledWhenNoSettingExists() {
+        when(jdbc.queryForList(contains("SELECT enabled"), eq(Integer.class)))
+                .thenReturn(List.of());
+
+        var settings = service.getBrokerIncidentNotificationSettings();
+
+        org.assertj.core.api.Assertions.assertThat(settings.enabled()).isFalse();
+        org.assertj.core.api.Assertions.assertThat(settings.companyIds()).isEmpty();
+    }
+
+    @Test
+    void disabledAutomaticIncidentNotificationsDoNotCreateOutageCampaigns() {
+        when(jdbc.queryForList(contains("SELECT enabled"), eq(Integer.class)))
+                .thenReturn(List.of(0));
+
+        org.assertj.core.api.Assertions.assertThat(
+                service.notifyBrokerApiUnavailable("TASTYTRADE", "LIVE"))
+                .isNull();
+
+        verify(jdbc, never()).queryForObject(
+                contains("COUNT(DISTINCT u.id)"),
+                eq(Integer.class),
+                any(Object[].class));
+        verify(jdbc, never()).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+    }
+
+    @Test
+    void disabledAutomaticIncidentNotificationsSuppressRecoveryMessages() {
+        when(jdbc.queryForList(contains("SELECT enabled"), eq(Integer.class)))
+                .thenReturn(List.of(0));
+
+        service.notifyBrokerApiRecovered("TASTYTRADE", "LIVE", 123L);
+
+        verify(jdbc, never()).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+        verify(jdbc).update(
+                contains("DELETE FROM t_broker_api_incident_recipient"),
+                eq("TASTYTRADE"),
+                eq("LIVE"));
+    }
+
+    @Test
+    void companyAdminCannotUpdateGlobalIncidentNotificationSettings() {
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.of(42L));
+
+        assertThatThrownBy(() -> service.updateBrokerIncidentNotificationSettings(
+                new BrokerIncidentNotificationSettingsRequest(true, List.of(42L))))
+                .isInstanceOf(AccessDeniedException.class);
+
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void automaticIncidentNotificationsCannotBeEnabledWithoutTargetCompanies() {
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+
+        assertThatThrownBy(() -> service.updateBrokerIncidentNotificationSettings(
+                new BrokerIncidentNotificationSettingsRequest(true, List.of())))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("至少选择一家公司");
+
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void automaticIncidentNotificationsCannotTargetInactiveCompanies() {
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.queryForList(
+                contains("SELECT id FROM t_company"),
+                eq(Long.class),
+                eq(42L)))
+                .thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.updateBrokerIncidentNotificationSettings(
+                new BrokerIncidentNotificationSettingsRequest(true, List.of(42L))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不存在或已停用");
+
+        verify(jdbc, never()).update(contains("UPDATE t_broker_api_incident_notification_settings"),
+                any(Object[].class));
+    }
+
+    @Test
+    void superAdminCanEnableAutomaticIncidentNotificationsForSelectedCompanies() {
+        authenticateAsAdmin();
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.queryForList(
+                contains("SELECT id FROM t_company"),
+                eq(Long.class),
+                eq(42L)))
+                .thenReturn(List.of(42L));
+        when(jdbc.queryForList(contains("SELECT enabled"), eq(Integer.class)))
+                .thenReturn(List.of(0));
+        when(jdbc.queryForList(contains("SELECT company_id"), eq(Long.class)))
+                .thenReturn(List.of());
+
+        var settings = service.updateBrokerIncidentNotificationSettings(
+                new BrokerIncidentNotificationSettingsRequest(true, List.of(42L)));
+
+        org.assertj.core.api.Assertions.assertThat(settings.enabled()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(settings.companyIds()).containsExactly(42L);
+        verify(jdbc).update(
+                contains("UPDATE t_broker_api_incident_notification_settings"),
+                eq(true),
+                eq("admin"));
+        verify(jdbc).update(
+                contains("INSERT INTO t_broker_api_incident_notification_company"),
+                eq(42L));
+        verify(auditLogger).logOperation(
+                isNull(),
+                eq("admin"),
+                eq("UPDATE_BROKER_INCIDENT_NOTIFICATION_SETTINGS"),
+                eq("NOTIFICATION_SETTINGS"),
+                eq(1L),
+                eq("自动故障通知设置"),
+                org.mockito.ArgumentMatchers.any(),
+                eq(settings),
+                eq("更新自动故障通知设置"),
+                isNull(),
+                eq("/api/v1/admin/notifications/broker-incident-settings"),
+                eq("PUT"),
+                eq(200),
+                isNull());
     }
 
     @Test

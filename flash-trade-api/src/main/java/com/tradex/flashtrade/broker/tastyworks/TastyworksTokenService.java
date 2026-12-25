@@ -3,6 +3,7 @@ package com.tradex.flashtrade.broker.tastyworks;
 import com.tradex.flashtrade.broker.tastyworks.config.TastyworksProperties;
 import com.tradex.flashtrade.broker.tastyworks.dto.TastyworksSessionResponse;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerHttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -89,8 +90,12 @@ public class TastyworksTokenService {
 
         } catch (RestClientResponseException ex) {
             log.error("Tastyworks: 登录失败 status={}", ex.getStatusCode().value(), ex);
-            throw new BrokerApiException(BROKER_NAME, ex.getStatusCode().value(),
-                    "Tastyworks 登录失败: " + ex.getMessage());
+            int status = ex.getStatusCode().value();
+            if (status >= 500 && status < 600) {
+                throw new BrokerHttpResponseException(
+                        BROKER_NAME, status, "Tastyworks 登录失败: " + ex.getMessage());
+            }
+            throw new BrokerApiException(BROKER_NAME, status, "Tastyworks 登录失败: " + ex.getMessage());
         }
     }
 

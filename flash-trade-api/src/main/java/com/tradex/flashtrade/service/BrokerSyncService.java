@@ -850,7 +850,8 @@ public class BrokerSyncService {
             trade.setCommission(bt.getCommission() != null ? bt.getCommission() : BigDecimal.ZERO);
             if (newTrade) {
                 BigDecimal rate = platformFeePolicy.resolveRate(user);
-                trade.setPlatformFeeRatePerShare(rate);
+                trade.setPlatformFeeRatePer10000SharesUnits(
+                        platformFeePolicy.toStorageUnitsPerShare(rate));
                 trade.setPlatformFee(platformFeePolicy.calculateFee(bt.getQuantity(), rate));
             }
             trade.setBrokerName(mapping.getBrokerName());

@@ -48,6 +48,24 @@ class BrokerMockServiceTest {
     }
 
     @Test
+    void tradierStrategyUsesTradierOrderPrefixAndWatchlist() {
+        BrokerMockService service = new BrokerMockService(
+                List.of(new DefaultMockStrategy(), new TradierMockStrategy()),
+                new MockOrderRequestValidator(),
+                false);
+
+        var response = placeSuccessfulOrder(service,
+                "TRADIER",
+                "tradier-demo-001",
+                new MockOrderRequest("AAPL", "BUY", "LIMIT", 10, 195.30));
+
+        assertTrue(response.id().startsWith("tradier-ord-"));
+        assertThat(service.getWatchlist("TRADIER"))
+                .extracting(item -> item.symbol())
+                .containsExactly("AAPL", "SPY", "QQQ");
+    }
+
+    @Test
     void mockAccountsStartWithoutPreloadedOrdersPositionsOrTrades() {
         BrokerMockService service = new BrokerMockService(
                 List.of(
@@ -55,11 +73,12 @@ class BrokerMockServiceTest {
                         new EtradeMockStrategy(),
                         new SchwabMockStrategy(),
                         new TastytradeMockStrategy(),
+                        new TradierMockStrategy(),
                         new TastyworksMockStrategy()),
                 new MockOrderRequestValidator(),
                 false);
 
-        for (String broker : List.of("DEFAULT", "ETRADE", "SCHWAB", "TASTYTRADE", "TASTYWORKS")) {
+        for (String broker : List.of("DEFAULT", "ETRADE", "SCHWAB", "TASTYTRADE", "TRADIER", "TASTYWORKS")) {
             String accountId = "empty-" + broker.toLowerCase(Locale.ROOT);
             assertThat(service.getOrders(broker, accountId)).isEmpty();
             assertThat(service.getPositions(broker, accountId)).isEmpty();

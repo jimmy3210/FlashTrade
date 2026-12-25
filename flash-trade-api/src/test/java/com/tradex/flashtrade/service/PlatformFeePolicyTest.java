@@ -15,26 +15,41 @@ class PlatformFeePolicyTest {
     void appliesDefaultAndUserOverridePerShareRates() {
         PlatformFeePolicy policy = new PlatformFeePolicy(new BigDecimal("0.004"));
         User user = new User();
-        user.setPlatformFeePerShare(new BigDecimal("0.0025"));
+        user.setPlatformFeePer10000SharesUnits(250000L);
 
         assertThat(policy.resolveRate(null)).isEqualByComparingTo("0.004");
+        assertThat(policy.getDefaultRatePer10000Shares()).isEqualByComparingTo("40.0000");
         assertThat(policy.calculateFee(new BigDecimal("10000"), policy.resolveRate(null)))
                 .isEqualByComparingTo("40");
         assertThat(policy.calculateFee(new BigDecimal("10000"), policy.resolveRate(user)))
                 .isEqualByComparingTo("25");
 
-        user.setPlatformFeePerShare(BigDecimal.ZERO);
+        user.setPlatformFeePer10000SharesUnits(0L);
         assertThat(policy.calculateFee(new BigDecimal("10000"), policy.resolveRate(user)))
                 .isEqualByComparingTo("0");
+    }
+
+    @Test
+    void roundTripsScaledIntegerRatesWithoutChangingPerSharePrecision() {
+        PlatformFeePolicy policy = new PlatformFeePolicy(new BigDecimal("0.004"));
+
+        long units = policy.toStorageUnitsPer10000Shares(new BigDecimal("40.0001"));
+        assertThat(units).isEqualTo(400001L);
+        assertThat(policy.fromStorageUnitsPer10000Shares(units)).isEqualByComparingTo("40.0001");
+
+        long shareRateUnits = policy.toStorageUnitsPerShare(new BigDecimal("0.00400001"));
+        assertThat(policy.fromStorageUnitsPerShare(shareRateUnits))
+                .isEqualByComparingTo("0.00400001");
     }
 
     @Test
     void rejectsNegativeOrOverPrecisionRates() {
         PlatformFeePolicy policy = new PlatformFeePolicy(new BigDecimal("0.004"));
 
-        assertThatThrownBy(() -> policy.validateOverride(new BigDecimal("-0.001")))
+        assertThatThrownBy(() -> policy.validateOverridePer10000Shares(new BigDecimal("-0.001")))
                 .isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> policy.validateOverride(new BigDecimal("0.000000001")))
+        assertThatThrownBy(() -> policy.validateOverridePer10000Shares(new BigDecimal("0.00001")))
                 .isInstanceOf(BusinessException.class);
+        policy.validateOverridePer10000Shares(null);
     }
 }

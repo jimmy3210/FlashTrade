@@ -162,6 +162,24 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("修改密码失败：新密码包含登录 ID 时拒绝更新")
+    void changePassword_passwordContainsIdentity() {
+        when(userRepository.findByUserIdForUpdate("trader01"))
+                .thenReturn(Optional.of(testUser));
+        when(passwordEncoder.matches("current-password", "$2a$10$hashed")).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.changePassword(
+                "trader01", 0, "current-password", "Strong-Trader01-Password1!", "127.0.0.1"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.PASSWORD_CONTAINS_IDENTITY));
+
+        verify(passwordEncoder, never()).encode(anyString());
+        verify(userRepository, never()).saveAndFlush(any());
+        verify(loginRateLimiter, never()).resetOnSuccess(anyString(), anyString());
+    }
+
+    @Test
     @DisplayName("修改表示名不会更改登录 ID 或密码")
     void updateDisplayName_keepsLoginIdAndPassword() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(testUser));

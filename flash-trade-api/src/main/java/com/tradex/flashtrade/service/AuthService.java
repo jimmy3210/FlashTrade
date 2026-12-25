@@ -21,6 +21,7 @@ import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.repository.UserRepository;
 import com.tradex.flashtrade.repository.AdminUserRepository;
 import com.tradex.flashtrade.security.JwtTokenProvider;
+import com.tradex.flashtrade.security.PasswordPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -138,6 +139,8 @@ public class AuthService {
             loginRateLimiter.recordFailure(clientIp, username);
             throw new BusinessException(ErrorCode.CURRENT_PASSWORD_INVALID);
         }
+        PasswordPolicy.validateUserPassword(
+                newPassword, user.getUsername(), user.getUserId());
         if (passwordEncoder.matches(newPassword, user.getPasswordHash())) {
             throw new BusinessException(ErrorCode.PASSWORD_UNCHANGED);
         }

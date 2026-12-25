@@ -8,7 +8,7 @@ import jakarta.validation.constraints.Size;
 @Schema(description = "修改用户密码请求")
 public class UserPasswordRequest {
 
-    @Schema(description = "新密码")
+    @Schema(description = "新密码；不得与用户名或登录 ID 相同，且不得包含长度至少 4 位的完整用户名或登录 ID")
     @NotBlank
     @Size(min = 12, max = 100, message = "密码长度须在 12~100 字符之间")
     @Pattern(

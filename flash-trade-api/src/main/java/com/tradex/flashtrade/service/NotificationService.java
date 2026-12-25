@@ -1,10 +1,13 @@
 package com.tradex.flashtrade.service;
 
 import com.tradex.flashtrade.audit.AuditLogger;
+import com.tradex.flashtrade.dto.notification.BrokerIncidentNotificationSettingsRequest;
+import com.tradex.flashtrade.dto.notification.BrokerIncidentNotificationSettingsResponse;
 import com.tradex.flashtrade.dto.notification.NotificationCampaignRequest;
 import com.tradex.flashtrade.dto.notification.NotificationCampaignResponse;
 import com.tradex.flashtrade.dto.notification.NotificationInboxResponse;
 import com.tradex.flashtrade.dto.notification.NotificationItemResponse;
+import com.tradex.flashtrade.dto.notification.NotificationItemType;
 import com.tradex.flashtrade.dto.notification.NotificationScheduleType;
 import com.tradex.flashtrade.dto.notification.NotificationTargetType;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -27,17 +30,44 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
 import java.time.YearMonth;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.OptionalLong;
+import java.util.Set;
 
 @Service
 public class NotificationService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(NotificationService.class);
     private static final int MAX_INBOX_SIZE = 100;
+    private static final String BROKER_API_UNAVAILABLE_TITLE = "服务暂时不可用";
+    private static final String BROKER_API_UNAVAILABLE_CONTENT =
+            "部分账户服务暂时不可用。如交易操作结果未确认，请先核对订单状态，勿重复提交。服务恢复后会再通知。";
+    private static final String BROKER_API_RECOVERED_TITLE = "服务已恢复";
+    private static final String BROKER_API_RECOVERED_CONTENT =
+            "相关服务已恢复。若此前有交易操作结果未确认，请先核对订单状态，再继续操作。";
+    private static final String SYSTEM_CAMPAIGN_TARGETS =
+            "'BROKER_API_UNAVAILABLE', 'BROKER_API_RECOVERED'";
+    private static final String INCIDENT_RECIPIENT_SCOPE =
+            """
+            FROM t_user_broker_account_binding binding
+            JOIN users u ON u.id = binding.user_id
+            JOIN t_broker_account ba ON ba.id = binding.broker_account_id
+            JOIN t_broker b ON b.id = ba.broker_id
+            JOIN t_company target_company
+              ON target_company.id = ba.company_id AND target_company.is_active = 1
+            JOIN t_broker_api_incident_notification_company target_company_scope
+              ON target_company_scope.company_id = ba.company_id
+            WHERE u.enabled = 1 AND u.role = 'ROLE_TRADER'
+              AND ba.status = 'ACTIVE' AND ba.company_id = u.company_id
+              AND (UPPER(b.broker_code) = ? OR UPPER(b.broker_name) = ?)
+              AND UPPER(ba.api_environment) = ?
+            """;
     private static final String CAMPAIGN_COLUMNS =
             "id, title, content, target_type, target_id, schedule_type, starts_at, ends_at, " +
             "zone_id, next_run_at, active, created_at, last_dispatched_at, last_recipient_count";
@@ -53,6 +83,66 @@ public class NotificationService {
         this.jdbc = jdbc;
         this.tenantScopeService = tenantScopeService;
         this.auditLogger = auditLogger;
+    }
+
+    @Transactional(readOnly = true)
+    public BrokerIncidentNotificationSettingsResponse getBrokerIncidentNotificationSettings() {
+        return readBrokerIncidentNotificationSettings(false);
+    }
+
+    @Transactional
+    public BrokerIncidentNotificationSettingsResponse updateBrokerIncidentNotificationSettings(
+            BrokerIncidentNotificationSettingsRequest request) {
+        if (request == null || request.enabled() == null || request.companyIds() == null) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "自动故障通知设置无效");
+        }
+        if (tenantScopeService.currentCompanyScope().isPresent()) {
+            throw new AccessDeniedException("Only super administrators can update global notification settings");
+        }
+
+        List<Long> companyIds = validateIncidentNotificationCompanies(
+                request.enabled(),
+                request.companyIds());
+        jdbc.update("""
+                INSERT IGNORE INTO t_broker_api_incident_notification_settings
+                    (id, enabled, updated_by)
+                VALUES (1, 0, 'SYSTEM')
+                """);
+        BrokerIncidentNotificationSettingsResponse before =
+                readBrokerIncidentNotificationSettings(true);
+        jdbc.update(
+                """
+                UPDATE t_broker_api_incident_notification_settings
+                SET enabled = ?, updated_by = ?, updated_at = UTC_TIMESTAMP(6)
+                WHERE id = 1
+                """,
+                request.enabled(),
+                currentUsername());
+        jdbc.update("DELETE FROM t_broker_api_incident_notification_company");
+        for (Long companyId : companyIds) {
+            jdbc.update(
+                    "INSERT INTO t_broker_api_incident_notification_company (company_id) VALUES (?)",
+                    companyId);
+        }
+
+        BrokerIncidentNotificationSettingsResponse updated =
+                new BrokerIncidentNotificationSettingsResponse(request.enabled(), companyIds);
+        auditLogger.logOperation(
+                null,
+                currentUsername(),
+                "UPDATE_BROKER_INCIDENT_NOTIFICATION_SETTINGS",
+                "NOTIFICATION_SETTINGS",
+                1L,
+                "自动故障通知设置",
+                before,
+                updated,
+                "更新自动故障通知设置",
+                null,
+                "/api/v1/admin/notifications/broker-incident-settings",
+                "PUT",
+                200,
+                null);
+        return updated;
     }
 
     @Transactional
@@ -235,7 +325,7 @@ public class NotificationService {
     public List<NotificationCampaignResponse> listCampaigns() {
         OptionalLong scope = tenantScopeService.currentCompanyScope();
         String sql = "SELECT " + CAMPAIGN_COLUMNS + " FROM t_notification_campaign " +
-                "WHERE deleted_at IS NULL " +
+                "WHERE deleted_at IS NULL AND target_type NOT IN (" + SYSTEM_CAMPAIGN_TARGETS + ") " +
                 (scope.isPresent() ? "AND scope_company_id = ? " : "") +
                 "ORDER BY created_at DESC, id DESC";
         if (scope.isPresent()) {
@@ -248,7 +338,8 @@ public class NotificationService {
     public void deactivateCampaign(Long campaignId) {
         OptionalLong scope = tenantScopeService.currentCompanyScope();
         String sql = "UPDATE t_notification_campaign SET active = 0, next_run_at = NULL, " +
-                "updated_at = UTC_TIMESTAMP(6) WHERE id = ? AND active = 1 AND deleted_at IS NULL" +
+                "updated_at = UTC_TIMESTAMP(6) WHERE id = ? AND active = 1 AND deleted_at IS NULL " +
+                "AND target_type NOT IN (" + SYSTEM_CAMPAIGN_TARGETS + ")" +
                 (scope.isPresent() ? " AND scope_company_id = ?" : "");
         int updated = scope.isPresent()
                 ? jdbc.update(sql, campaignId, scope.getAsLong())
@@ -281,7 +372,9 @@ public class NotificationService {
                 SET active = 0, next_run_at = NULL, deleted_at = UTC_TIMESTAMP(6),
                     updated_at = UTC_TIMESTAMP(6)
                 WHERE id = ? AND deleted_at IS NULL
-                """ + (scope.isPresent() ? " AND scope_company_id = ?" : "");
+                  AND target_type NOT IN (
+                """ + SYSTEM_CAMPAIGN_TARGETS + ")" +
+                (scope.isPresent() ? " AND scope_company_id = ?" : "");
         int updated = scope.isPresent()
                 ? jdbc.update(sql, campaignId, scope.getAsLong())
                 : jdbc.update(sql, campaignId);
@@ -310,17 +403,20 @@ public class NotificationService {
         int limit = Math.max(1, Math.min(requestedLimit, MAX_INBOX_SIZE));
         List<NotificationItemResponse> items = jdbc.query(
                 """
-                SELECT id, title, content, delivered_at, read_at
-                FROM t_user_notification
-                WHERE user_id = ?
-                  AND delivered_at >= UTC_TIMESTAMP(6) - INTERVAL 7 DAY
-                ORDER BY delivered_at DESC, id DESC
+                SELECT notification.id, notification.title, notification.content,
+                       campaign.target_type, notification.delivered_at, notification.read_at
+                FROM t_user_notification notification
+                JOIN t_notification_campaign campaign ON campaign.id = notification.campaign_id
+                WHERE notification.user_id = ?
+                  AND notification.delivered_at >= UTC_TIMESTAMP(6) - INTERVAL 7 DAY
+                ORDER BY notification.delivered_at DESC, notification.id DESC
                 LIMIT ?
                 """,
                 (rs, row) -> new NotificationItemResponse(
                         rs.getLong("id"),
                         rs.getString("title"),
                         rs.getString("content"),
+                        NotificationItemType.fromCampaignTarget(rs.getString("target_type")),
                         offsetUtc(rs.getTimestamp("delivered_at").toLocalDateTime()),
                         rs.getTimestamp("read_at") == null
                                 ? null
@@ -338,6 +434,214 @@ public class NotificationService {
                 Long.class,
                 userId);
         return new NotificationInboxResponse(items, unreadCount == null ? 0 : unreadCount);
+    }
+
+    @Transactional
+    public Long notifyBrokerApiUnavailable(String brokerName, String apiEnvironment) {
+        String broker = normalizeIncidentScope(brokerName);
+        String environment = normalizeIncidentScope(apiEnvironment);
+        BrokerIncidentNotificationSettingsResponse settings =
+                readBrokerIncidentNotificationSettings(true);
+        jdbc.update(
+                "DELETE FROM t_broker_api_incident_recipient WHERE broker_name = ? AND api_environment = ?",
+                broker,
+                environment);
+        if (!settings.enabled() || settings.companyIds().isEmpty()) {
+            return null;
+        }
+        Integer recipientCount = jdbc.queryForObject(
+                "SELECT COUNT(DISTINCT u.id) " + INCIDENT_RECIPIENT_SCOPE,
+                Integer.class,
+                broker,
+                broker,
+                environment);
+        if (recipientCount == null || recipientCount == 0) {
+            return null;
+        }
+        jdbc.update(
+                """
+                INSERT IGNORE INTO t_broker_api_incident_recipient
+                    (broker_name, api_environment, user_id)
+                SELECT DISTINCT ?, ?, u.id
+                """ + INCIDENT_RECIPIENT_SCOPE,
+                broker,
+                environment,
+                broker,
+                broker,
+                environment);
+        int recipients = recipientCountForIncident(broker, environment);
+        if (recipients == 0) {
+            return null;
+        }
+
+        Long campaignId = createSystemCampaign(
+                "BROKER_API_UNAVAILABLE",
+                BROKER_API_UNAVAILABLE_TITLE,
+                BROKER_API_UNAVAILABLE_CONTENT);
+        int delivered = jdbc.update(
+                """
+                INSERT INTO t_user_notification
+                    (campaign_id, user_id, title, content, scheduled_for, delivered_at)
+                SELECT ?, recipient.user_id, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                FROM t_broker_api_incident_recipient recipient
+                WHERE recipient.broker_name = ? AND recipient.api_environment = ?
+                """,
+                campaignId,
+                BROKER_API_UNAVAILABLE_TITLE,
+                BROKER_API_UNAVAILABLE_CONTENT,
+                broker,
+                environment);
+        recordSystemCampaignDelivery(campaignId, delivered);
+        LOGGER.info("Broker API outage notifications created recipientCount={}", delivered);
+        return campaignId;
+    }
+
+    @Transactional
+    public void notifyBrokerApiRecovered(
+            String brokerName,
+            String apiEnvironment,
+            Long outageCampaignId) {
+        String broker = normalizeIncidentScope(brokerName);
+        String environment = normalizeIncidentScope(apiEnvironment);
+        BrokerIncidentNotificationSettingsResponse settings =
+                readBrokerIncidentNotificationSettings(true);
+        if (outageCampaignId != null && settings.enabled()) {
+            int recipientCount = recipientCountForIncident(broker, environment);
+            if (recipientCount > 0) {
+                Long campaignId = createSystemCampaign(
+                        "BROKER_API_RECOVERED",
+                        BROKER_API_RECOVERED_TITLE,
+                        BROKER_API_RECOVERED_CONTENT);
+                int delivered = jdbc.update(
+                        """
+                        INSERT INTO t_user_notification
+                            (campaign_id, user_id, title, content, scheduled_for, delivered_at)
+                        SELECT ?, recipient.user_id, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
+                        FROM t_broker_api_incident_recipient recipient
+                        WHERE recipient.broker_name = ? AND recipient.api_environment = ?
+                        """,
+                        campaignId,
+                        BROKER_API_RECOVERED_TITLE,
+                        BROKER_API_RECOVERED_CONTENT,
+                        broker,
+                        environment);
+                recordSystemCampaignDelivery(campaignId, delivered);
+                LOGGER.info("Broker API recovery notifications created recipientCount={}", delivered);
+            }
+        }
+        jdbc.update(
+                "DELETE FROM t_broker_api_incident_recipient WHERE broker_name = ? AND api_environment = ?",
+                broker,
+                environment);
+    }
+
+    private int recipientCountForIncident(String broker, String environment) {
+        Integer count = jdbc.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM t_broker_api_incident_recipient recipient
+                WHERE recipient.broker_name = ? AND recipient.api_environment = ?
+                """,
+                Integer.class,
+                broker,
+                environment);
+        return count == null ? 0 : count;
+    }
+
+    private BrokerIncidentNotificationSettingsResponse readBrokerIncidentNotificationSettings(
+            boolean lockForUpdate) {
+        String settingsSql = """
+                SELECT enabled
+                FROM t_broker_api_incident_notification_settings
+                WHERE id = 1
+                """ + (lockForUpdate ? " FOR UPDATE" : "");
+        List<Integer> enabledValues = jdbc.queryForList(settingsSql, Integer.class);
+        if (enabledValues.isEmpty()) {
+            return new BrokerIncidentNotificationSettingsResponse(false, List.of());
+        }
+        List<Long> companyIds = jdbc.queryForList(
+                """
+                SELECT company_id
+                FROM t_broker_api_incident_notification_company
+                ORDER BY company_id
+                """,
+                Long.class);
+        return new BrokerIncidentNotificationSettingsResponse(
+                enabledValues.getFirst() != 0,
+                companyIds);
+    }
+
+    private List<Long> validateIncidentNotificationCompanies(
+            boolean enabled,
+            List<Long> requestedCompanyIds) {
+        Set<Long> uniqueCompanyIds = new HashSet<>();
+        for (Long companyId : requestedCompanyIds) {
+            if (companyId == null || companyId <= 0 || !uniqueCompanyIds.add(companyId)) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "通知对象公司无效");
+            }
+        }
+        if (enabled && uniqueCompanyIds.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "开启自动故障通知时至少选择一家公司");
+        }
+        if (uniqueCompanyIds.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> companyIds = uniqueCompanyIds.stream().sorted().toList();
+        String placeholders = String.join(",", Collections.nCopies(companyIds.size(), "?"));
+        String sql = "SELECT id FROM t_company WHERE id IN (" + placeholders + ")"
+                + (enabled ? " AND is_active = 1" : "");
+        List<Long> existingCompanyIds = jdbc.queryForList(sql, Long.class, companyIds.toArray());
+        if (existingCompanyIds.size() != companyIds.size()) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ARGUMENT,
+                    enabled ? "通知对象公司不存在或已停用" : "通知对象公司不存在");
+        }
+        return companyIds;
+    }
+
+    private Long createSystemCampaign(String targetType, String title, String content) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement(
+                    """
+                    INSERT INTO t_notification_campaign
+                        (title, content, target_type, target_id, scope_company_id, schedule_type,
+                         starts_at, ends_at, zone_id, next_run_at, active, created_by,
+                         last_dispatched_at, last_recipient_count)
+                    VALUES (?, ?, ?, NULL, NULL, 'ONCE', UTC_TIMESTAMP(6), NULL, 'UTC',
+                            NULL, 0, 'SYSTEM', UTC_TIMESTAMP(6), 0)
+                    """,
+                    Statement.RETURN_GENERATED_KEYS);
+            statement.setString(1, title);
+            statement.setString(2, content);
+            statement.setString(3, targetType);
+            return statement;
+        }, keyHolder);
+        Number generatedId = keyHolder.getKey();
+        if (generatedId == null) {
+            throw new IllegalStateException("Unable to create broker incident notification campaign");
+        }
+        return generatedId.longValue();
+    }
+
+    private void recordSystemCampaignDelivery(Long campaignId, int recipientCount) {
+        jdbc.update(
+                """
+                UPDATE t_notification_campaign
+                SET last_dispatched_at = UTC_TIMESTAMP(6), last_recipient_count = ?,
+                    updated_at = UTC_TIMESTAMP(6)
+                WHERE id = ?
+                """,
+                recipientCount,
+                campaignId);
+    }
+
+    private String normalizeIncidentScope(String value) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("Broker incident notification scope is required");
+        }
+        return value.trim().toUpperCase(Locale.ROOT);
     }
 
     @Transactional
@@ -566,6 +870,7 @@ public class NotificationService {
     private NotificationCampaignResponse getCampaign(Long id, OptionalLong scope) {
         String sql = "SELECT " + CAMPAIGN_COLUMNS + " FROM t_notification_campaign WHERE id = ?" +
                 " AND deleted_at IS NULL" +
+                " AND target_type NOT IN (" + SYSTEM_CAMPAIGN_TARGETS + ")" +
                 (scope.isPresent() ? " AND scope_company_id = ?" : "");
         List<NotificationCampaignResponse> campaigns = scope.isPresent()
                 ? jdbc.query(sql, (rs, row) -> mapCampaign(rs), id, scope.getAsLong())
@@ -581,7 +886,9 @@ public class NotificationService {
                 SELECT id
                 FROM t_notification_campaign
                 WHERE id = ? AND active = 1 AND deleted_at IS NULL
-                """ + (companyScope.isPresent() ? " AND scope_company_id = ?" : "") +
+                  AND target_type NOT IN (
+                """ + SYSTEM_CAMPAIGN_TARGETS + ")" +
+                (companyScope.isPresent() ? " AND scope_company_id = ?" : "") +
                 " FOR UPDATE";
         List<Long> matches = companyScope.isPresent()
                 ? jdbc.query(sql, (rs, row) -> rs.getLong("id"), campaignId, companyScope.getAsLong())

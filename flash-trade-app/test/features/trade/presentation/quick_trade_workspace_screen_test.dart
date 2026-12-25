@@ -465,6 +465,115 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('keeps summary values while account snapshots refresh', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pendingOrders = Completer<List<OrderResponse>>();
+    final pendingPositions = Completer<List<PositionResponse>>();
+    final pendingAssetViews = Completer<List<AssetViewResponse>>();
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        orders: [
+          _order(id: 'pending'),
+          _order(id: 'filled', status: 'FILLED'),
+          _order(id: 'cancelled', status: 'CANCELLED'),
+        ],
+        ordersLoader: (loadCount) => loadCount == 1
+            ? Future.value([
+                _order(id: 'pending'),
+                _order(id: 'filled', status: 'FILLED'),
+                _order(id: 'cancelled', status: 'CANCELLED'),
+              ])
+            : pendingOrders.future,
+        positionsLoader: (loadCount) => loadCount == 1
+            ? Future.value([_position()])
+            : pendingPositions.future,
+        assetViewsLoader: (loadCount) => loadCount == 1
+            ? Future.value([
+                const AssetViewResponse(
+                  symbol: 'AAPL',
+                  marketValue: 1000,
+                  unrealizedPnl: 50,
+                  currentPrice: 100,
+                  quantity: 10,
+                  costValue: 950,
+                  averageCost: 95,
+                  realizedPnl: 5,
+                  totalPnl: 55,
+                  totalQuantity: 12,
+                ),
+              ])
+            : pendingAssetViews.future,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(QuickTradeWorkspaceScreen)),
+    );
+    final orderCount = find.byKey(const ValueKey('order-count-value'));
+    final cancelledCount = find.byKey(
+      const ValueKey('cancelled-order-count-value'),
+    );
+    final positionsSummary = find.byKey(const ValueKey('positions-summary'));
+    expect(tester.widget<Text>(orderCount).data, '3');
+    expect(tester.widget<Text>(cancelledCount).data, '1');
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('+50.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('+5.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('+55.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('12')),
+      findsOneWidget,
+    );
+
+    container
+      ..invalidate(ordersProvider)
+      ..invalidate(positionsProvider)
+      ..invalidate(assetViewProvider);
+    unawaited(container.read(ordersProvider.future));
+    unawaited(container.read(positionsProvider.future));
+    unawaited(container.read(assetViewProvider.future));
+    await tester.pump();
+
+    expect(tester.widget<Text>(orderCount).data, '3');
+    expect(tester.widget<Text>(cancelledCount).data, '1');
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('+50.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('+5.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('+55.00')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: positionsSummary, matching: find.text('12')),
+      findsOneWidget,
+    );
+
+    pendingOrders.complete([_order(symbol: 'MSFT')]);
+    pendingPositions.complete([_secondPosition()]);
+    pendingAssetViews.complete(const []);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'keeps order and position column headings fixed while scrolling',
     (tester) async {
@@ -516,6 +625,23 @@ void main() {
 
       final ordersTable = find.byKey(const ValueKey('orders-table'));
       final orderTableWidget = tester.widget<DataTable2>(ordersTable);
+      expect(
+        [0, 1, 2, 3, 4, 5, 6, 7].every(
+          (index) => orderTableWidget.columns[index].label is Center,
+        ),
+        isTrue,
+      );
+      final firstOrderCells = orderTableWidget.rows.first.cells;
+      for (final index in [0, 1, 2, 3, 4, 5, 6, 7]) {
+        expect(
+          (firstOrderCells[index].child as Align).alignment,
+          Alignment.center,
+        );
+      }
+      expect(
+        (firstOrderCells[8].child as Align).alignment,
+        Alignment.centerLeft,
+      );
       expect(orderTableWidget.headingRowHeight, 32);
       expect(orderTableWidget.dataRowHeight, 34);
       expect(orderTableWidget.border?.horizontalInside.color, AppColors.border);
@@ -528,10 +654,9 @@ void main() {
         orderTableWidget.columns
             .map((column) => (column as DataColumn2).fixedWidth)
             .toList(),
-        [72, null, 92, 72, 72, null, 88, null],
+        [64, 42, 90, 68, 68, 32, 32, 64, null],
       );
-      expect((orderTableWidget.columns[1] as DataColumn2).size, ColumnSize.S);
-      expect((orderTableWidget.columns[5] as DataColumn2).size, ColumnSize.S);
+      expect(orderTableWidget.columnSpacing, 0);
       expect(orderTableWidget.smRatio, 0.5);
       expect(orderTableWidget.lmRatio, 2.0);
       expect((orderTableWidget.columns.last as DataColumn2).size, ColumnSize.L);
@@ -578,6 +703,13 @@ void main() {
         positionTableWidget.dataTextStyle?.fontFeatures,
         contains(const FontFeature.tabularFigures()),
       );
+      expect(
+        positionTableWidget.columns
+            .map((column) => (column as DataColumn2).fixedWidth)
+            .toList(),
+        [60, 32, 72, 88, 88, 138, null, null, null, null],
+      );
+      expect(positionTableWidget.columnSpacing, 2);
       expect(
         positionTableWidget.rows[0].color?.resolve(const {}),
         const Color(0xFF1D1E20),
@@ -1749,8 +1881,8 @@ void main() {
     expect(find.text('订单操作说明'), findsOneWidget);
     expect(find.text('订单操作'), findsOneWidget);
     expect(find.text('点击可改单订单的改单图标，或双击订单行，可载入“更改订单”区域。'), findsOneWidget);
-    expect(find.text('点击订单列表后，按 Esc 撤销最上方的未完成订单。'), findsOneWidget);
-    expect(find.text('按 Shift+Esc 撤销当日全部未完成订单。'), findsOneWidget);
+    expect(find.text('未在编辑输入框时，按 Esc 撤销最上方的未完成订单。'), findsOneWidget);
+    expect(find.text('未在编辑输入框时，按 Shift+Esc 撤销当日全部未完成订单。'), findsOneWidget);
     expect(find.text('撤单前会显示确认信息，确认后再提交。'), findsOneWidget);
     expect(find.byTooltip('关闭'), findsOneWidget);
     await tester.tap(find.text('知道了'));
@@ -1927,7 +2059,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('shows the filled price of a market order', (tester) async {
+  testWidgets('shows market order type separately from its filled price', (
+    tester,
+  ) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -1936,7 +2070,94 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('585.25'), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('order-price-market-filled')))
+          .data,
+      '585.25',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('order-type-market-filled')))
+          .data,
+      '市价',
+    );
+    expect(find.text('市价（585.25）'), findsNothing);
+  });
+
+  testWidgets('shows market orders as market and does not offer edits', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        orders: [_order(orderType: 'MARKET', price: 0)],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final ordersTable = find.byKey(const ValueKey('orders-table'));
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('order-price-1'))).data,
+      '—',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('order-type-1'))).data,
+      '市价',
+    );
+    expect(
+      find.descendant(of: ordersTable, matching: find.text('0.00')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: ordersTable, matching: find.byTooltip('改单')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: ordersTable, matching: find.byTooltip('撤单')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('aligns order details to the left', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(_TradingAdapter(), orders: [_rejectedOrder()]),
+    );
+    await tester.pumpAndSettle();
+
+    final detailText = find.text('美股开盘期间才能提交开仓市价单');
+    final detailAlignment = tester.widget<Align>(
+      find.ancestor(of: detailText, matching: find.byType(Align)).first,
+    );
+    expect(detailAlignment.alignment, Alignment.centerLeft);
+  });
+
+  testWidgets('does not offer actions for orders without a local ID', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(_TradingAdapter(), orders: [_order(id: '')]),
+    );
+    await tester.pumpAndSettle();
+
+    final ordersTable = find.byKey(const ValueKey('orders-table'));
+    expect(
+      find.descendant(of: ordersTable, matching: find.byTooltip('改单')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: ordersTable, matching: find.byTooltip('撤单')),
+      findsNothing,
+    );
   });
 
   testWidgets('shows short positions directly from the position snapshot', (
@@ -1972,6 +2193,31 @@ void main() {
     expect(tester.getSize(warningBox).width, lessThan(340));
     expect(find.textContaining('确认前会展示完整订单计划'), findsNothing);
     expect(tester.getCenter(warning).dx, lessThan(tester.getCenter(button).dx));
+  });
+
+  testWidgets('shows help for the close-all action', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_workspace(_TradingAdapter()));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('close-all-positions-help-button')),
+    );
+    await tester.pumpAndSettle();
+
+    final helpDialog = find.byType(Dialog);
+    expect(find.text('一键平仓说明'), findsOneWidget);
+    expect(
+      find.descendant(of: helpDialog, matching: find.text('一键平仓')),
+      findsOneWidget,
+    );
+    expect(find.text('一键平仓时，会同时撤销相关标的的未成交订单。请核对平仓计划后再确认。'), findsOneWidget);
+    expect(find.textContaining('重新读取持仓'), findsNothing);
+    expect(
+      tester.widget<Dialog>(helpDialog).backgroundColor,
+      const Color(0xFF141A24),
+    );
   });
 
   testWidgets('updates position values from the live quote', (tester) async {
@@ -2204,6 +2450,50 @@ void main() {
             '${paragraph.text.toPlainText()}: '
             'available=${paragraph.size.width}, required=${textPainter.width}',
       );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('keeps large position values readable in the compact table', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _workspace(
+        _TradingAdapter(),
+        positions: const [
+          PositionResponse(
+            symbol: 'MAX',
+            quantity: 99999,
+            averageCost: 9999.99,
+            currentPrice: 9999.99,
+            marketValue: 999999.99,
+            unrealizedPnl: -999999.99,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final positionsTable = find.byKey(const ValueKey('positions-table'));
+    for (final value in ['99999', '9999.99', '999999.99']) {
+      final matches = find.descendant(
+        of: positionsTable,
+        matching: find.text(value),
+      );
+      expect(matches, findsWidgets);
+      for (final element in matches.evaluate()) {
+        final paragraph = element.renderObject! as RenderParagraph;
+        final painter = TextPainter(
+          text: paragraph.text,
+          textDirection: paragraph.textDirection,
+          textScaler: paragraph.textScaler,
+        )..layout();
+        expect(painter.computeLineMetrics(), hasLength(1));
+        expect(paragraph.size.width, greaterThanOrEqualTo(painter.width));
+      }
     }
     expect(tester.takeException(), isNull);
   });
@@ -2870,17 +3160,48 @@ void main() {
     expect(find.text('确认撤单'), findsWidgets);
     expect(find.byType(Dialog), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.textContaining('external-order-1'), findsNothing);
     expect(adapter.requests, isEmpty);
     await tester.tap(find.text('确认撤单').last);
     await tester.pumpAndSettle();
 
     expect(adapter.requests, hasLength(1));
     expect(adapter.requests.single.method, 'DELETE');
-    expect(
-      adapter.requests.single.path,
-      '${ApiConstants.placeOrder}/external-order-1',
+    expect(adapter.requests.single.path, '${ApiConstants.placeOrder}/1');
+  });
+
+  testWidgets('keeps the order snapshot when a cancel target is not found', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final adapter = _TradingAdapter()..failCancellations = true;
+    var orderLoadCount = 0;
+
+    await tester.pumpWidget(
+      _workspace(
+        adapter,
+        checkAccountBindingViaApi: true,
+        orders: [_order(symbol: 'WIMI')],
+        onOrdersLoaded: () => orderLoadCount++,
+      ),
     );
+    await tester.pumpAndSettle();
+    final initialOrderLoadCount = orderLoadCount;
+    final initialAccountStatusReads = adapter.accountStatusReads;
+
+    final cancelButton = find.descendant(
+      of: find.byTooltip('撤单'),
+      matching: find.byType(InkWell),
+    );
+    tester.widget<InkWell>(cancelButton).onTap!();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认撤单').last);
+    await tester.pumpAndSettle();
+
+    expect(orderLoadCount, initialOrderLoadCount);
+    expect(adapter.accountStatusReads, initialAccountStatusReads);
+    expect(find.text('WIMI'), findsOneWidget);
+    expect(find.text('正在加载订单'), findsNothing);
   });
 
   testWidgets('keeps trade controls available while cancellation is pending', (
@@ -2998,10 +3319,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(adapter.requests.single.method, 'DELETE');
-    expect(
-      adapter.requests.single.path,
-      '${ApiConstants.placeOrder}/external-partial-order',
-    );
+    expect(adapter.requests.single.path, '${ApiConstants.placeOrder}/4');
   });
 
   testWidgets('Shift+Escape confirms one-click cancellation', (tester) async {
@@ -3019,7 +3337,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('批量撤单确认'), findsOneWidget);
-    expect(find.textContaining('external-order-1'), findsNothing);
     expect(adapter.requests, isEmpty);
     await tester.tap(find.text('确认一键撤单'));
     await tester.pumpAndSettle();
@@ -3029,8 +3346,8 @@ void main() {
         .toList();
     expect(cancelRequests, hasLength(2));
     expect(cancelRequests.map((request) => request.path), [
-      '${ApiConstants.placeOrder}/external-order-1',
-      '${ApiConstants.placeOrder}/external-partial-order',
+      '${ApiConstants.placeOrder}/1',
+      '${ApiConstants.placeOrder}/4',
     ]);
     expect(find.textContaining('已提交 2/2 笔撤单请求'), findsOneWidget);
     expect(find.byKey(const ValueKey('bulk-cancel-notice')), findsOneWidget);
@@ -3099,8 +3416,8 @@ void main() {
           .toList();
       expect(cancelRequests, hasLength(2));
       expect(cancelRequests.map((request) => request.path), [
-        '${ApiConstants.placeOrder}/external-order-1',
-        '${ApiConstants.placeOrder}/external-partial-order',
+        '${ApiConstants.placeOrder}/1',
+        '${ApiConstants.placeOrder}/4',
       ]);
       expect(find.textContaining('已提交 2/2 笔撤单请求'), findsOneWidget);
       expect(find.byKey(const ValueKey('bulk-cancel-notice')), findsOneWidget);
@@ -3131,9 +3448,7 @@ void main() {
     expect(tester.widget<TextField>(quantityField).readOnly, isTrue);
     expect(tester.widget<OutlinedButton>(cancelButton).onPressed, isNull);
 
-    final editOrderButton = find.byKey(
-      const ValueKey('edit-order-action-external-order-1'),
-    );
+    final editOrderButton = find.byKey(const ValueKey('edit-order-action-1'));
     expect(editOrderButton, findsOneWidget);
     expect(tester.getSize(editOrderButton), const Size(28, 28));
     expect(tester.widget<InkWell>(editOrderButton).onTap, isNotNull);
@@ -3236,17 +3551,13 @@ void main() {
     expect(find.byType(Dialog), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.textContaining('新总数量 8 股'), findsOneWidget);
-    expect(find.textContaining('external-order-1'), findsNothing);
     expect(adapter.requests, isEmpty);
     await tester.tap(find.text('确认改单').last);
     await tester.pumpAndSettle();
 
     expect(adapter.requests, hasLength(1));
     expect(adapter.requests.single.method, 'PUT');
-    expect(
-      adapter.requests.single.path,
-      '${ApiConstants.placeOrder}/external-order-1',
-    );
+    expect(adapter.requests.single.path, '${ApiConstants.placeOrder}/1');
     expect(adapter.requestBody(0), containsPair('symbol', 'AAPL'));
     expect(adapter.requestBody(0), containsPair('side', 'BUY'));
     expect(adapter.requestBody(0), containsPair('positionEffect', 'OPEN'));
@@ -3283,7 +3594,6 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.textContaining('external-order-1'), findsNothing);
     expect(find.byType(SnackBar), findsNothing);
     expect(find.byTooltip('订单状态正在更新，请稍后查看。'), findsOneWidget);
     expect(find.byTooltip('核对状态'), findsNothing);
@@ -3302,9 +3612,7 @@ void main() {
     );
     expect(find.byTooltip('改单'), findsOneWidget);
     expect(find.byTooltip('撤单'), findsOneWidget);
-    await tester.tap(
-      find.byKey(const ValueKey('edit-order-action-external-order-1')),
-    );
+    await tester.tap(find.byKey(const ValueKey('edit-order-action-1')));
     await tester.pumpAndSettle();
     expect(
       tester
@@ -3402,6 +3710,80 @@ void main() {
     );
   });
 
+  testWidgets('cancels same-symbol orders, refreshes, then asks to close', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final adapter = _TradingAdapter()
+      ..closeAllConflicts = [
+        {
+          'symbol': 'AAPL',
+          'side': 'BUY',
+          'quantity': 10,
+          'status': 'PENDING',
+          'cancellable': true,
+        },
+      ];
+
+    await tester.pumpWidget(_workspace(adapter));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('close-all-positions-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('确认撤销 1 笔挂单并重新预览'), findsOneWidget);
+    await tester.tap(find.text('确认撤销 1 笔挂单并重新预览'));
+    await tester.pumpAndSettle();
+
+    expect(adapter.requests.map((request) => request.path).toList(), [
+      ApiConstants.closeAllPositionsPreview,
+      ApiConstants.closeAllPositionsCancelConflicts,
+      ApiConstants.closeAllPositionsPreview,
+    ]);
+    expect(find.text('确认提交 1 笔平仓订单'), findsOneWidget);
+    await tester.tap(find.text('确认提交 1 笔平仓订单'));
+    await tester.pumpAndSettle();
+
+    expect(adapter.requests.last.path, ApiConstants.closeAllPositions);
+    expect(find.text('平仓订单已提交'), findsOneWidget);
+  });
+
+  testWidgets('stops when a same-symbol cancellation is unconfirmed', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final adapter = _TradingAdapter()
+      ..closeAllConflicts = [
+        {
+          'symbol': 'AAPL',
+          'side': 'BUY',
+          'quantity': 10,
+          'status': 'PENDING',
+          'cancellable': true,
+        },
+      ]
+      ..closeAllConflictCancellationTerminal = false;
+
+    await tester.pumpWidget(_workspace(adapter));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('close-all-positions-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认撤销 1 笔挂单并重新预览'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('撤单结果需核对'), findsOneWidget);
+    expect(find.textContaining('结果待核对'), findsOneWidget);
+    await tester.tap(find.text('关闭').last);
+    await tester.pumpAndSettle();
+
+    expect(adapter.requests.map((request) => request.path).toList(), [
+      ApiConstants.closeAllPositionsPreview,
+      ApiConstants.closeAllPositionsCancelConflicts,
+    ]);
+    expect(find.textContaining('不要重复操作'), findsOneWidget);
+  });
+
   testWidgets('keeps quick trading enabled when no positions can be closed', (
     tester,
   ) async {
@@ -3450,6 +3832,7 @@ Widget _workspace(
   Future<List<WatchlistItem>> Function(int loadCount)? watchlistLoader,
   Future<List<OrderResponse>> Function(int loadCount)? ordersLoader,
   Future<List<PositionResponse>> Function(int loadCount)? positionsLoader,
+  Future<List<AssetViewResponse>> Function(int loadCount)? assetViewsLoader,
   Map<String, MarketQuote>? marketQuotes,
   StateProvider<int?>? brokerAccountIdState,
   void Function()? onOrdersLoaded,
@@ -3464,6 +3847,7 @@ Widget _workspace(
   var watchlistLoadCount = 0;
   var orderLoadCount = 0;
   var positionLoadCount = 0;
+  var assetViewLoadCount = 0;
   return ProviderScope(
     overrides: [
       connectionNoticeProvider.overrideWith((ref) => connectionNotice),
@@ -3491,8 +3875,11 @@ Widget _workspace(
             Future.value(positions ?? [_position()]);
       }),
       assetViewProvider.overrideWith((ref) async {
+        assetViewLoadCount++;
         onAssetViewLoaded?.call();
-        return assetViews ?? const <AssetViewResponse>[];
+        return assetViewsLoader?.call(assetViewLoadCount) ??
+            assetViews ??
+            const <AssetViewResponse>[];
       }),
       portfolioSyncStatusProvider.overrideWith((ref) async {
         onSyncStatusLoaded?.call();
@@ -3531,6 +3918,7 @@ OrderResponse _order({
   double quantity = 10,
   double? filledQuantity = 0,
   double? price = 98,
+  String orderType = 'LIMIT',
   String status = 'PENDING',
 }) => OrderResponse(
   id: id,
@@ -3538,7 +3926,7 @@ OrderResponse _order({
   symbol: symbol,
   side: 'BUY',
   positionEffect: 'OPEN',
-  orderType: 'LIMIT',
+  orderType: orderType,
   timeInForce: 'DAY',
   brokerName: 'TASTYTRADE',
   quantity: quantity,
@@ -3712,10 +4100,14 @@ class _TradingAdapter implements HttpClientAdapter {
   final List<RequestOptions> requests = [];
   Completer<void>? cancellationGate;
   String orderValidityValue = 'REGULAR';
+  bool failCancellations = false;
   bool failReplacements = false;
   bool currentAccountBound = true;
   bool unbindOnNextOrder = false;
   bool emptyCloseAllPreview = false;
+  List<Map<String, dynamic>> closeAllConflicts = [];
+  bool closeAllConflictCancellationTerminal = true;
+  int closeAllPreviewCount = 0;
   Completer<void>? closeAllPreviewGate;
   int accountStatusReads = 0;
 
@@ -3743,6 +4135,7 @@ class _TradingAdapter implements HttpClientAdapter {
       await gate.future;
     }
     if (options.path == ApiConstants.closeAllPositionsPreview) {
+      closeAllPreviewCount++;
       await closeAllPreviewGate?.future;
     }
     if (options.path == ApiConstants.currentAccount) {
@@ -3767,6 +4160,9 @@ class _TradingAdapter implements HttpClientAdapter {
       currentAccountBound = false;
       return _resourceNotFoundResponse();
     }
+    if (failCancellations && options.method == 'DELETE') {
+      return _resourceNotFoundResponse();
+    }
     if (failReplacements && options.method == 'PUT') {
       return ResponseBody.fromString(
         jsonEncode({'message': 'mock unavailable'}),
@@ -3778,7 +4174,7 @@ class _TradingAdapter implements HttpClientAdapter {
     }
     if (options.method == 'PUT') {
       return ResponseBody.fromString(
-        jsonEncode({'externalOrderId': 'external-order-1'}),
+        jsonEncode({'id': 1}),
         200,
         headers: {
           Headers.contentTypeHeader: [Headers.jsonContentType],
@@ -3792,7 +4188,10 @@ class _TradingAdapter implements HttpClientAdapter {
       ApiConstants.closeAllPositionsPreview => {
         'clientOperationId': body['clientOperationId'],
         'snapshotFingerprint': List.filled(64, 'a').join(),
-        'orders': emptyCloseAllPreview
+        'conflictFingerprint': List.filled(64, 'b').join(),
+        'orders': closeAllPreviewCount == 1 && closeAllConflicts.isNotEmpty
+            ? <Map<String, dynamic>>[]
+            : emptyCloseAllPreview
             ? <Map<String, dynamic>>[]
             : [
                 {
@@ -3804,6 +4203,25 @@ class _TradingAdapter implements HttpClientAdapter {
                   'timeInForce': 'DAY',
                 },
               ],
+        'conflicts': closeAllPreviewCount == 1
+            ? closeAllConflicts
+            : <Map<String, dynamic>>[],
+      },
+      ApiConstants.closeAllPositionsCancelConflicts => {
+        'clientOperationId': body['clientOperationId'],
+        'allTerminal': closeAllConflictCancellationTerminal,
+        'results': closeAllConflicts
+            .map(
+              (conflict) => {
+                'symbol': conflict['symbol'],
+                'side': conflict['side'],
+                'quantity': conflict['quantity'],
+                'status': closeAllConflictCancellationTerminal
+                    ? 'CANCELLED'
+                    : 'UNKNOWN',
+              },
+            )
+            .toList(),
       },
       ApiConstants.closeAllPositions => {
         'clientOperationId': body['clientOperationId'],

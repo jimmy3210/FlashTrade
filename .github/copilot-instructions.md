@@ -63,6 +63,7 @@
 ## Dockerfile 与构建缓存规则
 
 - 基础镜像使用固定版本及 digest，避免 `latest` 或其他可变标签造成构建输入漂移；安全补丁更新时应主动更新 digest 并验证构建，不得长期冻结旧镜像。
+- Windows 开发时注意 Git/编辑器可能把 LF 自动转换为 CRLF：在 Linux 容器中执行的 shell 脚本（尤其带 shebang 的 entrypoint）必须保持 LF，并在对应模块的 `.gitattributes` 中显式设置 `text eol=lf`；不要为修复单个脚本而全局修改 `core.autocrlf` 或批量转换仓库文件。开发者可按个人偏好在仓库本地设置 `git config --local core.autocrlf true`，该设置仅保存在本机仓库配置中，不能替代提交到仓库的 `.gitattributes`。修改后用 `git ls-files --eol` 检查工作区和索引，必要时检查镜像内脚本首行；`exec ...: no such file or directory` 也可能是 CRLF 使 shebang 指向不存在的解释器。
 - 日常本地构建复用 Docker/BuildKit 缓存；不要默认添加 `--pull`、`--no-cache`，也不要运行 `docker builder prune` 或 `docker system prune` 清理缓存。需要刷新基础镜像时应作为有意的更新操作处理。
 - 将依赖清单放在源码之前复制，并在依赖清单变化时才重新安装依赖；源码复制应放在依赖安装之后。Java/Maven 与 Node/npm 构建应使用 BuildKit cache mount 持久复用依赖仓库（例如 `/root/.m2`、`/root/.npm`）。
 - 提供适合各模块的 `.dockerignore`，排除 `.git`、`node_modules`、`target`、`dist`、日志及其他不参与镜像构建且经常变化的文件，避免无关上下文变化拖慢构建或使缓存失效。

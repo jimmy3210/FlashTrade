@@ -1,6 +1,8 @@
 package com.tradex.flashtrade.controller;
 
 import com.tradex.flashtrade.dto.common.ApiResponse;
+import com.tradex.flashtrade.dto.notification.BrokerIncidentNotificationSettingsRequest;
+import com.tradex.flashtrade.dto.notification.BrokerIncidentNotificationSettingsResponse;
 import com.tradex.flashtrade.dto.notification.NotificationCampaignRequest;
 import com.tradex.flashtrade.dto.notification.NotificationCampaignResponse;
 import com.tradex.flashtrade.service.NotificationService;
@@ -28,6 +30,23 @@ public class AdminNotificationController {
 
     public AdminNotificationController(NotificationService notificationService) {
         this.notificationService = notificationService;
+    }
+
+    @GetMapping("/broker-incident-settings")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<ApiResponse<BrokerIncidentNotificationSettingsResponse>>
+            getBrokerIncidentNotificationSettings() {
+        return ResponseEntity.ok(ApiResponse.success(
+                notificationService.getBrokerIncidentNotificationSettings()));
+    }
+
+    @PutMapping("/broker-incident-settings")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<ApiResponse<BrokerIncidentNotificationSettingsResponse>>
+            updateBrokerIncidentNotificationSettings(
+                    @Valid @RequestBody BrokerIncidentNotificationSettingsRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                notificationService.updateBrokerIncidentNotificationSettings(request)));
     }
 
     @GetMapping

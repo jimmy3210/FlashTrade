@@ -131,6 +131,8 @@ GET /accounts/{account_number}/balances
 
 Sandbox 兼容性说明：2026-12-14 的运行日志观察到余额响应使用 `data.items` 外层结构，与上方官方 `data` 单对象示例不同。适配器同时兼容两种 envelope；对 `data.items` 仅接受唯一且 `account-number` 与请求路径一致的项目，避免读错账户或在响应含糊时伪造余额。生产环境实际回包形状尚未由本地运行日志验证。
 
+账户栏将 `cash-balance` 映射为统一摘要的现金余额，将 `equity-buying-power` 映射为股票购买力；不使用衍生品购买力替代股票购买力。字段缺失时按统一摘要的空值语义处理，不用其他字段或 0 填充。
+
 ## 7. 获取余额快照
 
 ### 接口
@@ -167,7 +169,7 @@ Adapter 按 `page-offset` 从 0 开始顺序分页，每页请求 250 条并按�
 - 已接入 `GET /accounts/{account_number}/transactions` 的 `Trade` 流水分页与成交映射；`BrokerSyncService` 首次读取历史，后续使用带两天重叠区间的增量读取。
 - 不提供账户发现管理接口。管理员在管理端新建券商账户时手动输入账户号；后端用该表单提交的 Tastytrade OAuth 凭证检查授权账户是否包含此账号，验证失败不会创建账户或保存凭证。
 - 本地券商账户与 FlashTrade 用户仍需分开创建；之后由获授权管理员在“用户账户绑定”页面，为同一公司的用户和账户建立绑定。账户创建或 OAuth 验证不会自动绑定交易用户。
-- 对 Tastytrade，绑定券商账户记录的 `api_environment` 是每次 REST 请求的环境依据：`MOCK` 不访问券商，`SANDBOX` 使用 Sandbox 主机和该账户保存的 Sandbox 凭证，`LIVE` 使用 Production 主机和该账户保存的 Production 凭证。该账户级配置在所有 Spring Profile 下生效；开发或测试部署若配置有效 Production 凭证，也能访问真实账户。
+- 对 Tastytrade，券商账户创建成功后券商和 `api_environment` 永久固定，与账户是否绑定或解除绑定用户无关。该环境是每次 REST 请求的依据：`MOCK` 不访问券商，`SANDBOX` 使用 Sandbox 主机和该账户保存的 Sandbox 凭证，`LIVE` 使用 Production 主机和该账户保存的 Production 凭证。该账户级配置在所有 Spring Profile 下生效；开发或测试部署若配置有效 Production 凭证，也能访问真实账户。
 - API 侧通过 `GET /api/v1/trade/current-account/summary` 和
   `GET /api/v1/trade/current-account/trading-status` 查询当前登录用户绑定账户的数据；账户号由后端绑定关系解析，不由客户端指定券商账户号。
 - 当前账户余额摘要读取后端按 `broker_account_id` 保存的最新读模型；首次无快照或快照超过 30 秒、环境不匹配、最近同步失败时，后端合并请求券商刷新并返回同步状态、最近成功时间及过期标记。失败时保留同一环境下的最后成功余额；环境切换时不展示其他环境的旧余额。
@@ -175,7 +177,7 @@ Adapter 按 `page-offset` 从 0 开始顺序分页，每页请求 250 条并按�
 - 有用户订阅私有 `/user/queue/account-summary` 队列时，后端最多每 30 秒为其绑定的 Tastytrade 账户安排一次 REST 余额刷新；同一账户请求在服务端合并，并受既有 Redis 共享限流器约束。同步完成或失败后仅发送余额更新通知，Flutter 再经授权 API 读取快照。Account Streamer 的账户通知也会触发余额同步。所有速率和间隔均为本地策略，不代表券商保证的实时性或官方配额；账户 Streamer 默认关闭。
 - 余额读模型只保留每个账户一份当前值，随账户删除级联清理，不形成历史余额账本。`MOCK` 环境的值是模拟数据，不代表券商账户余额。
 - API 侧通过 `GET /api/v1/trade/current-account/order-validity` 查询当前订单有效时段，返回 `PRE_MARKET`、`REGULAR`、`POST_MARKET`、`DAY` 或 `UNAVAILABLE`；账户号由后端绑定关系解析。
-- Tastytrade Client Secret 和 personal Grant Refresh Token 由管理员在对应券商账户的新建/编辑表单中输入，后端按账户和环境加密存储且不回显；尚未实现每位交易用户独立授权或 OAuth consent 流程。
+- Tastytrade Client Secret 和 personal Grant Refresh Token 由管理员在新建账户时配置，或在编辑时为账户固定环境轮换；后端按账户和环境加密存储且不回显。编辑接口不可更改券商或环境；尚未实现每位交易用户独立授权或 OAuth consent 流程。
 - Flutter 客户端的订单、持仓和余额列表读取 FlashTrade 数据库读模型：`orders` 保存 FlashTrade 下单记录及同步导入的 Tastytrade 原生订单，`order_source` 区分来源；`position_snapshot` 保存券商当前持仓投影，`positions` 保存按成交形成的开仓/平仓生命周期；`trades` 保留券商成交事实。当前尚未获取统一且可靠的合约乘数，故 `positions.realized_pnl` 保持为空，不以未乘数的价格差伪报已实现盈亏。`broker_account_balance_snapshot` 按账户覆盖保存现金、购买力、净清算价值、来源环境和最近成功时间。`broker_sync_state` 按本系统券商账户分别记录订单/持仓/余额的同步状态和最近成功时间。订单后台同步通常只拉取纽约当天的完整订单列表；日切时先快速补查前一日未完成订单，超过 10 分钟仍未终态则低频批量回查，不能逐单轮询或因未出现在列表中就将订单置为终态。具体规则见[订单提交后状态回读与后台批量同步](./orders.md#提交后获取订单状态与成交)。
 - 持仓快照由后端每 3 秒调度一次读取；多绑定账户按序轮转，并继续受 Tastytrade 共享持仓读取限流约束，因此 3 秒是调度间隔，不代表每个账户都有 3 秒的硬刷新保证。成功取得并校验券商响应后，先向私有 WSS `/user/queue/positions` 推送 `POSITION_UPDATE`，再异步更新 `position_snapshot`。成交同步以幂等 `trades` 记录驱动 `positions` 生命周期，支持加仓、部分平仓、全平和反向开仓；只有成交能确认平仓。快照缺少某标的而没有对应成交时，不伪造平仓记录，生命周期标为 `RECONCILIATION_REQUIRED`，当前投影仍按成功快照更新。迁移前的当前持仓仅回填为首次观察到的 `OPEN`，其历史完整性为 `PARTIAL`，不补造已丢失的开仓/平仓事实。持仓推送仍只使用券商持仓响应，不读取订单或聚合资产视图；异步写入失败会记录失败状态和安全日志，不会阻塞已发出的实时推送。`GET /api/v1/portfolio/positions` 只读取当前投影，不触发券商请求；Flutter 首次读取快照后由 WSS 更新，不进行定时 HTTP 轮询。
 - `GET /api/v1/portfolio/sync-status` 返回订单和持仓同步状态；Flutter 不定时轮询该接口，页面初始化、交易后更新或用户明确手动刷新时可读取。页面需保留最后已知数据，并在同步状态失败/延迟时明确呈现，不得把同步失败解释为无持仓或无订单。

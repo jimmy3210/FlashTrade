@@ -69,7 +69,7 @@ Market data 面板需要调用方提供 DXLink URL、短期行情 Token 和标�
 2. 后端向所选官方 OAuth Token Endpoint 发送 `grant_type=refresh_token` 请求，取得短期 Access Token；随后使用该临时 Token 检查账户归属。
 3. 验证成功后，后端使用 `BROKER_DEV_ACCOUNT_ENCRYPTION_KEY_FILE` 提供的 AES-GCM 密钥，将 Client Secret 和最新 Refresh Token 按券商账户 ID 与环境加密保存。凭证不进入响应 DTO、浏览器本地存储或普通日志。
 4. 后续 REST 请求按账户当前 `api_environment` 读取对应凭证；Access Token 在服务端 Redis 短期缓存。刷新 Refresh Token 时，只有数据库中的当前凭证仍与刷新请求一致才更新，避免覆盖并发轮换。
-5. 编辑账户时，同环境凭证字段留空表示保留当前已保存的凭证；更换凭证需同时填写两项。停用/关闭账户会在同一数据库事务中删除该账户所有 Tastytrade OAuth 凭证。
+5. 账户创建成功后券商和环境永久固定，与账户是否绑定或解除绑定用户无关；编辑时只允许为该账户固定环境轮换凭证。凭证字段留空表示保留当前已保存的凭证，更换凭证需同时填写两项。停用/关闭账户会在同一数据库事务中删除该账户所有 Tastytrade OAuth 凭证。
 
 Live 与 Sandbox 各自使用独立的 DXLink 会话；同一环境内的多个 Tastytrade 账户只有在保存相同 OAuth Grant 指纹时才共用该环境会话。`MOCK` 账户不会进入 DXLink 会话。行情订阅与推送按 `api_environment` 过滤，Sandbox 报价不会发送给 `LIVE` 或 `MOCK` 账户；两种外部环境同时存在时分别连接各自环境，不会互相禁用，也不会跨环境回退。
 

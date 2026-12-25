@@ -47,6 +47,12 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     Optional<Order> findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
             Long userId, String accountId, String brokerName, String externalOrderId);
 
+    List<Order> findByUserIdAndAccountIdAndBrokerNameAndExternalOrderIdIn(
+            Long userId, String accountId, String brokerName, List<String> externalOrderIds);
+
+    Optional<Order> findByIdAndUserIdAndAccountIdAndBrokerName(
+            Long id, Long userId, String accountId, String brokerName);
+
     Optional<Order> findByUserIdAndAccountIdAndBrokerNameAndClientOrderId(
             Long userId, String accountId, String brokerName, String clientOrderId);
 

@@ -81,7 +81,7 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 | 公司管理 | `/dashboard/companies` 及 create/edit/view | `companies/*` | 有 CRUD 页面路由；公司详情可查看和配置本公司的业务数据保留期限 |
 | 券商账户 | `/dashboard/broker-accounts` 及 create/edit/view | `broker-accounts/*` | 有账户管理路由 |
 | 用户账户绑定 | `/dashboard/user-broker-binding` | `broker-accounts/UserBrokerBinding.vue` | 有绑定页面；当前账户一对一绑定规则需与服务端一致 |
-| 券商环境选项 | 无独立页面 | 券商账户新建/编辑表单 | 不存在全局券商配置页面；Tastytrade 环境显示由只读部署选项 API 控制，凭证随账户保存 |
+| 券商环境选项 | 无独立页面 | 券商账户新建表单（编辑页只读） | 不存在全局券商配置页面；Tastytrade 环境显示由只读部署选项 API 控制，凭证随账户保存 |
 | 订单管理 | `/dashboard/orders` | `OrderManagement.vue` | 服务端分页、筛选和允许字段的服务端排序；有查看/标记能力；撤单在确认券商侧结果前保持禁用 |
 | 审计日志 | `/dashboard/audit-logs` | `AuditLogDashboard.vue` | 操作、登录、API 调用和系统事件支持多条件组合筛选、结果状态、时间范围及服务端分页；系统事件详情展示事件消息、关联资源/用户/订单及解决时间，不包含堆栈信息 |
 | 日志保留策略 | `/dashboard/log-retention` | `LogRetentionPolicy.vue` | 仅超级系统管理员可配置四类数据库审计日志期限和有效开关，并设置全局归档期限及时区/执行窗口（默认纽约时间）；有效策略在窗口内分批归档，到期后清理归档记录。此设置不管理服务器/容器日志文件 |
@@ -99,7 +99,7 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 | 用户管理 | `GET/POST /users`、`GET/PUT /users/{id}`、`POST /users/status`、`POST /users/{id}/password` | `UserAdminController` 使用管理员角色保护 |
 | 公司管理 | `GET/POST /api/v1/admin/companies`、`GET/PUT/DELETE /api/v1/admin/companies/{id}`、`POST /{id}/status` | 管理员角色保护；与 `/admin/**` 路径并存 |
 | 公司业务数据保留 | `GET/PUT /api/v1/admin/companies/{companyId}/data-retention` | 公司管理员仅管理本公司，超级管理员管理任意公司；后端做 Scope 校验和操作审计。90/120/180 天，无停用开关，修改立即生效 |
-| 券商账户 | `GET/POST /admin/broker-accounts`、`GET/PUT/DELETE /{id}`、`GET /{id}/reveal-account-number` | 常规响应中的账户号脱敏；完整账号仅 SUPER_ADMIN 在详情页显式揭示，记录 API 审计并禁止缓存 |
+| 券商账户 | `GET/POST /admin/broker-accounts`、`GET/PUT/DELETE /{id}`、`GET /{id}/reveal-account-number` | 常规响应中的账户号脱敏；完整账号仅 SUPER_ADMIN 在详情页显式揭示，记录 API 审计并禁止缓存；创建成功后券商和环境不可修改 |
 | 用户当前账户/绑定 | `GET /admin/broker-accounts/user/{userId}/current`、`POST /admin/broker-accounts/user/{userId}/bind/{accountId}`、`DELETE /admin/broker-accounts/user/{userId}/bind/{accountId}` | 仅平台超级管理员可变更；解绑仅清除当前绑定并保留账户记录与历史，使用预期账户 ID 防止旧状态误解绑 |
 | 券商环境选项 | `GET /admin/brokers/configs`、`GET /admin/brokers/configs/{brokerName}` | 只返回部署允许的账户环境选项；无全局模式/凭证更新 API |
 | 订单管理 | `GET /admin/orders`、`GET /admin/orders/{orderId}`、`PUT /admin/orders/{orderId}/mark`、`DELETE /admin/orders/{orderId}/cancel` | 管理员保护；“标记”和真实券商状态需区分 |
@@ -182,7 +182,8 @@ Vue Router 使用 History 模式，管理端入口由 Vite/Nginx 部署配置提
 
 - 账户列表/详情展示所属公司、券商、账户号（遵循最小暴露，可遮罩）、账户类型、Tastytrade 的 MOCK/SANDBOX/LIVE 环境、状态、开发者账号引用和当前绑定用户。
 - 新建账户指定所属公司，不选择用户，也不自动绑定；用户和账户均可在没有当前绑定的情况下存在。账户公司归属用于租户隔离，普通账户编辑不允许改变公司归属。
-- 新建/编辑校验公司、券商、券商开发者账号、账户号唯一性、账户类型、环境和状态；券商账户号按 `(broker_id, account_no)` 唯一。
+- 新建时选择券商和环境；账户创建成功后这两个路由字段永久不可修改，与账户是否绑定或解除绑定用户无关。需要其他券商或环境时创建独立账户记录。
+- 新建/编辑校验公司、券商、券商开发者账号、账户号唯一性、账户类型、环境和状态；更新接口必须拒绝券商或环境变化，券商账户号按 `(broker_id, account_no)` 唯一。
 - 账户关闭采用停用语义，不硬删除关联交易历史。
 - 用户绑定/切换显示当前绑定与目标账户，只允许选择同一公司的用户和 ACTIVE、未被其他用户绑定的账户；绑定关系两端各最多一条，并由数据库唯一约束和服务端事务共同保证。
 - 绑定成功后使缓存/会话中的旧账户上下文失效；下次交易须由服务端重新解析绑定和环境。
@@ -276,7 +277,7 @@ HTTP/1.1 400 Bad Request
 | 用户管理 | 列表、创建、编辑、启停、重置密码 | `/users/**` | 权限、唯一性、停用效果、密码不回显 |
 | 公司管理 | 列表、创建、编辑、启停/删除、配置办公/开发 IP 白名单 | `/api/v1/admin/companies/**`（白名单 API 待设计） | 关联组/用户一致；租户 IP 范围隔离；全局封禁优先；白名单变更有授权与审计 |
 | 系统安全设置 | 查看/解除临时 IP 封禁、维护管理员入口来源策略及全局规则 | 系统安全 API（待设计） | 仅平台安全管理员可操作；TTL、紧急恢复、全局封禁优先和变更审计有效 |
-| 券商账户 | CRUD、查看环境/状态 | `/admin/broker-accounts/**` | 账户号重复、无效券商/开发者账号、非活跃状态校验 |
+| 券商账户 | 创建、编辑允许属性、查看环境/状态 | `/admin/broker-accounts/**` | 账户号重复、无效券商/开发者账号、非活跃状态校验；账户创建成功后券商和环境不可修改，需要其他路由时创建独立账户 |
 | 用户账户绑定 | 查询当前账户、切换绑定 | `/admin/broker-accounts/user/**` | 绑定冲突被拒绝；切换后旧账户不能继续用于交易 |
 | 券商环境选项 | 查询部署允许的环境 | `/admin/brokers/configs/**` | 只读选项，不提供全局运行模式或凭证修改 |
 | 订单管理 | 查询、详情、标记、服务端分页/排序；撤单暂禁用 | `/admin/orders/**` | 排序字段映射到实体属性并限制白名单；标记与券商状态区分；撤单待具备券商侧结果核验；订单用户/账户范围正确 |
@@ -298,7 +299,7 @@ HTTP/1.1 400 Bad Request
 | 历史管理 Scope | `t_user_scope`（V40 已移除） | V11、V40 | 旧表没有运行时代码调用；当前公司 Scope 由 `admin_users.company_id` 解析，细粒度账户 Scope 仍未实现。 |
 | 券商主数据 | `t_broker` | V8 | 券商代码、显示名、授权类型和启用状态 |
 | 券商开发者账号 | `t_broker_dev_account` | V8 | App Key/Secret 和启用状态；凭证应迁移到密钥管理或加密存储，禁止明文回显 |
-| 券商账户 | `t_broker_account` | V8、V17、V41 | 公司归属、券商、账户号、类型、状态、开发者账号、API 环境；账户表不保存绑定用户 |
+| 券商账户 | `t_broker_account` | V8、V17、V41 | 公司归属、券商、账户号、类型、状态、开发者账号、API 环境；券商和环境创建成功后固定，账户表不保存绑定用户 |
 | 用户当前绑定 | `t_user_broker_account_binding.user_id/broker_account_id` | V39 | 唯一的当前绑定关系；列表、绑定、切换、解绑均以此表为准 |
 | 账户权限 | `t_broker_account_permission` | V8 | TRADE/READ_ONLY 等账户能力；必须在服务端校验 |
 | Tastytrade OAuth 凭证 | `t_tastytrade_account_oauth_credentials` | V35 | 按券商账户 ID 和环境保存 Client Secret/Refresh Token 的 AES-GCM 密文；V35 删除旧全局凭证表和 `t_broker_runtime_config`，旧数据不迁移 |

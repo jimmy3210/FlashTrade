@@ -4,7 +4,81 @@
 
 ## 1. 目的与边界
 
-定义 FlashTrade 从本地 Mock、券商 Sandbox 到生产 API 的安全切换方式。切换只影响后端 Adapter；Flutter、Web 和获授权 API 客户端始终调用 FlashTrade 后端，不直接访问券商。
+定义 FlashTrade 的 Mock、券商 Sandbox 和生产 API 账户路由方式。券商和环境在券商账户创建时确定，账户创建成功后不可修改；Flutter、Web 和获授权 API 客户端始终调用 FlashTrade 后端，不直接访问券商。
+
+## 1.1 统一架构规则（长期目标）
+
+本系统只维护一份交易、持仓、账户、订单和行情领域逻辑。券商和外部环境不是领域分支：
+
+```text
+UI / API
+  -> FlashTrade 核心服务（唯一业务逻辑）
+  -> BrokerClient 统一接口
+  -> 具体券商 Adapter 或 Mock Adapter
+  -> Trade / Sandbox / Production 数据源
+```
+
+### 核心服务禁止事项
+
+核心交易、持仓、同步、下单和展示逻辑不得出现：
+
+- `if (brokerName == "TRADIER")`
+- `if (apiEnvironment == "SANDBOX")`
+- `if (mode == BrokerMode.MOCK)`
+- 根据券商或环境决定是否成交、是否撤单、是否持仓或是否保存数据；
+- 根据券商或环境生成不同的本地状态机；
+- UI 为测试环境或生产环境维护独立交易逻辑。
+
+允许核心按以下统一能力工作：
+
+- `BrokerPortfolio`
+- `BrokerAccountSummary`
+- `BrokerOrder`
+- `BrokerTrade`
+- `MarketData`
+- `PlaceOrderResult`
+- `BrokerClient` 下的统一下单、改单、撤单、查单和查询接口。
+
+### Adapter 与数据源边界
+
+每个券商实现同一个 `BrokerClient`，负责：
+
+- 封装认证差异；
+- 将券商请求参数转换为统一领域请求；
+- 将券商响应转换为统一领域响应；
+- 选择生产、Sandbox 或 Mock 数据源；
+- 处理供应商限流、重试、超时和未知交易结果；
+- 不把供应商字段泄漏成核心领域状态；
+- 不把环境差异泄漏成核心领域状态。
+
+Mock、Sandbox 和 Production 是同一 Adapter 的外部数据源，不是三套本系统业务代码：
+
+| 数据源 | 用途 | 外部请求 |
+|---|---|---|
+| Mock | 回归测试、演示、异常场景 | 不调用券商 |
+| Sandbox | 虚拟账户和集成验证 | 固定 Sandbox 主机及对应测试凭证 |
+| Production | 真实账户交易和数据 | 固定 Production 主机及对应生产凭证 |
+
+Mock 的职责：
+
+- 实现与真实 Adapter 相同的统一契约；
+- 支持成功、部分成交、拒绝、撤单、改单、限流、超时和未知结果；
+- 不含生产业务分支；
+- 不维护一套独立于真实 Adapter 的订单状态机；
+- 主要用于后端回归测试、Flutter 回归测试和受控演示；
+- 不得被核心逻辑作为“快捷成功”或绕过风控的分支。
+
+环境只在创建券商账户时选择，Adapter 出站时读取账户固定路由：
+
+```text
+账户 api_environment
+  -> Adapter 解析环境
+  -> 选择 Base URL 和凭证
+  -> 统一接口调用
+  -> 统一 DTO 返回
+```
+
+账户创建成功后，不得修改其券商或环境。需要其他券商或环境时，必须创建独立账户记录，并按授权流程绑定用户；不得通过编辑账户或故障回退改变路由。
 
 当前 Tastytrade 已实现按券商账户路由 Sandbox/Production REST 并使用账户级加密 OAuth 凭证，但真实 Sandbox/Production 端到端验收尚未完成。任何部署都能为 Tastytrade 账户选择 `MOCK`、`SANDBOX` 或 `LIVE`；开发/测试部署若保存有效 Production 凭证，同样可能访问真实账户。其他券商仍未接入账户级环境，使用 MOCK。
 
@@ -16,11 +90,12 @@
 | `SANDBOX` | 券商提供的测试环境；Tastytrade 账户级选项 | 使用该账户的 Sandbox 凭证和固定 Sandbox 主机 |
 | `PRODUCTION`（管理端显示 `LIVE`） | 券商生产环境；Tastytrade 账户级选项 | 使用该账户的 Production 凭证和固定 Production 主机 |
 
-## 3. 账户环境与切换
+## 3. 账户环境与不可变路由
 
 Tastytrade 账户的 `api_environment` 是该账户外部请求的唯一环境依据；不会从全局券商模式、Spring Profile、请求参数或凭证存在与否推断环境。
 
-- 账户由有权限的平台管理员创建或切换环境；切换到 Sandbox/Live 时，必须提交目标环境对应的凭证。
+- 有权限的平台管理员在创建账户时选择券商和环境；账户创建成功后，这两个字段永久固定，即使账户尚未绑定用户或之后解除绑定也不可更改。
+- 需要使用另一券商或环境时，创建独立券商账户记录并配置该账户自己的凭证；不得将现有账户切换到 `MOCK`、`SANDBOX`、`LIVE` 或另一家券商。
 - 后端先验证 OAuth 凭证，再核对供应商授权账户包含输入的账户号；成功后按账户与环境加密保存。
 - 用户交易请求从后端解析出的绑定账户读取环境和凭证；客户端不能在请求中指定环境、账户号或 API URL 来改变路由。
 - 账户状态、身份/公司 Scope、资源归属、风控、幂等和审计仍由后端独立校验。环境配置不替代这些授权。
@@ -31,7 +106,7 @@ Tastytrade 账户的 `api_environment` 是该账户外部请求的唯一环境�
 
 - Tastytrade API 主机和 OAuth 端点由服务端属性固定配置，并按 Sandbox/Production 环境映射；不得接受前端传入 URL，也不得以数据库中的任意 `base_url` 作为网络目标。
 - 服务端校验 Tastytrade 主机必须匹配相应官方 HTTPS 地址；配置无效时拒绝该环境，不回退到其他主机。
-- 管理 API 不读取或回显 API URL；管理端只展示服务器支持的账户环境。
+- 管理 API 不读取或回显 API URL；创建账户时管理端展示服务器支持的环境，编辑账户时券商和环境只读。
 - Tastytrade Client Secret 和 OAuth Refresh Token 按券商账户及环境加密存储；Access Token 在服务端短期缓存。秘密不得出现在普通环境参数、API 响应、前端或日志中。
 - 需要分别确认各券商的认证、令牌刷新/撤销、账户授权、市场数据权限和 Sandbox 规则。仅有 URL 和 key 不足以完成接入。
 - 现有实现已体现券商认证差异，例如 Schwab OAuth 配置、E*TRADE OAuth 1.0a，以及 Tastyworks Session Token；Adapter 应继续封装提供方差异。
@@ -52,8 +127,8 @@ Tastytrade 账户的 `api_environment` 是该账户外部请求的唯一环境�
 
 ## 7. 管理与运维
 
-- 管理端展示 `MOCK`、`SANDBOX` 和 `LIVE`，并在切换到 `LIVE` 时要求显式确认真实账户风险；不提供自定义 URL 功能。
-- 环境变更记录操作者、时间、券商账户、旧/新环境和结果；不得记录凭证。
+- 新建账户时管理端展示 `MOCK`、`SANDBOX` 和 `LIVE`，并在创建 `LIVE` 账户时要求显式确认真实账户风险；编辑账户时不提供券商或环境修改功能，也不提供自定义 URL。
+- 账户创建记录券商、环境和操作者；之后账户资料更新不得改写券商或环境，凭证轮换仅限同一账户和固定环境。
 - 开放 Sandbox 前逐券商完成认证、行情、账户、下单、撤单、查单、限流、超时/未知状态和隔离测试。
 - 开放生产前另行完成明确授权、凭证管理、风险审批、操作确认、审计告警、限流、回退和专项验收。
 - `MOCK` 账户不执行券商网络调用。Sandbox/Live 请求只有在对应账户凭证有效时才会发出；不要在开发或测试部署配置真实 Production 凭证。

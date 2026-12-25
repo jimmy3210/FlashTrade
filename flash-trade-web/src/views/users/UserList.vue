@@ -93,10 +93,10 @@
             {{ row.brokerName || '—' }}
           </template>
         </el-table-column>
-        <el-table-column label="每股平台费" min-width="120">
+        <el-table-column label="每 10,000 股平台费" min-width="175">
           <template #default="{ row }: { row: UserAdmin }">
-            ${{ formatFee(row.platformFeePerShare ?? row.defaultPlatformFeePerShare) }}
-            <span v-if="row.platformFeePerShare == null" class="default-fee-label">默认</span>
+            ${{ formatFee(row.platformFeePer10000Shares ?? row.defaultPlatformFeePer10000Shares) }}
+            <span v-if="row.platformFeePer10000Shares == null" class="default-fee-label">默认</span>
           </template>
         </el-table-column>
         <el-table-column prop="role" label="角色" width="140">
@@ -206,8 +206,8 @@ interface UserAdmin {
   companyName: string | null
   role: string
   deleteFlag: number
-  platformFeePerShare: number | null
-  defaultPlatformFeePerShare: number
+  platformFeePer10000Shares: number | null
+  defaultPlatformFeePer10000Shares: number
 }
 
 interface PasswordForm {
@@ -285,7 +285,10 @@ watch(() => passwordForm.password, () => {
 })
 
 const validatePassword = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-  const error = validatePasswordPolicy(value)
+  const error = validatePasswordPolicy(value, [
+    selectedUser.value?.username,
+    selectedUser.value?.loginId
+  ])
   callback(error ? new Error(error) : undefined)
 }
 
@@ -328,6 +331,9 @@ const loadUsers = async () => {
           || typeof user.username !== 'string'
           || typeof user.role !== 'string'
           || (user.deleteFlag !== 0 && user.deleteFlag !== 1)
+          || (user.platformFeePer10000Shares != null
+            && !Number.isFinite(user.platformFeePer10000Shares))
+          || !Number.isFinite(user.defaultPlatformFeePer10000Shares)
           || (user.accountUserId !== null && typeof user.accountUserId !== 'string')
           || (user.brokerName !== null && typeof user.brokerName !== 'string')
           || (user.companyId != null && (!Number.isSafeInteger(user.companyId) || user.companyId <= 0))
@@ -358,7 +364,7 @@ const resetFilters = () => {
 
 const formatFee = (fee: number | null | undefined) => {
   if (fee == null || !Number.isFinite(fee)) return '—'
-  return fee.toFixed(8).replace(/0+$/, '').replace(/\.$/, '')
+  return fee.toFixed(4)
 }
 
 const roleLabel = (role: string) => ({

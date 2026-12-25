@@ -23,6 +23,7 @@ import com.tradex.flashtrade.dto.admin.UserAdminDto;
 import com.tradex.flashtrade.dto.admin.UserCreateRequest;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
+import com.tradex.flashtrade.security.PasswordPolicy;
 import com.tradex.flashtrade.security.TenantScopeService;
 
 import jakarta.validation.constraints.NotNull;
@@ -33,7 +34,7 @@ public class AdminUserService {
 
     private static final String USER_SELECT = "SELECT u.id AS user_id, u.user_id AS login_id, u.user_name AS username, u.role, u.enabled, " +
             "u.company_id AS company_id, c.name AS company_name, " +
-            "u.platform_fee_per_share AS platform_fee_per_share, " +
+            "u.platform_fee_per_10000_shares_units AS platform_fee_units, " +
             "a.account_no AS account_user_id, b.broker_code AS broker_name " +
             "FROM users u " +
             "LEFT JOIN t_user_broker_account_binding binding ON binding.user_id = u.id " +
@@ -82,6 +83,10 @@ public class AdminUserService {
         return jdbc.query(sql, (rs, rowNum) -> mapUserRow(rs));
     }
 
+    public BigDecimal getDefaultPlatformFeePer10000Shares() {
+        return platformFeePolicy.getDefaultRatePer10000Shares();
+    }
+
     public UserAdminDto getUser(@NotNull Long userId) {
         OptionalLong companyScope = tenantScopeService.currentCompanyScope();
         String sql = USER_SELECT +
@@ -102,8 +107,9 @@ public class AdminUserService {
         if (request == null) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "请求不能为空");
         }
-        if (request.isPlatformFeePerShareSpecified()) {
-            platformFeePolicy.validateOverride(request.getPlatformFeePerShare());
+        if (request.isPlatformFeeRateSpecified()) {
+            platformFeePolicy.validateOverridePer10000Shares(
+                    requestedPlatformFeePer10000Shares(request));
         }
         rejectBrokerBindingFields(request);
         if (request.getUserId() == null || request.getUserId().isBlank()
@@ -119,24 +125,27 @@ public class AdminUserService {
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "密码不能为空");
         }
+        String username = request.getUsername().trim();
+        PasswordPolicy.validateUserPassword(request.getPassword(), username, loginId);
 
         String hashed = passwordEncoder.encode(request.getPassword());
 
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO users (user_id, user_name, password_hash, role, company_id, platform_fee_per_share, enabled, created_at, updated_at) " +
+                    "INSERT INTO users (user_id, user_name, password_hash, role, company_id, platform_fee_per_10000_shares_units, enabled, created_at, updated_at) " +
                     "VALUES (?, ?, ?, ?, ?, ?, 1, NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, loginId);
-            ps.setString(2, request.getUsername().trim());
+            ps.setString(2, username);
             ps.setString(3, hashed);
             ps.setString(4, "ROLE_TRADER");
             ps.setLong(5, companyId);
-            if (request.getPlatformFeePerShare() == null) {
-                ps.setNull(6, java.sql.Types.DECIMAL);
+            BigDecimal ratePer10000Shares = requestedPlatformFeePer10000Shares(request);
+            if (ratePer10000Shares == null) {
+                ps.setNull(6, java.sql.Types.BIGINT);
             } else {
-                ps.setBigDecimal(6, request.getPlatformFeePerShare());
+                ps.setLong(6, platformFeePolicy.toStorageUnitsPer10000Shares(ratePer10000Shares));
             }
             return ps;
         }, keyHolder);
@@ -162,7 +171,8 @@ public class AdminUserService {
                 "POST",
                 201,
                 null);
-        if (request.getPlatformFeePerShare() != null) {
+        BigDecimal requestedRatePer10000Shares = requestedPlatformFeePer10000Shares(request);
+        if (requestedRatePer10000Shares != null) {
             auditLogger.logOperation(
                     null,
                     currentUsername(),
@@ -171,7 +181,7 @@ public class AdminUserService {
                     userId,
                     created.getUsername(),
                     null,
-                    request.getPlatformFeePerShare(),
+                    requestedRatePer10000Shares,
                     "创建用户时设置专属平台手续费",
                     null,
                     "/users",
@@ -196,12 +206,16 @@ public class AdminUserService {
         Long companyId = request.getCompanyId();
         validateCompanyAssignment(companyId);
         UserAdminDto existing = getUser(userId);
-        BigDecimal platformFeePerShare = request.isPlatformFeePerShareSpecified()
-                ? request.getPlatformFeePerShare()
-                : existing.getPlatformFeePerShare();
-        if (request.isPlatformFeePerShareSpecified()) {
-            platformFeePolicy.validateOverride(platformFeePerShare);
+        boolean platformFeeSpecified = request.isPlatformFeeRateSpecified();
+        BigDecimal platformFeePer10000Shares = platformFeeSpecified
+                ? requestedPlatformFeePer10000Shares(request)
+                : existing.getPlatformFeePer10000Shares();
+        if (platformFeeSpecified) {
+            platformFeePolicy.validateOverridePer10000Shares(platformFeePer10000Shares);
         }
+        Long platformFeeUnits = platformFeePer10000Shares == null
+                ? null
+                : platformFeePolicy.toStorageUnitsPer10000Shares(platformFeePer10000Shares);
         if (request.getUserId().isBlank()
                 || !Objects.equals(existing.getLoginId(), request.getUserId().trim())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "登录 ID 创建后不可修改");
@@ -215,7 +229,7 @@ public class AdminUserService {
 
         StringBuilder sql = new StringBuilder(
                 "UPDATE users SET user_name = ?, company_id = ?, role = ?, enabled = ?, " +
-                        "platform_fee_per_share = ?, updated_at = NOW()");
+                        "platform_fee_per_10000_shares_units = ?, updated_at = NOW()");
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
             sql.append(", password_hash = ?, auth_version = auth_version + 1");
         }
@@ -225,13 +239,15 @@ public class AdminUserService {
         String role = existing.getRole();
         String password = request.getPassword();
         if (password != null && !password.isBlank()) {
+            PasswordPolicy.validateUserPassword(
+                    password, username, existing.getLoginId());
             Object[] args = new Object[]{
-                    username, companyId, role, enabled, platformFeePerShare,
+                    username, companyId, role, enabled, platformFeeUnits,
                     passwordEncoder.encode(password), userId};
             jdbc.update(sql.toString(), args);
         } else {
             Object[] args = new Object[]{
-                    username, companyId, role, enabled, platformFeePerShare, userId};
+                    username, companyId, role, enabled, platformFeeUnits, userId};
             jdbc.update(sql.toString(), args);
         }
 
@@ -253,7 +269,7 @@ public class AdminUserService {
                     200,
                     null);
         }
-        if (!sameRate(existing.getPlatformFeePerShare(), platformFeePerShare)) {
+        if (!sameRate(existing.getPlatformFeePer10000Shares(), platformFeePer10000Shares)) {
             auditLogger.logOperation(
                     null,
                     currentUsername(),
@@ -261,8 +277,8 @@ public class AdminUserService {
                     "USER",
                     userId,
                     updated.getUsername(),
-                    existing.getPlatformFeePerShare(),
-                    platformFeePerShare,
+                    existing.getPlatformFeePer10000Shares(),
+                    platformFeePer10000Shares,
                     "更新用户专属平台手续费",
                     null,
                     "/users/" + userId,
@@ -279,9 +295,8 @@ public class AdminUserService {
         if (password == null || password.isBlank()) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "密码不能为空");
         }
-        if (!existsByUserId(userId)) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "用户不存在: " + userId);
-        }
+        UserAdminDto target = getUser(userId);
+        PasswordPolicy.validateUserPassword(password, target.getUsername(), target.getLoginId());
         jdbc.update(
                 "UPDATE users SET password_hash = ?, auth_version = auth_version + 1, updated_at = NOW() WHERE id = ?",
                 passwordEncoder.encode(password),
@@ -365,9 +380,20 @@ public class AdminUserService {
         String accountNo = rs.getString("account_user_id");
         dto.setAccountUserId(accountNo == null ? null : BrokerAccountDto.maskAccountNo(accountNo));
         dto.setBrokerName(rs.getString("broker_name"));
-        dto.setPlatformFeePerShare(rs.getBigDecimal("platform_fee_per_share"));
-        dto.setDefaultPlatformFeePerShare(platformFeePolicy.getDefaultRatePerShare());
+        Number feeUnits = (Number) rs.getObject("platform_fee_units");
+        dto.setPlatformFeePer10000Shares(feeUnits == null
+                ? null
+                : platformFeePolicy.fromStorageUnitsPer10000Shares(feeUnits.longValue()));
+        dto.setDefaultPlatformFeePer10000Shares(platformFeePolicy.getDefaultRatePer10000Shares());
         return dto;
+    }
+
+    private BigDecimal requestedPlatformFeePer10000Shares(UserCreateRequest request) {
+        try {
+            return request.getRequestedPlatformFeePer10000Shares();
+        } catch (IllegalStateException exception) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, exception.getMessage());
+        }
     }
 
     private String currentUsername() {

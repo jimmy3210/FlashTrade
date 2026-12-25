@@ -4,6 +4,7 @@ import com.tradex.flashtrade.entity.OrderSide;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.LocalDateTime;
 
 @Schema(description = "成交记录")
@@ -11,7 +12,8 @@ public class TradeResponse {
 
     @Schema(description = "成交 ID", example = "1")
     private Long id;
-    @Schema(description = "账户 ID", example = "dev-account-001")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String accountId;
     @Schema(description = "股票代码", example = "AAPL")
     private String symbol;
@@ -25,11 +27,16 @@ public class TradeResponse {
     private BigDecimal commission;
     @Schema(description = "平台手续费", example = "0.40")
     private BigDecimal platformFee;
-    @Schema(description = "成交时适用的平台手续费单价（美元/股）", example = "0.004")
+    @Schema(description = "成交时适用的平台手续费（美元/10,000 股）", example = "40")
+    private BigDecimal platformFeeRatePer10000Shares;
+    @Schema(description = "成交时适用的平台手续费单价（美元/股），兼容旧客户端", example = "0.004",
+            deprecated = true)
     private BigDecimal platformFeeRatePerShare;
-    @Schema(description = "券商名称", example = "SCHWAB")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String brokerName;
-    @Schema(description = "外部成交编号")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String externalTradeId;
     @Schema(description = "关联订单 ID")
     private Long orderId;
@@ -49,6 +56,10 @@ public class TradeResponse {
         public Builder price(BigDecimal v)         { r.price = v; return this; }
         public Builder commission(BigDecimal v)    { r.commission = v; return this; }
         public Builder platformFee(BigDecimal v)   { r.platformFee = v; return this; }
+        public Builder platformFeeRatePer10000Shares(BigDecimal v) {
+            r.platformFeeRatePer10000Shares = v;
+            return this;
+        }
         public Builder platformFeeRatePerShare(BigDecimal v) {
             r.platformFeeRatePerShare = v;
             return this;
@@ -69,6 +80,7 @@ public class TradeResponse {
     public BigDecimal getPrice()     { return price; }
     public BigDecimal getCommission(){ return commission; }
     public BigDecimal getPlatformFee() { return platformFee; }
+    public BigDecimal getPlatformFeeRatePer10000Shares() { return platformFeeRatePer10000Shares; }
     public BigDecimal getPlatformFeeRatePerShare() { return platformFeeRatePerShare; }
     public String getBrokerName()    { return brokerName; }
     public String getExternalTradeId(){ return externalTradeId; }

@@ -1780,7 +1780,7 @@ public class TastytradeRestClient {
                     "Tastytrade 请求频率过高，已停止自动重试",
                     responseDetails(status, requestId, supportIdentifier, details));
         }
-        if (status >= 500) {
+        if (status >= 500 && status < 600) {
             log.error("Tastytrade API error status={} providerCode={} providerMessage={} "
                             + "providerErrors={} providerWarnings={} providerRequestId={} "
                             + "providerSupportIdentifier={}",

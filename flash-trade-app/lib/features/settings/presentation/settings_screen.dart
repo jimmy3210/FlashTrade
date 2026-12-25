@@ -149,6 +149,7 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
       return switch (apiError.code) {
         'CURRENT_PASSWORD_INVALID' => l10n.settingsCurrentPasswordIncorrect,
         'PASSWORD_UNCHANGED' => l10n.settingsPasswordUnchanged,
+        'PASSWORD_CONTAINS_IDENTITY' => l10n.settingsPasswordContainsIdentity,
         _ => l10n.settingsPasswordChangeFailed,
       };
     }
@@ -581,6 +582,16 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
   }
 
   Widget _buildPasswordForm(AppLocalizations l10n) {
+    return ref
+        .watch(currentProfileProvider)
+        .when(
+          loading: () => _profileLoading(l10n),
+          error: (_, _) => _profileLoadError(l10n),
+          data: (profile) => _passwordForm(l10n, profile),
+        );
+  }
+
+  Widget _passwordForm(AppLocalizations l10n, TraderProfile profile) {
     return Form(
       key: _formKey,
       child: Column(
@@ -635,6 +646,17 @@ class _SettingsDialogState extends ConsumerState<SettingsDialog> {
                   !RegExp(r'[0-9]').hasMatch(value) ||
                   !RegExp(r'[^A-Za-z0-9\s]').hasMatch(value)) {
                 return '密码须包含小写字母、至少一个大写字母、数字和特殊字符';
+              }
+              final normalizedPassword = value.toLowerCase();
+              if ([profile.username, profile.userId].any((identity) {
+                final trimmedIdentity = identity.trim();
+                if (trimmedIdentity.isEmpty) return false;
+                final normalizedIdentity = trimmedIdentity.toLowerCase();
+                return normalizedPassword == normalizedIdentity ||
+                    (trimmedIdentity.length >= 4 &&
+                        normalizedPassword.contains(normalizedIdentity));
+              })) {
+                return l10n.settingsPasswordContainsIdentity;
               }
               if (value == _currentPasswordController.text) {
                 return l10n.settingsPasswordUnchanged;

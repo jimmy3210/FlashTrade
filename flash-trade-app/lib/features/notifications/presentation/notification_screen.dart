@@ -139,11 +139,38 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
           final notification = items[index];
           return _NotificationListTile(
             notification: notification,
+            title: _notificationTitle(context, notification),
+            content: _notificationContent(context, notification),
             onTap: () => _showDetails(context, notification),
           );
         },
       ),
     );
+  }
+
+  String _notificationTitle(BuildContext context, UserNotification notification) {
+    final l10n = AppLocalizations.of(context);
+    return switch (notification.type) {
+      NotificationType.brokerApiUnavailable =>
+        l10n.notificationsBrokerUnavailableTitle,
+      NotificationType.brokerApiRecovered =>
+        l10n.notificationsBrokerRecoveredTitle,
+      NotificationType.campaign => notification.title,
+    };
+  }
+
+  String _notificationContent(
+    BuildContext context,
+    UserNotification notification,
+  ) {
+    final l10n = AppLocalizations.of(context);
+    return switch (notification.type) {
+      NotificationType.brokerApiUnavailable =>
+        l10n.notificationsBrokerUnavailableContent,
+      NotificationType.brokerApiRecovered =>
+        l10n.notificationsBrokerRecoveredContent,
+      NotificationType.campaign => notification.content,
+    };
   }
 
   Widget _emptyState(AppLocalizations l10n) {
@@ -198,6 +225,8 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
           height: math.max(240.0, math.min(420.0, screenSize.height - 48)),
           child: _NotificationDetail(
             notification: notification,
+            title: _notificationTitle(context, notification),
+            content: _notificationContent(context, notification),
             onMarkRead: notification.isRead
                 ? null
                 : () => _markRead(detailContext, notification),
@@ -243,10 +272,14 @@ class _NotificationDialogState extends ConsumerState<NotificationDialog> {
 class _NotificationListTile extends StatelessWidget {
   const _NotificationListTile({
     required this.notification,
+    required this.title,
+    required this.content,
     required this.onTap,
   });
 
   final UserNotification notification;
+  final String title;
+  final String content;
   final VoidCallback onTap;
 
   @override
@@ -285,7 +318,7 @@ class _NotificationListTile extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            notification.title,
+                            title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -321,7 +354,7 @@ class _NotificationListTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      notification.content,
+                      content,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -344,10 +377,14 @@ class _NotificationListTile extends StatelessWidget {
 class _NotificationDetail extends StatelessWidget {
   const _NotificationDetail({
     required this.notification,
+    required this.title,
+    required this.content,
     required this.onMarkRead,
   });
 
   final UserNotification notification;
+  final String title;
+  final String content;
   final VoidCallback? onMarkRead;
 
   @override
@@ -382,7 +419,7 @@ class _NotificationDetail extends StatelessWidget {
             ],
           ),
           Text(
-            notification.title,
+            title,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
               color: AppColors.textPrimary,
               fontWeight: FontWeight.w600,
@@ -400,7 +437,7 @@ class _NotificationDetail extends StatelessWidget {
           Expanded(
             child: SingleChildScrollView(
               child: SelectableText(
-                notification.content,
+                content,
                 style: const TextStyle(
                   color: AppColors.textPrimary,
                   height: 1.5,

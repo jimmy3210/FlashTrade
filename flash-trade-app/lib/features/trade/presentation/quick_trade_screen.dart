@@ -193,7 +193,7 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
     try {
       await ref
           .read(ordersRepositoryProvider)
-          .cancelOrder(order.externalOrderId);
+          .cancelOrder(order.id);
       if (!mounted) return;
       ref.invalidate(ordersProvider);
       _showMessage('取消请求已提交，最终状态会在订单一览更新', AppColors.gain);
@@ -212,8 +212,7 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
 
   Future<void> _replaceOrder(OrderResponse order) async {
     final orderType = (order.orderType ?? '').toUpperCase();
-    if (order.brokerName != 'TASTYTRADE' ||
-        !{'MARKET', 'LIMIT'}.contains(orderType) ||
+    if (!{'MARKET', 'LIMIT'}.contains(orderType) ||
         order.positionEffect == null ||
         order.quantity != order.quantity.truncateToDouble()) {
       _showMessage('该订单不支持改单', AppColors.loss);
@@ -323,7 +322,7 @@ class _QuickTradeScreenState extends ConsumerState<QuickTradeScreen> {
       await ref
           .read(ordersRepositoryProvider)
           .replaceOrder(
-            order.externalOrderId,
+            order.id,
             symbol: order.symbol,
             side: order.side,
             positionEffect: order.positionEffect!,
@@ -1382,7 +1381,6 @@ class _OrdersPanel extends StatelessWidget {
                               order.status == 'PARTIALLY_FILLED';
                           final canReplace =
                               order.status == 'PENDING' &&
-                              order.brokerName == 'TASTYTRADE' &&
                               {'MARKET', 'LIMIT'}.contains(
                                 (order.orderType ?? '').toUpperCase(),
                               ) &&

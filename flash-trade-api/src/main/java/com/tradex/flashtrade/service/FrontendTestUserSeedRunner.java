@@ -5,6 +5,7 @@ import com.tradex.flashtrade.entity.Role;
 import com.tradex.flashtrade.entity.User;
 import com.tradex.flashtrade.repository.OperationLogRepository;
 import com.tradex.flashtrade.repository.UserRepository;
+import com.tradex.flashtrade.security.PasswordPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -76,6 +77,10 @@ public class FrontendTestUserSeedRunner implements ApplicationRunner {
             if (password.length() < 16) {
                 throw new IllegalStateException(
                         "Frontend test user password must be at least 16 characters");
+            }
+            if (PasswordPolicy.containsIdentity(password, normalizedUsername)) {
+                throw new IllegalStateException(
+                        "Frontend test user password must not contain its username or user ID");
             }
         } else {
             if (existing.getRole() != Role.ROLE_TRADER) {

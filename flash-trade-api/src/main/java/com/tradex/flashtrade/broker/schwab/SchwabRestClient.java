@@ -5,6 +5,7 @@ import com.tradex.flashtrade.broker.schwab.dto.SchwabAccountPositions;
 import com.tradex.flashtrade.broker.schwab.dto.SchwabOrderResponse;
 import com.tradex.flashtrade.broker.schwab.dto.SchwabTransaction;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerHttpResponseException;
 import com.tradex.flashtrade.service.BrokerConfigService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -151,6 +152,9 @@ public class SchwabRestClient {
         }
         if (statusCode == HttpStatus.TOO_MANY_REQUESTS.value()) {
             return new BrokerApiException(BROKER_NAME, statusCode, "已触发 Schwab API 速率限制");
+        }
+        if (statusCode >= 500 && statusCode < 600) {
+            return new BrokerHttpResponseException(BROKER_NAME, statusCode, "Schwab API 错误: " + msg);
         }
         return new BrokerApiException(BROKER_NAME, statusCode, "Schwab API 错误: " + msg);
     }
