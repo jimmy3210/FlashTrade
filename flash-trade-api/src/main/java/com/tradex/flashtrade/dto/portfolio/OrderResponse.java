@@ -5,6 +5,7 @@ import com.tradex.flashtrade.entity.OrderSource;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.entity.PositionEffect;
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -14,7 +15,8 @@ public class OrderResponse {
 
     @Schema(description = "订单 ID", example = "1")
     private Long id;
-    @Schema(description = "账户 ID", example = "dev-account-001")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String accountId;
     @Schema(description = "股票代码", example = "AAPL")
     private String symbol;
@@ -38,9 +40,11 @@ public class OrderResponse {
     private String timeInForce;
     @Schema(description = "止损价格")
     private BigDecimal stopPrice;
-    @Schema(description = "券商名称", example = "SCHWAB")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String brokerName;
-    @Schema(description = "外部订单编号")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String externalOrderId;
     @Schema(description = "创建时间")
     private LocalDateTime createdAt;

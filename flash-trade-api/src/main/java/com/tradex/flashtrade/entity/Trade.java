@@ -42,8 +42,8 @@ public class Trade {
     @Column(nullable = false, precision = 10, scale = 4)
     private BigDecimal commission = BigDecimal.ZERO;
 
-    @Column(name = "platform_fee_rate_per_share", precision = 12, scale = 8)
-    private BigDecimal platformFeeRatePerShare;
+    @Column(name = "platform_fee_rate_per_10000_shares_units")
+    private Long platformFeeRatePer10000SharesUnits;
 
     @Column(name = "platform_fee", precision = 18, scale = 8)
     private BigDecimal platformFee;
@@ -97,9 +97,21 @@ public class Trade {
     public BigDecimal getCommission() { return commission; }
     public void setCommission(BigDecimal commission) { this.commission = commission; }
 
-    public BigDecimal getPlatformFeeRatePerShare() { return platformFeeRatePerShare; }
-    public void setPlatformFeeRatePerShare(BigDecimal platformFeeRatePerShare) {
-        this.platformFeeRatePerShare = platformFeeRatePerShare;
+    public Long getPlatformFeeRatePer10000SharesUnits() { return platformFeeRatePer10000SharesUnits; }
+    public void setPlatformFeeRatePer10000SharesUnits(Long platformFeeRatePer10000SharesUnits) {
+        this.platformFeeRatePer10000SharesUnits = platformFeeRatePer10000SharesUnits;
+    }
+
+    public BigDecimal getPlatformFeeRatePer10000Shares() {
+        return platformFeeRatePer10000SharesUnits == null
+                ? null
+                : BigDecimal.valueOf(platformFeeRatePer10000SharesUnits, 4);
+    }
+
+    public BigDecimal getPlatformFeeRatePerShare() {
+        return platformFeeRatePer10000SharesUnits == null
+                ? null
+                : BigDecimal.valueOf(platformFeeRatePer10000SharesUnits, 8);
     }
 
     public BigDecimal getPlatformFee() { return platformFee; }

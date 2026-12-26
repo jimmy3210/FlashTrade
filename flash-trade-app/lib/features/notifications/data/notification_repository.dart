@@ -2,11 +2,18 @@ import 'package:dio/dio.dart';
 
 import '../../../core/constants/api_constants.dart';
 
+enum NotificationType {
+  campaign,
+  brokerApiUnavailable,
+  brokerApiRecovered,
+}
+
 class UserNotification {
   const UserNotification({
     required this.id,
     required this.title,
     required this.content,
+    this.type = NotificationType.campaign,
     required this.deliveredAt,
     required this.readAt,
   });
@@ -14,6 +21,7 @@ class UserNotification {
   final int id;
   final String title;
   final String content;
+  final NotificationType type;
   final DateTime deliveredAt;
   final DateTime? readAt;
 
@@ -23,6 +31,11 @@ class UserNotification {
     final id = json['id'];
     final title = json['title'];
     final content = json['content'];
+    final type = switch (json['type']) {
+      'BROKER_API_UNAVAILABLE' => NotificationType.brokerApiUnavailable,
+      'BROKER_API_RECOVERED' => NotificationType.brokerApiRecovered,
+      _ => NotificationType.campaign,
+    };
     final deliveredAt = json['deliveredAt'];
     final readAt = json['readAt'];
     if (id is! int ||
@@ -36,6 +49,7 @@ class UserNotification {
       id: id,
       title: title,
       content: content,
+      type: type,
       deliveredAt: DateTime.parse(deliveredAt).toLocal(),
       readAt: readAt == null
           ? null

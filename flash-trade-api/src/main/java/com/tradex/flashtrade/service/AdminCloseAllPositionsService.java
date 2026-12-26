@@ -69,6 +69,7 @@ public class AdminCloseAllPositionsService {
                         "clientOperationId", preview.clientOperationId(),
                         "snapshotFingerprint", preview.snapshotFingerprint(),
                         "orderCount", preview.orders().size(),
+                        "conflictCount", preview.conflicts().size(),
                         "apiEnvironment", target.account().getApiEnvironment()),
                 "生成一键平仓预览，未提交订单",
                 200,

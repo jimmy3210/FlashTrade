@@ -4,6 +4,7 @@ import com.tradex.flashtrade.entity.AdminUser;
 import com.tradex.flashtrade.entity.OperationLog;
 import com.tradex.flashtrade.repository.AdminUserRepository;
 import com.tradex.flashtrade.repository.OperationLogRepository;
+import com.tradex.flashtrade.security.PasswordPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -70,6 +71,10 @@ public class LocalAdminPasswordResetRunner implements ApplicationRunner {
         if (password.length() < 16) {
             throw new IllegalStateException(
                     "Local admin password must be at least 16 characters");
+        }
+        if (PasswordPolicy.containsIdentity(password, normalizedUsername)) {
+            throw new IllegalStateException(
+                    "Local admin password must not contain the username");
         }
 
         user.setPasswordHash(passwordEncoder.encode(password));

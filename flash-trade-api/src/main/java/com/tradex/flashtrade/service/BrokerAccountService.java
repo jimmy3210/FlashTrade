@@ -42,6 +42,7 @@ public class BrokerAccountService {
     private final TastytradeTokenService tastytradeTokenService;
     private final TastytradeRestClient tastytradeRestClient;
     private final TastytradeAccountOAuthCredentialStore tastytradeCredentialStore;
+    private final BrokerAccountCredentialStore brokerAccountCredentialStore;
     private final AuditLogger auditLogger;
 
     @Autowired
@@ -52,6 +53,7 @@ public class BrokerAccountService {
             TastytradeTokenService tastytradeTokenService,
             TastytradeRestClient tastytradeRestClient,
             TastytradeAccountOAuthCredentialStore tastytradeCredentialStore,
+            BrokerAccountCredentialStore brokerAccountCredentialStore,
             AuditLogger auditLogger) {
         this.jdbc = jdbc;
         this.tenantScopeService = tenantScopeService;
@@ -59,6 +61,7 @@ public class BrokerAccountService {
         this.tastytradeTokenService = tastytradeTokenService;
         this.tastytradeRestClient = tastytradeRestClient;
         this.tastytradeCredentialStore = tastytradeCredentialStore;
+        this.brokerAccountCredentialStore = brokerAccountCredentialStore;
         this.auditLogger = auditLogger;
     }
 
@@ -69,6 +72,7 @@ public class BrokerAccountService {
         this.tastytradeTokenService = null;
         this.tastytradeRestClient = null;
         this.tastytradeCredentialStore = null;
+        this.brokerAccountCredentialStore = null;
         this.auditLogger = null;
     }
 
@@ -116,6 +120,7 @@ public class BrokerAccountService {
         }
         PendingTastytradeCredentials pendingCredentials =
                 validateTastytradeCredentials(request, request.getAccountNo(), null);
+        validateTradierAccessToken(request);
 
         try {
             jdbc.update("INSERT INTO t_broker_account " +
@@ -128,6 +133,7 @@ public class BrokerAccountService {
         }
         BrokerAccountDto created = getLatestAccountByBrokerAndNumber(brokerId, request.getAccountNo());
         saveTastytradeCredentials(created.getId(), pendingCredentials, "CREATE", "POST");
+        saveTradierAccessToken(created, request);
         return created;
     }
 
@@ -146,21 +152,27 @@ public class BrokerAccountService {
                     "账户所属公司创建后不可修改");
         }
         Long brokerId = resolveBrokerId(request.getBrokerName());
+        if (!brokerId.equals(existing.getBrokerId())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "券商账户创建成功后绑定的券商不可修改；如需其他券商，请创建独立账户");
+        }
+        String existingEnvironment = existing.getApiEnvironment();
+        if (existingEnvironment == null || existingEnvironment.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "券商账户缺少有效的 API 环境配置；请按受控数据修复流程处理");
+        }
+        if (!normalizeEnvironment(existingEnvironment).equals(request.getApiEnvironment())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "券商账户创建成功后绑定的 API 环境不可修改；如需其他环境，请创建独立账户");
+        }
         validateDevAccountId(request.getDevAccountId(), brokerId, existing.getDevAccountId());
         PendingTastytradeCredentials pendingCredentials =
                 validateTastytradeCredentials(request, existingAccountNo, existing);
-
-        if (!brokerId.equals(existing.getBrokerId())
-                && existsAccountForBrokerAndNumber(brokerId, existingAccountNo)) {
-            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "券商账户号已存在");
-        }
+        validateTradierAccessToken(request);
 
         try {
-            jdbc.update("UPDATE t_broker_account SET broker_id = ?, account_no = ?, account_type = ?, " +
-                            "status = ?, dev_account_id = ?, api_environment = ? WHERE id = ?",
-                    brokerId, existingAccountNo, request.getAccountType(), request.getStatus(),
-                    request.getDevAccountId(), request.getApiEnvironment(), accountId);
+            jdbc.update("UPDATE t_broker_account SET account_type = ?, status = ?, dev_account_id = ? WHERE id = ?",
+                    request.getAccountType(), request.getStatus(), request.getDevAccountId(), accountId);
         } catch (DuplicateKeyException exception) {
             throw duplicateAccountException();
         }
@@ -170,6 +182,7 @@ public class BrokerAccountService {
         } else {
             saveTastytradeCredentials(accountId, pendingCredentials, "UPDATE", "PUT");
         }
+        saveTradierAccessToken(getAccount(accountId), request);
         return getAccount(accountId);
     }
 
@@ -178,6 +191,12 @@ public class BrokerAccountService {
         tenantScopeService.requirePlatformAdmin();
         BrokerAccountDto existing = getAccount(accountId);
         deleteTastytradeCredentials(accountId, existing.getAccountNo(), "DELETE");
+        if (brokerAccountCredentialStore != null) {
+            for (String environment : List.of("MOCK", "SANDBOX", "LIVE")) {
+                brokerAccountCredentialStore.deleteCredential(
+                        accountId, environment, "ACCESS_TOKEN");
+            }
+        }
         if (existing.getStatus() != null && existing.getStatus().equals("CLOSED")) {
             return;
         }
@@ -267,6 +286,39 @@ public class BrokerAccountService {
         return toTastytradeMode(environments.get(0));
     }
 
+    public BrokerMode getTradierModeForAccount(String accountNo) {
+        List<String> environments = jdbc.query(
+                "SELECT a.api_environment FROM t_broker_account a " +
+                        "JOIN t_broker b ON a.broker_id = b.id " +
+                        "WHERE b.broker_code = 'TRADIER' AND a.account_no = ?",
+                (rs, rowNum) -> rs.getString("api_environment"),
+                accountNo);
+        if (environments.size() != 1) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "Tradier 账户环境配置缺失或不唯一");
+        }
+        return toTastytradeMode(environments.get(0));
+    }
+
+    public String getTradierAccessTokenForAccount(String accountNo, BrokerMode mode) {
+        if (mode != BrokerMode.SANDBOX && mode != BrokerMode.PRODUCTION) {
+            throw new BusinessException(
+                    ErrorCode.BROKER_UNAVAILABLE,
+                    "Tradier 账户 API 环境不支持外部凭证");
+        }
+        if (brokerAccountCredentialStore == null) {
+            throw new BusinessException(
+                    ErrorCode.BROKER_UNAVAILABLE,
+                    "Tradier 账户凭证存储不可用");
+        }
+        String environment = mode == BrokerMode.SANDBOX ? "SANDBOX" : "LIVE";
+        return brokerAccountCredentialStore.getAccessTokenForBrokerAccount(
+                "TRADIER",
+                accountNo,
+                environment,
+                "ACCESS_TOKEN");
+    }
+
     /**
      * 为用户切换或设置当前绑定的券商账户
      * 同一个账户只能被一个用户绑定，已被其他用户绑定时拒绝切换
@@ -277,6 +329,7 @@ public class BrokerAccountService {
         validateBindableUserId(userId);
         BrokerAccountDto account = getAccount(accountId);
         requireTastytradeMode(account.getBrokerCode(), account.getApiEnvironment());
+        requireTradierMode(account.getBrokerCode(), account.getApiEnvironment());
 
         // 验证账户必须为 ACTIVE 状态
         if (account.getStatus() != null && !account.getStatus().equals("ACTIVE")) {
@@ -374,13 +427,19 @@ public class BrokerAccountService {
         String brokerName = request.getBrokerName() == null
                 ? "" : request.getBrokerName().trim().toUpperCase(Locale.ROOT);
         boolean tastytrade = "TASTYTRADE".equals(brokerName);
+        boolean tradier = "TRADIER".equals(brokerName);
         if (tastytrade
                 && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "Tastytrade 账户必须明确指定 API 环境");
         }
+        if (tradier
+                && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Tradier 账户必须明确指定 API 环境");
+        }
         String requestedEnvironment = request.getApiEnvironment();
-        if (!tastytrade && (requestedEnvironment == null || requestedEnvironment.isBlank())) {
+        if (!tastytrade && !tradier && (requestedEnvironment == null || requestedEnvironment.isBlank())) {
             requestedEnvironment = "MOCK";
         }
         String env = normalizeEnvironment(requestedEnvironment);
@@ -389,10 +448,11 @@ public class BrokerAccountService {
         }
         if (tastytrade) {
             requireTastytradeMode(brokerName, env);
+        } else if (tradier) {
+            requireTradierMode(brokerName, env);
         } else if (!"MOCK".equals(env)) {
-            // TODO: Add each broker's account-scoped authorization and routing before enabling external modes.
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "当前仅 Tastytrade 支持 SANDBOX/LIVE 账户环境；其他券商尚未接入");
+                    "当前仅 Tastytrade 和 Tradier 支持 SANDBOX/LIVE 账户环境；其他券商尚未接入");
         }
         request.setApiEnvironment(env);
 
@@ -411,7 +471,7 @@ public class BrokerAccountService {
 
     private String normalizeEnvironment(String environment) {
         if (environment == null || environment.isBlank()) {
-            return "LIVE";
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "API 环境不能为空");
         }
         return environment.trim().toUpperCase(Locale.ROOT);
     }
@@ -421,6 +481,54 @@ public class BrokerAccountService {
             return;
         }
         brokerConfigService.requireAccountMode(brokerName, toTastytradeMode(environment));
+    }
+
+    private void requireTradierMode(String brokerName, String environment) {
+        if (!"TRADIER".equalsIgnoreCase(brokerName) || brokerConfigService == null) {
+            return;
+        }
+        brokerConfigService.requireAccountMode(brokerName, toTastytradeMode(environment));
+    }
+
+    private void validateTradierAccessToken(BrokerAccountRequest request) {
+        if (!"TRADIER".equalsIgnoreCase(request.getBrokerName())) {
+            return;
+        }
+        if ("MOCK".equals(request.getApiEnvironment())) {
+            return;
+        }
+        if (request.getTradierAccessToken() == null
+                || request.getTradierAccessToken().isBlank()) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ARGUMENT,
+                    "Tradier " + request.getApiEnvironment() + " 账户必须填写 Access Token");
+        }
+    }
+
+    private void saveTradierAccessToken(
+            BrokerAccountDto account,
+            BrokerAccountRequest request) {
+        if (brokerAccountCredentialStore == null
+                || !"TRADIER".equalsIgnoreCase(request.getBrokerName())
+                || "MOCK".equals(request.getApiEnvironment())
+                || request.getTradierAccessToken() == null
+                || request.getTradierAccessToken().isBlank()) {
+            return;
+        }
+        brokerAccountCredentialStore.saveAccessToken(
+                account.getId(),
+                "TRADIER",
+                request.getApiEnvironment(),
+                "ACCESS_TOKEN",
+                request.getTradierAccessToken().trim(),
+                currentOperatorUsername());
+    }
+
+    private String currentOperatorUsername() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication == null || authentication.getName() == null
+                ? "system"
+                : authentication.getName();
     }
 
     private BrokerMode toTastytradeMode(String environment) {

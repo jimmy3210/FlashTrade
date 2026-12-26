@@ -206,6 +206,19 @@ class FrontendTestUserSeedRunnerTest {
         verifyNoInteractions(jdbc, operationLogRepository);
     }
 
+    @Test
+    void rejectsPasswordContainingTestUserId() throws IOException {
+        Path passwordFile = writePassword("Strong-ft_frontend_test-91!");
+        when(userRepository.findByUserIdForUpdate(USERNAME)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> runner(passwordFile.toString()).run(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must not contain its username or user ID");
+
+        verify(userRepository, never()).save(any());
+        verifyNoInteractions(jdbc, operationLogRepository);
+    }
+
     private FrontendTestUserSeedRunner runner(String passwordFile) {
         return new FrontendTestUserSeedRunner(
                 userRepository, operationLogRepository, jdbc, passwordEncoder, USERNAME, passwordFile);

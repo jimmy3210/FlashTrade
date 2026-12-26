@@ -112,11 +112,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsChangePasswordTitle => '修改密码';
 
   @override
-  String get settingsPasswordLengthHint => '密码至少 12 位，最多 100 位；推荐 12 至 36 位。';
+  String get settingsPasswordLengthHint =>
+      '密码至少 12 位，最多 100 位；推荐 12 至 36 位。不能与用户名或登录 ID 相同，长度至少 4 位的完整用户名或登录 ID 也不能出现在密码中。';
+
+  @override
+  String get settingsPasswordContainsIdentity =>
+      '密码不能与用户名或登录 ID 相同；长度至少 4 位的完整用户名或登录 ID 不能出现在密码中。';
 
   @override
   String get settingsPasswordAdvice =>
-      '• 至少包含一个大写字母、一个小写字母、一个数字和一个特殊字符。\n• 推荐密码长度为 12 至 36 个字符。\n• 不要使用姓名、生日、手机号等个人信息。';
+      '• 至少包含一个大写字母、一个小写字母、一个数字和一个特殊字符。\n• 推荐密码长度为 12 至 36 个字符。\n• 不要直接使用用户名或登录 ID 作为密码；标识符长度至少 4 位时，也不要在密码中包含完整标识符。\n• 不要使用姓名、生日、手机号等个人信息。';
 
   @override
   String get settingsCurrentPassword => '当前密码';
@@ -255,6 +260,20 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get notificationsActionFailed => '更新通知状态失败，请刷新后确认。';
+
+  @override
+  String get notificationsBrokerUnavailableTitle => '服务暂时不可用';
+
+  @override
+  String get notificationsBrokerUnavailableContent =>
+      '部分账户服务暂时不可用。如交易结果未确认，请先核对订单状态，勿重复提交。服务恢复后会再通知。';
+
+  @override
+  String get notificationsBrokerRecoveredTitle => '服务已恢复';
+
+  @override
+  String get notificationsBrokerRecoveredContent =>
+      '相关服务已恢复。如此前交易结果未确认，请先核对订单状态，再继续操作。';
 
   @override
   String get portfolioTitle => '持仓';
@@ -530,6 +549,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get closeAllPositionsButton => '一键平仓';
+
+  @override
+  String get closeAllPositionsHelpTitle => '一键平仓说明';
+
+  @override
+  String get closeAllPositionsHelpContent =>
+      '一键平仓时，会同时撤销相关标的的未成交订单。请核对平仓计划后再确认。';
 
   @override
   String get closeAllPositionsPreviewTitle => '确认平仓计划';
@@ -894,11 +920,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get settingsChangePasswordTitle => '修改密碼';
 
   @override
-  String get settingsPasswordLengthHint => '密碼至少 12 位，最多 100 位；建議 12 至 36 位。';
+  String get settingsPasswordLengthHint =>
+      '密碼至少 12 位，最多 100 位；建議 12 至 36 位。不得與使用者名稱或登入 ID 相同，長度至少 4 位的完整使用者名稱或登入 ID 也不能出現在密碼中。';
+
+  @override
+  String get settingsPasswordContainsIdentity =>
+      '密碼不得與使用者名稱或登入 ID 相同；長度至少 4 位的完整使用者名稱或登入 ID 不得出現在密碼中。';
 
   @override
   String get settingsPasswordAdvice =>
-      '• 至少包含一個大寫字母、一個小寫字母、一個數字和一個特殊字元。\n• 建議密碼長度為 12 至 36 個字元。\n• 不要使用姓名、生日、手機號碼等個人資訊。';
+      '• 至少包含一個大寫字母、一個小寫字母、一個數字和一個特殊字元。\n• 建議密碼長度為 12 至 36 個字元。\n• 不要直接使用使用者名稱或登入 ID 作為密碼；識別碼長度至少 4 位時，也不要在密碼中包含完整識別碼。\n• 不要使用姓名、生日、手機號碼等個人資訊。';
 
   @override
   String get settingsCurrentPassword => '目前密碼';
@@ -1037,6 +1068,20 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get notificationsActionFailed => '更新通知狀態失敗，請重新整理後確認。';
+
+  @override
+  String get notificationsBrokerUnavailableTitle => '服務暫時無法使用';
+
+  @override
+  String get notificationsBrokerUnavailableContent =>
+      '部分帳戶服務暫時無法使用。如交易結果尚未確認，請先核對訂單狀態，勿重複提交。服務恢復後會再通知。';
+
+  @override
+  String get notificationsBrokerRecoveredTitle => '服務已恢復';
+
+  @override
+  String get notificationsBrokerRecoveredContent =>
+      '相關服務已恢復。如先前交易結果尚未確認，請先核對訂單狀態，再繼續操作。';
 
   @override
   String get portfolioTitle => '持倉';
@@ -1312,6 +1357,13 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get closeAllPositionsButton => '一鍵平倉';
+
+  @override
+  String get closeAllPositionsHelpTitle => '一鍵平倉說明';
+
+  @override
+  String get closeAllPositionsHelpContent =>
+      '一鍵平倉時，也會撤銷相關標的的未成交委託。請核對平倉計畫後再確認。';
 
   @override
   String get closeAllPositionsPreviewTitle => '確認平倉計畫';

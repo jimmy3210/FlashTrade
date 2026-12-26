@@ -14,13 +14,13 @@ public class BrokerAccountDto {
     @Schema(description = "账户所属公司名称")
     private String companyName;
 
-    @Schema(description = "券商 ID")
+    @Schema(description = "券商 ID；账户创建后固定")
     private Long brokerId;
 
-    @Schema(description = "券商编码")
+    @Schema(description = "券商编码；账户创建后固定")
     private String brokerCode;
 
-    @Schema(description = "券商名称")
+    @Schema(description = "券商名称；账户创建后固定")
     private String brokerName;
 
     @Schema(description = "券商账户号；常规 API 脱敏，完整值仅可通过超级管理员揭示接口获取")
@@ -35,7 +35,7 @@ public class BrokerAccountDto {
     @Schema(description = "开发者账号 ID")
     private Long devAccountId;
 
-    @Schema(description = "账户 API 环境；Tastytrade 支持 MOCK/SANDBOX/LIVE，其他券商当前仅支持 MOCK")
+    @Schema(description = "账户 API 环境，账户创建后固定")
     private String apiEnvironment;
 
     @Schema(description = "当前绑定的用户名")

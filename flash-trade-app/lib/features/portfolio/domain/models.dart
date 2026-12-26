@@ -47,7 +47,7 @@ class PositionResponse {
         currentPrice: _optionalNumber(json, 'currentPrice'),
         marketValue: _optionalNumber(json, 'marketValue'),
         unrealizedPnl: _optionalNumber(json, 'unrealizedPnl'),
-        brokerName: json['brokerName'] as String? ?? '',
+        brokerName: '',
         updatedAt: json['updatedAt'] as String?,
       );
 }

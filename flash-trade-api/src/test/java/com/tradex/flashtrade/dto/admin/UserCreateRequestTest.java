@@ -13,10 +13,19 @@ class UserCreateRequestTest {
     void distinguishesAnOmittedFeeFromAnExplicitNullFee() throws Exception {
         UserCreateRequest omitted = objectMapper.readValue("{}", UserCreateRequest.class);
         UserCreateRequest cleared = objectMapper.readValue(
-                "{\"platformFeePerShare\":null}", UserCreateRequest.class);
+                "{\"platformFeePer10000Shares\":null}", UserCreateRequest.class);
 
-        assertThat(omitted.isPlatformFeePerShareSpecified()).isFalse();
-        assertThat(cleared.isPlatformFeePerShareSpecified()).isTrue();
-        assertThat(cleared.getPlatformFeePerShare()).isNull();
+        assertThat(omitted.isPlatformFeeRateSpecified()).isFalse();
+        assertThat(cleared.isPlatformFeeRateSpecified()).isTrue();
+        assertThat(cleared.getPlatformFeePer10000Shares()).isNull();
+    }
+
+    @Test
+    void convertsLegacyPerShareRequestToTheNewRateUnit() throws Exception {
+        UserCreateRequest request = objectMapper.readValue(
+                "{\"platformFeePerShare\":0.00400001}", UserCreateRequest.class);
+
+        assertThat(request.getRequestedPlatformFeePer10000Shares())
+                .isEqualByComparingTo("40.0001");
     }
 }

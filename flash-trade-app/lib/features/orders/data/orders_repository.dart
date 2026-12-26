@@ -55,11 +55,11 @@ class OrdersRepository {
     );
     final data = response.data;
     if (data is! Map<String, dynamic> ||
-        data['externalOrderId'] is! String ||
-        (data['externalOrderId'] as String).isEmpty) {
+        data['id'] is! num ||
+        (data['id'] as num).toInt() <= 0) {
       throw const FormatException('改单响应缺少订单标识');
     }
-    return data['externalOrderId'] as String;
+    return (data['id'] as num).toString();
   }
 
   Future<void> refreshOrderStatus(String orderId) async {

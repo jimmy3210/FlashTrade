@@ -1,14 +1,14 @@
 class OrderResponse {
   const OrderResponse({
     required this.id,
-    required this.externalOrderId,
+    this.externalOrderId = '',
+    this.brokerName = '',
     required this.symbol,
     required this.side,
     this.positionEffect,
     this.orderType,
     this.timeInForce,
     this.stopPrice,
-    this.brokerName,
     this.orderSource = 'FLASH_TRADE',
     required this.quantity,
     this.filledQuantity,
@@ -21,13 +21,13 @@ class OrderResponse {
 
   final String id;
   final String externalOrderId;
+  final String brokerName;
   final String symbol;
   final String side;
   final String? positionEffect;
   final String? orderType;
   final String? timeInForce;
   final double? stopPrice;
-  final String? brokerName;
   final String orderSource;
   final double quantity;
   final double? filledQuantity;
@@ -38,8 +38,9 @@ class OrderResponse {
   final String? failureReasonDetail;
 
   factory OrderResponse.fromJson(Map<String, dynamic> json) => OrderResponse(
-    id: (json['id'] ?? json['externalOrderId']).toString(),
-    externalOrderId: (json['externalOrderId'] ?? '').toString(),
+    id: json['id']?.toString() ?? '',
+    externalOrderId: '',
+    brokerName: '',
     symbol: json['symbol'] as String,
     side: json['side'] as String,
     positionEffect: json['positionEffect'] as String?,
@@ -48,7 +49,6 @@ class OrderResponse {
     stopPrice: json['stopPrice'] != null
         ? (json['stopPrice'] as num).toDouble()
         : null,
-    brokerName: json['brokerName'] as String?,
     quantity: (json['quantity'] as num).toDouble(),
     filledQuantity: (json['filledQuantity'] as num?)?.toDouble(),
     price: json['price'] != null ? (json['price'] as num).toDouble() : null,
@@ -94,6 +94,6 @@ class TradeResponse {
     commission: json['commission'] != null
         ? (json['commission'] as num).toDouble()
         : 0.0,
-    brokerName: json['brokerName'] as String? ?? '',
+    brokerName: '',
   );
 }

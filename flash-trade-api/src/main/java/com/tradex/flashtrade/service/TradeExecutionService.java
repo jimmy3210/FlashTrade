@@ -21,13 +21,17 @@ import com.tradex.flashtrade.dto.portfolio.OrderResponse;
 import com.tradex.flashtrade.dto.portfolio.PositionResponse;
 import com.tradex.flashtrade.dto.trade.CloseAllPositionsExecutionResponse;
 import com.tradex.flashtrade.dto.trade.CloseAllPositionsPreviewResponse;
+import com.tradex.flashtrade.dto.trade.CloseAllConflictCancellationResponse;
 import com.tradex.flashtrade.dto.trade.CloseOrderExecutionResult;
+import com.tradex.flashtrade.dto.trade.CloseOrderConflict;
+import com.tradex.flashtrade.dto.trade.CloseOrderConflictCancellationResult;
 import com.tradex.flashtrade.dto.trade.CloseOrderPlan;
 import com.tradex.flashtrade.entity.Order;
 import com.tradex.flashtrade.entity.OrderFailureReason;
 import com.tradex.flashtrade.entity.OrderSubmissionAttempt;
 import com.tradex.flashtrade.entity.OrderSubmissionAttemptOutcome;
 import com.tradex.flashtrade.entity.OrderSide;
+import com.tradex.flashtrade.entity.OrderSource;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.entity.PositionEffect;
 import com.tradex.flashtrade.entity.User;
@@ -59,7 +63,9 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1256,7 +1262,6 @@ public class TradeExecutionService {
      * @param externalOrderId 券商侧订单 ID
      */
     public void cancelOrder(String username, Long accountId, String externalOrderId) {
-        validateExternalOrderId(externalOrderId);
         AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
         ensureNoCloseAllOperation(mapping);
         BrokerClient broker = brokerMap.get(mapping.brokerName());
@@ -1265,13 +1270,27 @@ public class TradeExecutionService {
                     "未找到券商实现: " + mapping.brokerName());
         }
 
-        String lockKey = orderMutationKey(mapping, externalOrderId);
+        String resolvedExternalOrderId;
+        Order requestedOrder;
+        if (isValidExternalOrderId(externalOrderId)) {
+            resolvedExternalOrderId = externalOrderId;
+            requestedOrder = null;
+        } else {
+            requestedOrder = resolveLocalOrExternalOrder(mapping, externalOrderId);
+            resolvedExternalOrderId = requestedOrder.getExternalOrderId();
+            if (resolvedExternalOrderId == null || resolvedExternalOrderId.isBlank()) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "委托尚未取得券商订单编号");
+            }
+        }
+        String lockKey = orderMutationKey(mapping, resolvedExternalOrderId);
         String lockToken = acquireOrderMutationLock(lockKey);
         try {
-            Order order = findLocalOrder(mapping, externalOrderId)
-                    .orElseThrow(() -> new BusinessException(
-                            ErrorCode.RESOURCE_NOT_FOUND, "订单不存在或不属于当前账户"));
-            BrokerOrder current = getVerifiedBrokerOrder(broker, mapping, externalOrderId);
+            if (requestedOrder == null) {
+                requestedOrder = resolveLocalOrExternalOrder(mapping, externalOrderId);
+            }
+            Order order = requestedOrder;
+            BrokerOrder current = getVerifiedBrokerOrder(
+                    broker, mapping, resolvedExternalOrderId);
             applyBrokerOrderStatus(order, current);
             if (!isCancellableStatus(order.getStatus())) {
                 orderRepository.save(order);
@@ -1288,7 +1307,7 @@ public class TradeExecutionService {
                 throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
                         "账户正在执行一键平仓；撤单请求未发送");
             }
-            broker.cancelOrder(mapping.accountId(), externalOrderId);
+            broker.cancelOrder(mapping.accountId(), resolvedExternalOrderId);
             brokerService.evictAccountCache(mapping.brokerName(), mapping.accountId());
             log.info("Order cancellation request accepted broker={}", mapping.brokerName());
         } finally {
@@ -1300,18 +1319,21 @@ public class TradeExecutionService {
      * 查询单笔委托状态（直接调用券商 API，不走缓存）。
      */
     public BrokerOrder getOrderStatus(String username, Long accountId, String externalOrderId) {
-        validateExternalOrderId(externalOrderId);
         AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
         BrokerClient broker = brokerMap.get(mapping.brokerName());
         if (broker == null) {
             throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                     "未找到券商实现: " + mapping.brokerName());
         }
-        Order order = findLocalOrder(mapping, externalOrderId)
-                .orElseThrow(() -> new BusinessException(
-                        ErrorCode.RESOURCE_NOT_FOUND, "订单不存在或不属于当前账户"));
-        BrokerOrder current = getVerifiedBrokerOrder(broker, mapping, externalOrderId);
-        String lockKey = orderMutationKey(mapping, externalOrderId);
+        Order requestedOrder = resolveLocalOrExternalOrder(mapping, externalOrderId);
+        String resolvedExternalOrderId = requestedOrder.getExternalOrderId();
+        if (resolvedExternalOrderId == null || resolvedExternalOrderId.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "委托尚未取得券商订单编号");
+        }
+        BrokerOrder current = getVerifiedBrokerOrder(
+                broker, mapping, resolvedExternalOrderId);
+        Order order = requestedOrder;
+        String lockKey = orderMutationKey(mapping, resolvedExternalOrderId);
         if (isOrderMutationInProgress(lockKey)) {
             return current;
         }
@@ -1367,14 +1389,38 @@ public class TradeExecutionService {
         if (brokerOrders == null) {
             throw new BrokerApiException(mapping.brokerName(), 502, "券商订单响应无效");
         }
+        List<String> externalOrderIds = brokerOrders.stream()
+                .filter(Objects::nonNull)
+                .map(BrokerOrder::getExternalOrderId)
+                .filter(Objects::nonNull)
+                .filter(externalOrderId -> !externalOrderId.isBlank())
+                .distinct()
+                .toList();
+        Map<String, Order> localOrdersByExternalId = externalOrderIds.isEmpty()
+                ? Map.of()
+                : orderRepository
+                        .findByUserIdAndAccountIdAndBrokerNameAndExternalOrderIdIn(
+                                mapping.userId(),
+                                mapping.accountId(),
+                                mapping.brokerName(),
+                                externalOrderIds)
+                        .stream()
+                        .collect(Collectors.toMap(
+                                Order::getExternalOrderId,
+                                Function.identity()));
         return brokerOrders.stream()
-                .map(order -> toLiveOrderResponse(order, mapping))
+                .map(order -> toLiveOrderResponse(
+                        order,
+                        mapping,
+                        localOrdersByExternalId.get(
+                                order == null ? null : order.getExternalOrderId())))
                 .sorted(Comparator.comparing(OrderResponse::getCreatedAt,
                         Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
-    private OrderResponse toLiveOrderResponse(BrokerOrder brokerOrder, AccountMapping mapping) {
+    private OrderResponse toLiveOrderResponse(
+            BrokerOrder brokerOrder, AccountMapping mapping, Order localOrder) {
         if (brokerOrder == null) {
             throw new BrokerApiException(mapping.brokerName(), 502, "券商订单响应包含空订单");
         }
@@ -1398,16 +1444,20 @@ public class TradeExecutionService {
         } catch (IllegalArgumentException exception) {
             status = OrderStatus.UNKNOWN;
         }
+        BigDecimal price = "MARKET".equalsIgnoreCase(brokerOrder.getOrderType())
+                ? brokerOrder.getAverageFillPrice()
+                : brokerOrder.getPrice();
         return OrderResponse.builder()
+                .id(localOrder == null ? null : localOrder.getId())
                 .accountId(mapping.accountId())
                 .symbol(brokerOrder.getSymbol())
                 .side(side)
                 .positionEffect(brokerOrder.getPositionEffect())
                 .quantity(brokerOrder.getQuantity())
                 .filledQuantity(brokerOrder.getFilledQuantity())
-                .price(brokerOrder.getPrice() == null
-                        ? brokerOrder.getAverageFillPrice() : brokerOrder.getPrice())
+                .price(price)
                 .status(status)
+                .orderSource(localOrder == null ? OrderSource.BROKER : localOrder.getOrderSource())
                 .orderType(brokerOrder.getOrderType())
                 .timeInForce(brokerOrder.getTimeInForce())
                 .stopPrice(brokerOrder.getStopPrice())
@@ -1434,7 +1484,83 @@ public class TradeExecutionService {
         return new CloseAllPositionsPreviewResponse(
                 normalizedOperationId,
                 plan.snapshotFingerprint(),
-                plan.orders().stream().map(CloseOrderSpec::plan).toList());
+                plan.conflictFingerprint(),
+                plan.conflicts().isEmpty()
+                        ? plan.orders().stream().map(CloseOrderSpec::plan).toList()
+                        : List.of(),
+                plan.conflicts().stream().map(CloseOrderConflictDetail::response).toList());
+    }
+
+    public CloseAllConflictCancellationResponse cancelCloseAllConflicts(
+            String username,
+            Long accountId,
+            String clientOperationId,
+            String snapshotFingerprint,
+            String conflictFingerprint) {
+        String normalizedOperationId = normalizeCloseOperationId(clientOperationId);
+        if (snapshotFingerprint == null
+                || !SNAPSHOT_FINGERPRINT_PATTERN.matcher(snapshotFingerprint).matches()
+                || conflictFingerprint == null
+                || !SNAPSHOT_FINGERPRINT_PATTERN.matcher(conflictFingerprint).matches()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "平仓预览指纹格式无效");
+        }
+
+        AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
+        BrokerClient broker = resolveCloseAllBroker(mapping);
+        ensureAccountNotRiskBlocked(mapping);
+        String lockKey = closeAllMutationKey(mapping);
+        String lockToken = acquireOrderMutationLock(lockKey, CLOSE_ALL_MUTATION_TTL);
+        try {
+            CloseAllPlan plan = buildCloseAllPlan(mapping, broker, normalizedOperationId, false);
+            if (!plan.snapshotFingerprint().equalsIgnoreCase(snapshotFingerprint)
+                    || !plan.conflictFingerprint().equalsIgnoreCase(conflictFingerprint)) {
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "持仓或挂单状态已变化，请重新预览");
+            }
+            if (plan.conflicts().isEmpty()) {
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "待处理挂单已变化，请重新预览");
+            }
+
+            List<CloseOrderConflictCancellationResult> results = new ArrayList<>();
+            if (plan.conflicts().stream().anyMatch(conflict -> !conflict.response().cancellable())) {
+                for (CloseOrderConflictDetail conflict : plan.conflicts()) {
+                    results.add(conflictCancellationResult(
+                            conflict,
+                            conflict.response().status().equals(OrderStatus.UNKNOWN.name())
+                                    ? OrderStatus.UNKNOWN.name()
+                                    : "NOT_SUBMITTED"));
+                }
+                return new CloseAllConflictCancellationResponse(
+                        normalizedOperationId, false, results);
+            }
+
+            for (int i = 0; i < plan.conflicts().size(); i++) {
+                CloseOrderConflictDetail conflict = plan.conflicts().get(i);
+                AccountMapping currentMapping =
+                        resolveAuthorizedAccount(username, mapping.brokerAccountId());
+                ensureAccountNotRiskBlocked(currentMapping);
+                CloseOrderConflictCancellationResult result =
+                        cancelCloseAllConflict(
+                                currentMapping,
+                                resolveCloseAllBroker(currentMapping),
+                                conflict,
+                                normalizedOperationId);
+                results.add(result);
+                if (!isTerminalOrderStatus(parseOrderStatus(result.status()))) {
+                    for (int remaining = i + 1; remaining < plan.conflicts().size(); remaining++) {
+                        results.add(conflictCancellationResult(
+                                plan.conflicts().get(remaining), "NOT_SUBMITTED"));
+                    }
+                    return new CloseAllConflictCancellationResponse(
+                            normalizedOperationId, false, results);
+                }
+            }
+            return new CloseAllConflictCancellationResponse(
+                    normalizedOperationId, true, results);
+        } finally {
+            releaseOrderMutationLock(lockKey, lockToken);
+        }
     }
 
     public CloseAllPositionsExecutionResponse executeCloseAllPositions(
@@ -1452,6 +1578,10 @@ public class TradeExecutionService {
         String lockToken = acquireOrderMutationLock(lockKey, CLOSE_ALL_MUTATION_TTL);
         try {
             CloseAllPlan plan = buildCloseAllPlan(mapping, broker, normalizedOperationId, false);
+            if (!plan.conflicts().isEmpty()) {
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "存在同标的未完成或结果未确认的订单；请先处理并重新预览");
+            }
             if (!plan.snapshotFingerprint().equalsIgnoreCase(snapshotFingerprint)) {
                 throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
                         "持仓已变化，请重新预览并确认后再平仓");
@@ -1501,18 +1631,20 @@ public class TradeExecutionService {
 
     public PlaceOrderResult replaceOrder(String username, Long accountId,
                                          String externalOrderId, OrderRequest request) {
-        validateExternalOrderId(externalOrderId);
         AccountMapping mapping = resolveAuthorizedAccount(username, accountId);
         ensureNoCloseAllOperation(mapping);
         BrokerClient broker = resolveOrderBroker(mapping, request);
         ensureAccountNotRiskBlocked(mapping);
-        String lockKey = orderMutationKey(mapping, externalOrderId);
+        Order existing = resolveLocalOrExternalOrder(mapping, externalOrderId);
+        String resolvedExternalOrderId = existing.getExternalOrderId();
+        if (resolvedExternalOrderId == null || resolvedExternalOrderId.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "委托尚未取得券商订单编号");
+        }
+        String lockKey = orderMutationKey(mapping, resolvedExternalOrderId);
         String lockToken = acquireOrderMutationLock(lockKey);
         try {
-            Order existing = findLocalOrder(mapping, externalOrderId)
-                    .orElseThrow(() -> new BusinessException(
-                            ErrorCode.RESOURCE_NOT_FOUND, "订单不存在或不属于当前账户"));
-            BrokerOrder current = getVerifiedBrokerOrder(broker, mapping, externalOrderId);
+            BrokerOrder current = getVerifiedBrokerOrder(
+                    broker, mapping, resolvedExternalOrderId);
             applyBrokerOrderStatus(existing, current);
             if (existing.getStatus() != OrderStatus.PENDING
                     && existing.getStatus() != OrderStatus.PARTIALLY_FILLED) {
@@ -1534,7 +1666,7 @@ public class TradeExecutionService {
             }
 
             PlaceOrderResult result = broker.replaceOrder(
-                    mapping.accountId(), externalOrderId, request);
+                    mapping.accountId(), resolvedExternalOrderId, request);
             if (result == null) {
                 throw new BrokerApiException(mapping.brokerName(), 502,
                         "订单替换响应无效");
@@ -1548,7 +1680,7 @@ public class TradeExecutionService {
             }
 
             Order replacement = existing;
-            if (!externalOrderId.equals(result.getExternalOrderId())) {
+            if (!resolvedExternalOrderId.equals(result.getExternalOrderId())) {
                 if (findLocalOrder(mapping, result.getExternalOrderId()).isPresent()) {
                     throw new BrokerApiException(mapping.brokerName(), 502,
                             "订单替换结果与现有订单编号冲突；请勿重复提交");
@@ -1574,6 +1706,7 @@ public class TradeExecutionService {
             orderRepository.save(replacement);
             brokerService.evictAccountCache(mapping.brokerName(), mapping.accountId());
             log.info("Order replacement request accepted broker={}", mapping.brokerName());
+            result.setLocalOrderId(replacement.getId());
             return result;
         } finally {
             releaseOrderMutationLock(lockKey, lockToken);
@@ -1678,8 +1811,9 @@ public class TradeExecutionService {
             orders.add(new CloseOrderSpec(orderPlan, request));
         }
 
-        ensureNoConflictingActiveOrders(mapping, orders);
-        if (previewOrders) {
+        List<CloseOrderConflictDetail> conflicts =
+                findCloseOrderConflicts(mapping, broker, orders);
+        if (previewOrders && conflicts.isEmpty()) {
             for (CloseOrderSpec spec : orders) {
                 BrokerOrderPreview preview = broker.previewOrder(mapping.accountId(), spec.request());
                 if (preview == null || !preview.isValid()) {
@@ -1689,30 +1823,271 @@ public class TradeExecutionService {
             }
         }
 
-        return new CloseAllPlan(snapshotFingerprint(mapping, positions), List.copyOf(orders));
+        List<CloseOrderConflictDetail> orderedConflicts = conflicts.stream()
+                .sorted(Comparator.comparing((CloseOrderConflictDetail conflict) ->
+                                conflict.response().symbol())
+                        .thenComparing(conflict -> conflict.response().side())
+                        .thenComparing(conflict -> conflict.response().quantity())
+                        .thenComparing(conflict -> conflict.response().status())
+                        .thenComparing(conflict -> conflict.localOrder() == null
+                                ? "" : Objects.toString(conflict.localOrder().getId(), "")))
+                .toList();
+        return new CloseAllPlan(
+                snapshotFingerprint(mapping, positions),
+                conflictFingerprint(orderedConflicts),
+                List.copyOf(orders),
+                orderedConflicts);
     }
 
-    private void ensureNoConflictingActiveOrders(
-            AccountMapping mapping, List<CloseOrderSpec> plannedOrders) {
+    private List<CloseOrderConflictDetail> findCloseOrderConflicts(
+            AccountMapping mapping, BrokerClient broker, List<CloseOrderSpec> plannedOrders) {
+        if (plannedOrders.isEmpty()) {
+            return List.of();
+        }
+        Set<String> plannedSymbols = plannedOrders.stream()
+                .map(spec -> spec.plan().symbol())
+                .collect(Collectors.toSet());
         List<Order> activeOrders = orderRepository
                 .findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
                         mapping.userId(),
                         mapping.accountId(),
                         mapping.brokerName(),
-                        List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED));
-        Map<String, OrderRequest> plannedIntents = plannedOrders.stream()
-                .collect(Collectors.toMap(
-                        spec -> spec.request().getClientOrderId(),
-                        CloseOrderSpec::request));
-        boolean hasConflictingOrder = activeOrders.stream()
-                .anyMatch(order -> order.getClientOrderId() == null
-                        || !plannedIntents.containsKey(order.getClientOrderId())
-                        || !sameOrderIntent(
-                                order, plannedIntents.get(order.getClientOrderId())));
-        if (hasConflictingOrder) {
-            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
-                    "账户存在未完成或结果未确认的订单；请勿重复提交");
+                        List.of(
+                                OrderStatus.PENDING,
+                                OrderStatus.PARTIALLY_FILLED,
+                                OrderStatus.UNKNOWN));
+        if (activeOrders == null) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "无法核验当前账户订单");
         }
+
+        Map<String, Order> localOrdersByExternalId = new HashMap<>();
+        Map<String, CloseOrderConflictDetail> conflicts = new LinkedHashMap<>();
+        for (Order order : activeOrders) {
+            if (order == null || order.getSymbol() == null || order.getSymbol().isBlank()) {
+                throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                        "存在无法识别标的的未完成订单；请先核对订单");
+            }
+            String symbol = order.getSymbol().trim().toUpperCase(Locale.ROOT);
+            if (!plannedSymbols.contains(symbol)) {
+                continue;
+            }
+            String externalOrderId = order.getExternalOrderId();
+            if (isValidExternalOrderId(externalOrderId)) {
+                if (localOrdersByExternalId.putIfAbsent(externalOrderId, order) != null) {
+                    throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                            "存在重复关联的未完成订单；请先核对订单");
+                }
+            }
+            OrderStatus status = order.getStatus() == null
+                    ? OrderStatus.UNKNOWN : order.getStatus();
+            boolean cancellable = isCancellableStatus(status)
+                    && isValidExternalOrderId(externalOrderId);
+            String key = isValidExternalOrderId(externalOrderId)
+                    ? "external:" + externalOrderId
+                    : "local:" + Objects.toString(order.getId(), "unpersisted");
+            conflicts.put(key, closeOrderConflict(order, status, cancellable));
+        }
+
+        List<BrokerOrder> brokerOrders = broker.getOrders(mapping.accountId());
+        if (brokerOrders == null) {
+            throw new BrokerApiException(mapping.brokerName(), 502, "券商订单响应无效");
+        }
+        Set<String> seenExternalIds = new HashSet<>();
+        int unlinkedOrderIndex = 0;
+        for (BrokerOrder brokerOrder : brokerOrders) {
+            if (brokerOrder == null) {
+                throw new BrokerApiException(mapping.brokerName(), 502, "券商订单响应包含无效订单");
+            }
+            OrderStatus brokerStatus = parseOrderStatus(brokerOrder.getStatus());
+            if (!isActiveOrUnknownOrderStatus(brokerStatus)) {
+                continue;
+            }
+            if (brokerOrder.getSymbol() == null || brokerOrder.getSymbol().isBlank()) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "券商订单响应缺少标的，无法安全生成平仓预览");
+            }
+            String symbol = brokerOrder.getSymbol().trim().toUpperCase(Locale.ROOT);
+            if (!plannedSymbols.contains(symbol)) {
+                continue;
+            }
+            if (brokerOrder.getSide() == null
+                    || brokerOrder.getSide().isBlank()
+                    || brokerOrder.getQuantity() == null
+                    || brokerOrder.getQuantity().signum() <= 0) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "券商订单响应缺少有效方向或数量");
+            }
+
+            String externalOrderId = brokerOrder.getExternalOrderId();
+            if (isValidExternalOrderId(externalOrderId)
+                    && !seenExternalIds.add(externalOrderId)) {
+                throw new BrokerApiException(mapping.brokerName(), 502,
+                        "券商订单响应包含重复订单编号");
+            }
+            Order localOrder = isValidExternalOrderId(externalOrderId)
+                    ? localOrdersByExternalId.get(externalOrderId)
+                    : null;
+            boolean orderMatches = localOrder != null && brokerOrderMatchesLocalOrder(
+                    brokerOrder, localOrder);
+            boolean cancellable = orderMatches
+                    && isCancellableStatus(localOrder.getStatus())
+                    && isCancellableStatus(brokerStatus);
+            OrderStatus conflictStatus = localOrder == null
+                    || orderMatches && localOrder.getStatus() != OrderStatus.UNKNOWN
+                    ? brokerStatus
+                    : OrderStatus.UNKNOWN;
+            CloseOrderConflictDetail conflict = localOrder == null
+                    ? new CloseOrderConflictDetail(
+                            null,
+                            new CloseOrderConflict(
+                                    symbol,
+                                    brokerOrder.getSide() == null
+                                            ? "UNKNOWN" : brokerOrder.getSide().toUpperCase(Locale.ROOT),
+                                    brokerOrder.getQuantity(),
+                                    conflictStatus.name(),
+                                    false),
+                            externalOrderId)
+                    : closeOrderConflict(localOrder, conflictStatus, cancellable);
+            String key = isValidExternalOrderId(externalOrderId)
+                    ? "external:" + externalOrderId
+                    : "broker:" + symbol + ":" + unlinkedOrderIndex++;
+            conflicts.put(key, conflict);
+        }
+        return List.copyOf(conflicts.values());
+    }
+
+    private CloseOrderConflictDetail closeOrderConflict(
+            Order order, OrderStatus status, boolean cancellable) {
+        if (order.getSide() == null || order.getQuantity() == null) {
+            throw new BusinessException(ErrorCode.ORDER_RESULT_UNCONFIRMED,
+                    "存在订单信息不完整的挂单；请先核对订单");
+        }
+        return new CloseOrderConflictDetail(
+                order,
+                new CloseOrderConflict(
+                        order.getSymbol().trim().toUpperCase(Locale.ROOT),
+                        order.getSide().name(),
+                        order.getQuantity(),
+                        status.name(),
+                        cancellable),
+                order.getExternalOrderId());
+    }
+
+    private boolean brokerOrderMatchesLocalOrder(BrokerOrder brokerOrder, Order localOrder) {
+        return brokerOrder.getSymbol() != null
+                && brokerOrder.getSymbol().equalsIgnoreCase(localOrder.getSymbol())
+                && brokerOrder.getSide() != null
+                && localOrder.getSide() != null
+                && brokerOrder.getSide().equalsIgnoreCase(localOrder.getSide().name())
+                && brokerOrder.getQuantity() != null
+                && localOrder.getQuantity() != null
+                && brokerOrder.getQuantity().compareTo(localOrder.getQuantity()) == 0;
+    }
+
+    private boolean isActiveOrUnknownOrderStatus(OrderStatus status) {
+        return isCancellableStatus(status) || status == OrderStatus.UNKNOWN;
+    }
+
+    private String conflictFingerprint(List<CloseOrderConflictDetail> conflicts) {
+        String canonical = conflicts.stream()
+                .map(conflict -> String.join(
+                        "|",
+                        conflict.localOrder() == null
+                                ? "" : Objects.toString(conflict.localOrder().getId(), ""),
+                        Objects.toString(conflict.externalOrderId(), ""),
+                        conflict.response().symbol(),
+                        conflict.response().side(),
+                        Objects.toString(conflict.response().quantity(), ""),
+                        conflict.response().status(),
+                        Boolean.toString(conflict.response().cancellable())))
+                .sorted()
+                .collect(Collectors.joining("\n"));
+        return sha256(canonical);
+    }
+
+    private CloseOrderConflictCancellationResult cancelCloseAllConflict(
+            AccountMapping mapping,
+            BrokerClient broker,
+            CloseOrderConflictDetail conflict,
+            String operationId) {
+        Order order = conflict.localOrder();
+        String externalOrderId = conflict.externalOrderId();
+        if (order == null || !isValidExternalOrderId(externalOrderId)) {
+            return conflictCancellationResult(conflict, "NOT_SUBMITTED");
+        }
+
+        String lockKey = orderMutationKey(mapping, externalOrderId);
+        String lockToken = acquireOrderMutationLock(lockKey);
+        try {
+            BrokerOrder current = getVerifiedBrokerOrder(broker, mapping, externalOrderId);
+            if (!brokerOrderMatchesLocalOrder(current, order)) {
+                order.setStatus(OrderStatus.UNKNOWN);
+                orderRepository.save(order);
+                return conflictCancellationResult(conflict, OrderStatus.UNKNOWN.name());
+            }
+            applyBrokerOrderStatus(order, current);
+            if (isTerminalOrderStatus(order.getStatus())) {
+                orderRepository.save(order);
+                log.info("Close-all conflict order is terminal broker={} operation={} status={}",
+                        mapping.brokerName(), operationId, order.getStatus());
+                return conflictCancellationResult(conflict, order.getStatus().name());
+            }
+            if (!isCancellableStatus(order.getStatus())) {
+                order.setStatus(OrderStatus.UNKNOWN);
+                orderRepository.save(order);
+                return conflictCancellationResult(conflict, OrderStatus.UNKNOWN.name());
+            }
+
+            order.setStatus(OrderStatus.UNKNOWN);
+            orderRepository.save(order);
+            try {
+                broker.cancelOrder(mapping.accountId(), externalOrderId);
+                brokerService.evictAccountCache(mapping.brokerName(), mapping.accountId());
+                BrokerOrder afterCancellation =
+                        getVerifiedBrokerOrder(broker, mapping, externalOrderId);
+                if (!brokerOrderMatchesLocalOrder(afterCancellation, order)) {
+                    return conflictCancellationResult(conflict, OrderStatus.UNKNOWN.name());
+                }
+                applyBrokerOrderStatus(order, afterCancellation);
+                if (!isTerminalOrderStatus(order.getStatus())) {
+                    order.setStatus(OrderStatus.UNKNOWN);
+                    log.warn(
+                            "Close-all conflict cancellation remains unconfirmed broker={} operation={} symbol={}",
+                            mapping.brokerName(), operationId, conflict.response().symbol());
+                }
+                orderRepository.save(order);
+                if (isTerminalOrderStatus(order.getStatus())) {
+                    log.info("Close-all conflict cancellation verified broker={} operation={} status={}",
+                            mapping.brokerName(), operationId, order.getStatus());
+                }
+                return conflictCancellationResult(conflict, order.getStatus().name());
+            } catch (BrokerApiException exception) {
+                log.warn("Close-all conflict cancellation outcome is unconfirmed broker={} operation={}",
+                        mapping.brokerName(), operationId);
+                order.setStatus(OrderStatus.UNKNOWN);
+                orderRepository.save(order);
+                return conflictCancellationResult(conflict, OrderStatus.UNKNOWN.name());
+            }
+        } finally {
+            releaseOrderMutationLock(lockKey, lockToken);
+        }
+    }
+
+    private CloseOrderConflictCancellationResult conflictCancellationResult(
+            CloseOrderConflictDetail conflict, String status) {
+        return new CloseOrderConflictCancellationResult(
+                conflict.response().symbol(),
+                conflict.response().side(),
+                conflict.response().quantity(),
+                status);
+    }
+
+    private boolean isTerminalOrderStatus(OrderStatus status) {
+        return status == OrderStatus.FILLED
+                || status == OrderStatus.CANCELLED
+                || status == OrderStatus.REJECTED
+                || status == OrderStatus.EXPIRED;
     }
 
     private String snapshotFingerprint(AccountMapping mapping, List<BrokerPosition> positions) {
@@ -1839,6 +2214,28 @@ public class TradeExecutionService {
     private Optional<Order> findLocalOrder(AccountMapping mapping, String externalOrderId) {
         return orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 mapping.userId(), mapping.accountId(), mapping.brokerName(), externalOrderId);
+    }
+
+    private Order resolveLocalOrExternalOrder(
+            AccountMapping mapping, String orderResourceId) {
+        try {
+            Long localId = Long.valueOf(orderResourceId);
+            Optional<Order> local = orderRepository
+                    .findByIdAndUserIdAndAccountIdAndBrokerName(
+                            localId,
+                            mapping.userId(),
+                            mapping.accountId(),
+                            mapping.brokerName());
+            if (local.isPresent()) {
+                return local.get();
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        validateExternalOrderId(orderResourceId);
+        return findLocalOrder(mapping, orderResourceId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.RESOURCE_NOT_FOUND,
+                        "委托不存在或不属于当前账户"));
     }
 
     private BrokerOrder getVerifiedBrokerOrder(
@@ -2128,5 +2525,14 @@ public class TradeExecutionService {
 
     private record CloseOrderSpec(CloseOrderPlan plan, OrderRequest request) {}
 
-    private record CloseAllPlan(String snapshotFingerprint, List<CloseOrderSpec> orders) {}
+    private record CloseOrderConflictDetail(
+            Order localOrder,
+            CloseOrderConflict response,
+            String externalOrderId) {}
+
+    private record CloseAllPlan(
+            String snapshotFingerprint,
+            String conflictFingerprint,
+            List<CloseOrderSpec> orders,
+            List<CloseOrderConflictDetail> conflicts) {}
 }

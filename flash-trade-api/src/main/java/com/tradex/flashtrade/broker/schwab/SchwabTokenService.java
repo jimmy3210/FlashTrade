@@ -3,6 +3,7 @@ package com.tradex.flashtrade.broker.schwab;
 import com.tradex.flashtrade.broker.schwab.config.SchwabProperties;
 import com.tradex.flashtrade.broker.schwab.dto.SchwabTokenResponse;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerHttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -13,6 +14,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -157,6 +159,15 @@ public class SchwabTokenService {
                     .body(form)
                     .retrieve()
                     .body(SchwabTokenResponse.class);
+        } catch (RestClientResponseException ex) {
+            int status = ex.getStatusCode().value();
+            log.error("Schwab Token 端点调用失败: {}", ex.getMessage());
+            if (status >= 500 && status < 600) {
+                throw new BrokerHttpResponseException(
+                        BROKER_NAME, status, "Schwab Token 端点不可用");
+            }
+            throw new BrokerApiException(BROKER_NAME, 503,
+                    "Schwab Token 端点不可用: " + ex.getMessage());
         } catch (RestClientException ex) {
             log.error("Schwab Token 端点调用失败: {}", ex.getMessage());
             throw new BrokerApiException(BROKER_NAME, 503,

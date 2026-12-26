@@ -50,14 +50,12 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="每股平台手续费（美元）" prop="platformFeePerShare">
+        <el-form-item label="每 10,000 股平台手续费（美元）" prop="platformFeePer10000Shares">
           <el-input
-            v-model="form.platformFeePerShare"
+            v-model="form.platformFeePer10000Shares"
             inputmode="decimal"
-            placeholder="留空使用系统默认费率"
-            :disabled="saving"
+            :disabled="saving || defaultFeeLoading"
           />
-          <div class="field-help">设置为 0 表示免平台费；不设置时使用系统默认费率。</div>
         </el-form-item>
         <el-form-item label="初始密码" prop="password">
           <el-input
@@ -91,6 +89,18 @@
             重试
           </el-button>
         </div>
+        <div v-if="defaultFeeLoadError" class="company-load-error">
+          <el-alert
+            title="系统默认费率暂时不可用"
+            description="请重试加载默认费率后再创建用户。"
+            type="error"
+            :closable="false"
+            show-icon
+          />
+          <el-button type="primary" plain :disabled="defaultFeeLoading" @click="loadDefaultFee">
+            重试
+          </el-button>
+        </div>
         <el-alert
           v-if="!companiesLoadError && !companiesLoading && activeCompanies.length === 0"
           class="company-load-error"
@@ -107,6 +117,8 @@
             :loading="saving"
             :disabled="companiesLoading
               || !!companiesLoadError
+              || defaultFeeLoading
+              || defaultFeeLoadError
               || activeCompanies.length === 0"
             @click="save"
           >
@@ -130,7 +142,7 @@ interface UserForm {
   userId: string
   username: string
   companyId: number | null
-  platformFeePerShare: string
+  platformFeePer10000Shares: string
   password: string
 }
 
@@ -141,11 +153,13 @@ const submitError = ref('')
 const companies = ref<AdminCompanyOption[]>([])
 const companiesLoading = ref(false)
 const companiesLoadError = ref('')
+const defaultFeeLoading = ref(false)
+const defaultFeeLoadError = ref(false)
 const form = reactive<UserForm>({
   userId: '',
   username: '',
   companyId: null,
-  platformFeePerShare: '',
+  platformFeePer10000Shares: '',
   password: ''
 })
 const activeCompanies = computed(() => companies.value.filter(company => company.isActive))
@@ -159,7 +173,7 @@ const requiredRule = (label: string) => ({
 })
 
 const passwordRule = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-  const error = validatePasswordPolicy(value)
+  const error = validatePasswordPolicy(value, [form.username, form.userId])
   callback(error ? new Error(error) : undefined)
 }
 
@@ -174,15 +188,15 @@ const rules: FormRules<UserForm> = {
   userId: [requiredRule('登录 ID')],
   username: [requiredRule('用户名')],
   companyId: [{ validator: companyRule, trigger: ['blur', 'change'] }],
-  platformFeePerShare: [{
+  platformFeePer10000Shares: [{
     validator: (_rule, value: string, callback) => {
       if (!value.trim()
-          || (/^\d+(\.\d{1,8})?$/.test(value.trim())
+          || (/^\d+(\.\d{1,4})?$/.test(value.trim())
             && Number.isFinite(Number(value))
-            && Number(value) <= 9999.99999999)) {
+            && Number(value) <= 99999999.9999)) {
         callback()
       } else {
-        callback(new Error('请输入 0 到 9999.99999999 之间、最多 8 位小数的金额'))
+        callback(new Error('请输入 0 到 99999999.9999 之间、最多 4 位小数的金额'))
       }
     },
     trigger: ['blur', 'change']
@@ -203,6 +217,25 @@ const loadCompanies = async () => {
   }
 }
 
+const loadDefaultFee = async () => {
+  defaultFeeLoading.value = true
+  defaultFeeLoadError.value = false
+  try {
+    const rate = await request.get<number>('/users/default-platform-fee')
+    if (!Number.isFinite(rate) || rate < 0) {
+      throw new Error('Invalid default platform fee')
+    }
+    form.platformFeePer10000Shares = formatFee(rate)
+  } catch {
+    form.platformFeePer10000Shares = ''
+    defaultFeeLoadError.value = true
+  } finally {
+    defaultFeeLoading.value = false
+  }
+}
+
+const formatFee = (fee: number | null) => fee == null ? '—' : fee.toFixed(4)
+
 const errorMessage = (error: unknown) => {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'object' && error !== null && 'message' in error) {
@@ -216,6 +249,8 @@ const save = async () => {
   if (saving.value
       || companiesLoading.value
       || companiesLoadError.value
+      || defaultFeeLoading.value
+      || defaultFeeLoadError.value
       || !formRef.value) return
   try {
     await formRef.value.validate()
@@ -230,8 +265,8 @@ const save = async () => {
       userId: form.userId.trim(),
       username: form.username.trim(),
       companyId: form.companyId,
-      platformFeePerShare: form.platformFeePerShare.trim()
-        ? Number(form.platformFeePerShare)
+      platformFeePer10000Shares: form.platformFeePer10000Shares.trim()
+        ? Number(form.platformFeePer10000Shares)
         : null,
       password: form.password
     })
@@ -249,6 +284,7 @@ const cancel = () => router.push({ name: 'UserList' })
 
 onMounted(() => {
   void loadCompanies()
+  void loadDefaultFee()
 })
 </script>
 

@@ -647,36 +647,36 @@ class _DesktopWindowHeader extends StatelessWidget {
     String? accountValue(double? value) =>
         value == null ? null : numberFormat.format(value);
 
-    final marketStatus = marketWindow.when(
-      data: (window) => switch (window) {
-        OrderValidityWindow.day => (
-          value: l10n.desktopMarketUnknown,
-          color: AppColors.textSecondary,
-        ),
-        OrderValidityWindow.regular => (
-          value: l10n.desktopMarketOpen,
-          color: AppColors.gain,
-        ),
-        OrderValidityWindow.preMarket => (
-          value: l10n.desktopMarketPreMarket,
-          color: AppColors.warning,
-        ),
-        OrderValidityWindow.postMarket => (
-          value: l10n.desktopMarketAfterHours,
-          color: AppColors.warning,
-        ),
-        OrderValidityWindow.overnight => (
-          value: l10n.desktopMarketOvernight,
-          color: AppColors.warning,
-        ),
-        OrderValidityWindow.unavailable => (
-          value: l10n.desktopMarketClosed,
-          color: AppColors.textSecondary,
-        ),
-      },
-      loading: () => (value: null, color: AppColors.textSecondary),
-      error: (error, _) => (value: null, color: AppColors.textSecondary),
-    );
+    final summary = accountSummary.valueOrNull;
+    final currentMarketWindow = marketWindow.valueOrNull;
+    final marketStatus = currentMarketWindow == null
+        ? (value: null, color: AppColors.textSecondary)
+        : switch (currentMarketWindow) {
+            OrderValidityWindow.day => (
+              value: l10n.desktopMarketUnknown,
+              color: AppColors.textSecondary,
+            ),
+            OrderValidityWindow.regular => (
+              value: l10n.desktopMarketOpen,
+              color: AppColors.gain,
+            ),
+            OrderValidityWindow.preMarket => (
+              value: l10n.desktopMarketPreMarket,
+              color: AppColors.warning,
+            ),
+            OrderValidityWindow.postMarket => (
+              value: l10n.desktopMarketAfterHours,
+              color: AppColors.warning,
+            ),
+            OrderValidityWindow.overnight => (
+              value: l10n.desktopMarketOvernight,
+              color: AppColors.warning,
+            ),
+            OrderValidityWindow.unavailable => (
+              value: l10n.desktopMarketClosed,
+              color: AppColors.textSecondary,
+            ),
+          };
     final accountSummaryTooltip = accountSummary.when(
       data: (summary) {
         final sourceLabel = switch (summary.sourceEnvironment) {
@@ -773,11 +773,7 @@ class _DesktopWindowHeader extends StatelessWidget {
                       label: l10n.desktopBuyingPower,
                       labelColor: AppColors.accent,
                       cardColor: AppColors.accent,
-                      value: accountSummary.when(
-                        data: (summary) => accountValue(summary.buyingPower),
-                        loading: () => null,
-                        error: (error, _) => null,
-                      ),
+                      value: accountValue(summary?.buyingPower),
                       valueColor: AppColors.accent,
                       tooltip: accountSummaryTooltip,
                     ),
@@ -787,11 +783,7 @@ class _DesktopWindowHeader extends StatelessWidget {
                       label: l10n.desktopCash,
                       labelColor: AppColors.gain,
                       cardColor: AppColors.gain,
-                      value: accountSummary.when(
-                        data: (summary) => accountValue(summary.cashBalance),
-                        loading: () => null,
-                        error: (error, _) => null,
-                      ),
+                      value: accountValue(summary?.cashBalance),
                       valueColor: AppColors.gain,
                       tooltip: accountSummaryTooltip,
                     ),

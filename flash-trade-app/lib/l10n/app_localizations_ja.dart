@@ -115,11 +115,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsChangePasswordTitle => 'パスワードを変更';
 
   @override
-  String get settingsPasswordLengthHint => 'パスワードは12～100文字で、12～36文字を推奨します。';
+  String get settingsPasswordLengthHint =>
+      'パスワードは12～100文字（12～36文字を推奨）です。ユーザー名またはログインIDをそのままパスワードにせず、4文字以上の識別子は全体を含めないでください。';
+
+  @override
+  String get settingsPasswordContainsIdentity =>
+      'ユーザー名またはログインIDをそのままパスワードにせず、4文字以上の識別子は全体を含めないでください。';
 
   @override
   String get settingsPasswordAdvice =>
-      '• 大文字、小文字、数字、記号をそれぞれ含めてください。\n• 12～36文字を推奨します。\n• 氏名、誕生日、電話番号などの個人情報は使用しないでください。';
+      '• 大文字、小文字、数字、記号をそれぞれ含めてください。\n• 12～36文字を推奨します。\n• ユーザー名またはログインIDをそのままパスワードにせず、4文字以上の場合は識別子全体を含めないでください。\n• 氏名、誕生日、電話番号などの個人情報は使用しないでください。';
 
   @override
   String get settingsCurrentPassword => '現在のパスワード';
@@ -260,6 +265,20 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get notificationsActionFailed => '通知状態を更新できません。更新して状態を確認してください。';
+
+  @override
+  String get notificationsBrokerUnavailableTitle => 'サービスを一時的に利用できません';
+
+  @override
+  String get notificationsBrokerUnavailableContent =>
+      '一部の口座サービスを一時的に利用できません。取引結果が未確認の場合は、注文状況を確認し、再送信しないでください。復旧後にお知らせします。';
+
+  @override
+  String get notificationsBrokerRecoveredTitle => 'サービスが復旧しました';
+
+  @override
+  String get notificationsBrokerRecoveredContent =>
+      '対象サービスが再び利用可能になりました。取引結果が未確認の場合は、続行する前に注文状況を確認してください。';
 
   @override
   String get portfolioTitle => 'ポートフォリオ';
@@ -535,6 +554,13 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get closeAllPositionsButton => '全ポジション決済';
+
+  @override
+  String get closeAllPositionsHelpTitle => '一括決済について';
+
+  @override
+  String get closeAllPositionsHelpContent =>
+      '一括決済では、決済対象銘柄の未約定注文も取り消されます。決済プランを確認してから実行してください。';
 
   @override
   String get closeAllPositionsPreviewTitle => '決済プランの確認';

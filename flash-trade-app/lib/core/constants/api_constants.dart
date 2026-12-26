@@ -30,6 +30,8 @@ class ApiConstants {
       '/api/v1/trade/current-account/order-validity';
   static const String closeAllPositionsPreview =
       '/api/v1/trade/positions/close-all/preview';
+  static const String closeAllPositionsCancelConflicts =
+      '/api/v1/trade/positions/close-all/cancel-conflicts';
   static const String closeAllPositions = '/api/v1/trade/positions/close-all';
   static const String orders = '/api/v1/orders';
   static const String trades = '/api/v1/trades';

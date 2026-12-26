@@ -8,6 +8,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('older inbox records without a type remain campaign notifications', () {
+    final notification = UserNotification.fromJson({
+      'id': 1,
+      'title': 'Regular notification',
+      'content': 'Regular content',
+      'deliveredAt': '2026-12-20T20:36:00Z',
+      'readAt': null,
+    });
+
+    expect(notification.type, NotificationType.campaign);
+  });
+
   testWidgets('empty inbox shows an explicit empty state', (tester) async {
     await tester.binding.setSurfaceSize(const Size(942, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -52,6 +64,39 @@ void main() {
     expect(repository.markedReadId, 17);
     expect(find.text('1 未读'), findsNothing);
     expect(find.text('限价买入已成交'), findsOneWidget);
+  });
+
+  testWidgets('localizes broker incident notices without provider details', (
+    tester,
+  ) async {
+    final outage = UserNotification(
+      id: 21,
+      title: 'TASTYTRADE LIVE account-123',
+      content: 'provider error 503',
+      type: NotificationType.brokerApiUnavailable,
+      deliveredAt: DateTime(2026, 12, 20, 20, 36),
+      readAt: null,
+    );
+    final recovered = UserNotification(
+      id: 22,
+      title: 'TASTYTRADE LIVE account-123',
+      content: 'provider recovered',
+      type: NotificationType.brokerApiRecovered,
+      deliveredAt: DateTime(2026, 12, 20, 20, 37),
+      readAt: null,
+    );
+    final repository = _MemoryNotificationRepository(
+      NotificationInbox(items: [outage, recovered], unreadCount: 2),
+    );
+    await tester.pumpWidget(_createApp(repository));
+    await tester.pumpAndSettle();
+
+    expect(find.text('服务暂时不可用'), findsOneWidget);
+    expect(find.text('服务已恢复'), findsOneWidget);
+    expect(find.textContaining('TASTYTRADE'), findsNothing);
+    expect(find.textContaining('LIVE'), findsNothing);
+    expect(find.textContaining('account-123'), findsNothing);
+    expect(find.textContaining('503'), findsNothing);
   });
 }
 

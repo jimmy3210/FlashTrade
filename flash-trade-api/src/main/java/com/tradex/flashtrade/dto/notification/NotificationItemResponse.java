@@ -6,6 +6,7 @@ public record NotificationItemResponse(
         Long id,
         String title,
         String content,
+        NotificationItemType type,
         OffsetDateTime deliveredAt,
         OffsetDateTime readAt
 ) {

@@ -8,6 +8,9 @@ public enum ErrorCode {
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "用户名或密码错误"),
     CURRENT_PASSWORD_INVALID(HttpStatus.BAD_REQUEST, "当前密码不正确"),
     PASSWORD_UNCHANGED(HttpStatus.BAD_REQUEST, "新密码不能与当前密码相同"),
+    PASSWORD_CONTAINS_IDENTITY(
+            HttpStatus.BAD_REQUEST,
+            "密码不能与用户名或登录 ID 相同；长度至少 4 位的完整用户名或登录 ID 不能出现在密码中"),
     INVALID_ARGUMENT(HttpStatus.BAD_REQUEST, "无效的请求参数"),
     VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "请求参数校验失败"),
     TOKEN_EXPIRED(HttpStatus.UNAUTHORIZED, "Token 已过期"),

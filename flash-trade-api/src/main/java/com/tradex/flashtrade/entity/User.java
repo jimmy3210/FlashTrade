@@ -1,7 +1,6 @@
 package com.tradex.flashtrade.entity;
 
 import jakarta.persistence.*;
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
@@ -31,8 +30,8 @@ public class User {
     @Column(name = "company_id", nullable = false)
     private Long companyId;
 
-    @Column(name = "platform_fee_per_share", precision = 12, scale = 8)
-    private BigDecimal platformFeePerShare;
+    @Column(name = "platform_fee_per_10000_shares_units")
+    private Long platformFeePer10000SharesUnits;
 
     @Column(nullable = false)
     private boolean enabled = true;
@@ -77,9 +76,9 @@ public class User {
     public Long getCompanyId() { return companyId; }
     public void setCompanyId(Long companyId) { this.companyId = companyId; }
 
-    public BigDecimal getPlatformFeePerShare() { return platformFeePerShare; }
-    public void setPlatformFeePerShare(BigDecimal platformFeePerShare) {
-        this.platformFeePerShare = platformFeePerShare;
+    public Long getPlatformFeePer10000SharesUnits() { return platformFeePer10000SharesUnits; }
+    public void setPlatformFeePer10000SharesUnits(Long platformFeePer10000SharesUnits) {
+        this.platformFeePer10000SharesUnits = platformFeePer10000SharesUnits;
     }
 
     public boolean isEnabled() { return enabled; }

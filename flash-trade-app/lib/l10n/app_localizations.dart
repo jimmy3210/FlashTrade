@@ -308,13 +308,19 @@ abstract class AppLocalizations {
   /// No description provided for @settingsPasswordLengthHint.
   ///
   /// In zh, this message translates to:
-  /// **'密码至少 12 位，最多 100 位；推荐 12 至 36 位。'**
+  /// **'密码至少 12 位，最多 100 位；推荐 12 至 36 位。不能与用户名或登录 ID 相同，长度至少 4 位的完整用户名或登录 ID 也不能出现在密码中。'**
   String get settingsPasswordLengthHint;
+
+  /// No description provided for @settingsPasswordContainsIdentity.
+  ///
+  /// In zh, this message translates to:
+  /// **'密码不能与用户名或登录 ID 相同；长度至少 4 位的完整用户名或登录 ID 不能出现在密码中。'**
+  String get settingsPasswordContainsIdentity;
 
   /// No description provided for @settingsPasswordAdvice.
   ///
   /// In zh, this message translates to:
-  /// **'• 至少包含一个大写字母、一个小写字母、一个数字和一个特殊字符。\n• 推荐密码长度为 12 至 36 个字符。\n• 不要使用姓名、生日、手机号等个人信息。'**
+  /// **'• 至少包含一个大写字母、一个小写字母、一个数字和一个特殊字符。\n• 推荐密码长度为 12 至 36 个字符。\n• 不要直接使用用户名或登录 ID 作为密码；标识符长度至少 4 位时，也不要在密码中包含完整标识符。\n• 不要使用姓名、生日、手机号等个人信息。'**
   String get settingsPasswordAdvice;
 
   /// No description provided for @settingsCurrentPassword.
@@ -592,6 +598,30 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'更新通知状态失败，请刷新后确认。'**
   String get notificationsActionFailed;
+
+  /// No description provided for @notificationsBrokerUnavailableTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务暂时不可用'**
+  String get notificationsBrokerUnavailableTitle;
+
+  /// No description provided for @notificationsBrokerUnavailableContent.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分账户服务暂时不可用。如交易结果未确认，请先核对订单状态，勿重复提交。服务恢复后会再通知。'**
+  String get notificationsBrokerUnavailableContent;
+
+  /// No description provided for @notificationsBrokerRecoveredTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务已恢复'**
+  String get notificationsBrokerRecoveredTitle;
+
+  /// No description provided for @notificationsBrokerRecoveredContent.
+  ///
+  /// In zh, this message translates to:
+  /// **'相关服务已恢复。如此前交易结果未确认，请先核对订单状态，再继续操作。'**
+  String get notificationsBrokerRecoveredContent;
 
   /// No description provided for @portfolioTitle.
   ///
@@ -1125,6 +1155,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'一键平仓'**
   String get closeAllPositionsButton;
+
+  /// No description provided for @closeAllPositionsHelpTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键平仓说明'**
+  String get closeAllPositionsHelpTitle;
+
+  /// No description provided for @closeAllPositionsHelpContent.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键平仓时，会同时撤销相关标的的未成交订单。请核对平仓计划后再确认。'**
+  String get closeAllPositionsHelpContent;
 
   /// No description provided for @closeAllPositionsPreviewTitle.
   ///

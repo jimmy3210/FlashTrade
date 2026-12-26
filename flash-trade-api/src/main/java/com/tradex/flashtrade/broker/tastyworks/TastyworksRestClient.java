@@ -12,6 +12,7 @@ import com.tradex.flashtrade.broker.tastyworks.config.TastyworksProperties;
 import com.tradex.flashtrade.broker.tastyworks.dto.TastyworksOrdersResponse;
 import com.tradex.flashtrade.broker.tastyworks.dto.TastyworksPositionsResponse;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerHttpResponseException;
 import com.tradex.flashtrade.service.BrokerConfigService;
 
 /**
@@ -125,6 +126,10 @@ public class TastyworksRestClient {
             return new BrokerApiException(BROKER_NAME, status, "Tastyworks API 速率限制");
         }
         log.error("Tastyworks API 响应异常 status={} body={}", status, ex.getResponseBodyAsString());
+        if (status >= 500 && status < 600) {
+            return new BrokerHttpResponseException(
+                    BROKER_NAME, status, "Tastyworks API 错误: " + ex.getMessage());
+        }
         return new BrokerApiException(BROKER_NAME, status, "Tastyworks API 错误: " + ex.getMessage());
     }
 }

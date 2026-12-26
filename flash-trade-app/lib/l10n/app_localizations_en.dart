@@ -117,11 +117,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsPasswordLengthHint =>
-      'Password must be at least 12 and at most 100 characters; 12 to 36 is recommended.';
+      'Password must be at least 12 and at most 100 characters; 12 to 36 is recommended. Do not use your username or login ID as the password; do not include the full identifier if it is at least 4 characters long.';
+
+  @override
+  String get settingsPasswordContainsIdentity =>
+      'Do not use your username or login ID as the password; do not include the full identifier if it is at least 4 characters long.';
 
   @override
   String get settingsPasswordAdvice =>
-      '• Include at least one uppercase letter, one lowercase letter, one number, and one symbol.\n• 12 to 36 characters is recommended.\n• Avoid names, birthdays, phone numbers, and other personal information.';
+      '• Include at least one uppercase letter, one lowercase letter, one number, and one symbol.\n• 12 to 36 characters is recommended.\n• Do not use your username or login ID as the password; if it is at least 4 characters, do not include the full identifier.\n• Avoid names, birthdays, phone numbers, and other personal information.';
 
   @override
   String get settingsCurrentPassword => 'Current password';
@@ -272,6 +276,21 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get notificationsActionFailed =>
       'Could not update notification status. Refresh and check again.';
+
+  @override
+  String get notificationsBrokerUnavailableTitle =>
+      'A service is temporarily unavailable';
+
+  @override
+  String get notificationsBrokerUnavailableContent =>
+      'Some account services are temporarily unavailable. If a trade result is unconfirmed, check the order status and do not resubmit. We will notify you when service is restored.';
+
+  @override
+  String get notificationsBrokerRecoveredTitle => 'Service has been restored';
+
+  @override
+  String get notificationsBrokerRecoveredContent =>
+      'The affected services are available again. If a trade result was unconfirmed, check the order status before continuing.';
 
   @override
   String get portfolioTitle => 'Portfolio';
@@ -550,6 +569,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get closeAllPositionsButton => 'Close All';
+
+  @override
+  String get closeAllPositionsHelpTitle => 'About Close All';
+
+  @override
+  String get closeAllPositionsHelpContent =>
+      'Unfilled orders for the symbols being closed are canceled as part of Close All. Review the close plan before confirming.';
 
   @override
   String get closeAllPositionsPreviewTitle => 'Review Close Plan';

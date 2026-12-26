@@ -16,6 +16,7 @@ import com.tradex.flashtrade.broker.dto.PlaceOrderResult;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.entity.Order;
+import com.tradex.flashtrade.entity.OrderSource;
 import com.tradex.flashtrade.entity.OrderSide;
 import com.tradex.flashtrade.entity.OrderStatus;
 import com.tradex.flashtrade.entity.OrderSubmissionAttempt;
@@ -90,6 +91,7 @@ class TradeExecutionServiceTest {
 
         when(broker.getBrokerName()).thenReturn("TEST");
         lenient().when(broker.supportsOrderAction(any(), any())).thenReturn(true);
+        lenient().when(broker.getOrders(anyString())).thenReturn(List.of());
         lenient().when(brokerAccountService.getCurrentAccountForUser(owner.getId()))
                 .thenReturn(account(ACCOUNT_DB_ID, ACCOUNT_NO, owner.getId(), "TEST", "ACTIVE"));
         lenient().when(redisTemplate.opsForValue()).thenReturn(redisValueOperations);
@@ -358,13 +360,15 @@ class TradeExecutionServiceTest {
     }
 
     @Test
-    void closeAllIgnoresExistingUnknownOrdersAndStopsAfterAnUnknownBrokerOutcome() {
+    void closeAllIgnoresUnknownOrdersForDifferentSymbolsAndStopsAfterUnknownOutcome() {
         useTastytradeAccount();
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 BrokerPosition.builder().symbol("AAPL").quantity(java.math.BigDecimal.TEN).build(),
                 BrokerPosition.builder().symbol("TSLA").quantity(new java.math.BigDecimal("-2")).build(),
                 BrokerPosition.builder().symbol("MSFT").quantity(java.math.BigDecimal.ONE).build()));
-        List<Order> existingUnknownOrders = List.of(order("old-unknown-order", OrderStatus.UNKNOWN));
+        Order unrelatedUnknownOrder = order("old-unknown-order", OrderStatus.UNKNOWN);
+        unrelatedUnknownOrder.setSymbol("NVDA");
+        List<Order> existingUnknownOrders = List.of(unrelatedUnknownOrder);
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
                 eq(owner.getId()),
                 eq(ACCOUNT_NO),
@@ -404,7 +408,10 @@ class TradeExecutionServiceTest {
                         owner.getId(),
                         ACCOUNT_NO,
                         "TASTYTRADE",
-                        List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED));
+                        List.of(
+                                OrderStatus.PENDING,
+                                OrderStatus.PARTIALLY_FILLED,
+                                OrderStatus.UNKNOWN));
     }
 
     @Test
@@ -460,19 +467,24 @@ class TradeExecutionServiceTest {
     }
 
     @Test
-    void closeAllPreviewContinuesWhileAnotherOrderIsUnconfirmed() {
+    void closeAllPreviewIgnoresAnUnconfirmedOrderForAnUnrelatedSymbol() {
         useTastytradeAccount();
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 BrokerPosition.builder().symbol("AAPL")
                         .quantity(java.math.BigDecimal.TEN).build()));
+        Order unrelatedUnknownOrder = order("unrelated-unknown-order", OrderStatus.UNKNOWN);
+        unrelatedUnknownOrder.setSymbol("MSFT");
         when(broker.previewOrder(eq(ACCOUNT_NO), any()))
                 .thenReturn(new BrokerOrderPreview(true, "ok", null, null, List.of(), null));
         when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
                 owner.getId(),
                 ACCOUNT_NO,
                 "TASTYTRADE",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED)))
-                .thenReturn(List.of());
+                List.of(
+                        OrderStatus.PENDING,
+                        OrderStatus.PARTIALLY_FILLED,
+                        OrderStatus.UNKNOWN)))
+                .thenReturn(List.of(unrelatedUnknownOrder));
 
         var preview = tradeExecutionService.previewCloseAllPositions(
                 OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
@@ -482,7 +494,10 @@ class TradeExecutionServiceTest {
                 owner.getId(),
                 ACCOUNT_NO,
                 "TASTYTRADE",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED));
+                List.of(
+                        OrderStatus.PENDING,
+                        OrderStatus.PARTIALLY_FILLED,
+                        OrderStatus.UNKNOWN));
         verify(broker).previewOrder(eq(ACCOUNT_NO), any());
         verify(broker, never()).placeOrder(anyString(), any());
     }
@@ -491,12 +506,6 @@ class TradeExecutionServiceTest {
     void closeAllPreviewReturnsEmptyPlanWhenThereAreNoPositionsAndOnlyUnconfirmedOrders() {
         useTastytradeAccount();
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio());
-        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
-                owner.getId(),
-                ACCOUNT_NO,
-                "TASTYTRADE",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED)))
-                .thenReturn(List.of());
 
         var preview = tradeExecutionService.previewCloseAllPositions(
                 OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
@@ -507,7 +516,7 @@ class TradeExecutionServiceTest {
     }
 
     @Test
-    void closeAllPreviewStillRefusesToProceedWhileAnotherPendingOrderIsActive() {
+    void closeAllPreviewListsCancellableOrdersForTheSameSymbol() {
         useTastytradeAccount();
         when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
                 BrokerPosition.builder().symbol("AAPL")
@@ -516,17 +525,127 @@ class TradeExecutionServiceTest {
                 owner.getId(),
                 ACCOUNT_NO,
                 "TASTYTRADE",
-                List.of(OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED)))
+                List.of(
+                        OrderStatus.PENDING,
+                        OrderStatus.PARTIALLY_FILLED,
+                        OrderStatus.UNKNOWN)))
                 .thenReturn(List.of(order("external-order-1", OrderStatus.PENDING)));
 
-        assertThatThrownBy(() -> tradeExecutionService.previewCloseAllPositions(
-                OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(exception -> ((BusinessException) exception).getErrorCode())
-                .isEqualTo(ErrorCode.ORDER_RESULT_UNCONFIRMED);
+        var preview = tradeExecutionService.previewCloseAllPositions(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
 
+        assertThat(preview.orders()).isEmpty();
+        assertThat(preview.conflicts()).hasSize(1);
+        assertThat(preview.conflicts().getFirst().symbol()).isEqualTo("AAPL");
+        assertThat(preview.conflicts().getFirst().cancellable()).isTrue();
         verify(broker, never()).previewOrder(anyString(), any());
         verify(broker, never()).placeOrder(anyString(), any());
+    }
+
+    @Test
+    void closeAllCancelsSameSymbolOrderOnlyAfterExplicitConfirmedPreviewAndVerifiesTerminalState() {
+        useTastytradeAccount();
+        when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
+                BrokerPosition.builder().symbol("AAPL")
+                        .quantity(java.math.BigDecimal.TEN).build()));
+        Order activeOrder = order("external-order-1", OrderStatus.PENDING);
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                owner.getId(),
+                ACCOUNT_NO,
+                "TASTYTRADE",
+                List.of(
+                        OrderStatus.PENDING,
+                        OrderStatus.PARTIALLY_FILLED,
+                        OrderStatus.UNKNOWN)))
+                .thenReturn(List.of(activeOrder));
+        when(broker.getOrderStatus(ACCOUNT_NO, "external-order-1"))
+                .thenReturn(brokerOrder("external-order-1", "PENDING"),
+                        brokerOrder("external-order-1", "CANCELLED"));
+
+        var preview = tradeExecutionService.previewCloseAllPositions(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
+        var cancellation = tradeExecutionService.cancelCloseAllConflicts(
+                OWNER_USERNAME,
+                ACCOUNT_DB_ID,
+                preview.clientOperationId(),
+                preview.snapshotFingerprint(),
+                preview.conflictFingerprint());
+
+        assertThat(preview.conflicts()).hasSize(1);
+        assertThat(cancellation.allTerminal()).isTrue();
+        assertThat(cancellation.results()).extracting("status").containsExactly("CANCELLED");
+        verify(broker).cancelOrder(ACCOUNT_NO, "external-order-1");
+        verify(broker, never()).placeOrder(anyString(), any());
+    }
+
+    @Test
+    void closeAllDoesNotRetryWhenCancellationOutcomeIsUnconfirmed() {
+        useTastytradeAccount();
+        when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
+                BrokerPosition.builder().symbol("AAPL")
+                        .quantity(java.math.BigDecimal.TEN).build()));
+        Order activeOrder = order("external-order-1", OrderStatus.PENDING);
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                owner.getId(),
+                ACCOUNT_NO,
+                "TASTYTRADE",
+                List.of(
+                        OrderStatus.PENDING,
+                        OrderStatus.PARTIALLY_FILLED,
+                        OrderStatus.UNKNOWN)))
+                .thenReturn(List.of(activeOrder));
+        when(broker.getOrderStatus(ACCOUNT_NO, "external-order-1"))
+                .thenReturn(brokerOrder("external-order-1", "PENDING"),
+                        brokerOrder("external-order-1", "PENDING"));
+
+        var preview = tradeExecutionService.previewCloseAllPositions(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
+        var cancellation = tradeExecutionService.cancelCloseAllConflicts(
+                OWNER_USERNAME,
+                ACCOUNT_DB_ID,
+                preview.clientOperationId(),
+                preview.snapshotFingerprint(),
+                preview.conflictFingerprint());
+
+        assertThat(cancellation.allTerminal()).isFalse();
+        assertThat(cancellation.results()).extracting("status").containsExactly("UNKNOWN");
+        assertThat(activeOrder.getStatus()).isEqualTo(OrderStatus.UNKNOWN);
+        verify(broker, times(1)).cancelOrder(ACCOUNT_NO, "external-order-1");
+        verify(broker, never()).placeOrder(anyString(), any());
+    }
+
+    @Test
+    void closeAllDoesNotCancelBrokerOrderWithoutScopedLocalRecord() {
+        useTastytradeAccount();
+        when(broker.getPortfolio(ACCOUNT_NO)).thenReturn(portfolio(
+                BrokerPosition.builder().symbol("AAPL")
+                        .quantity(java.math.BigDecimal.TEN).build()));
+        when(broker.getOrders(ACCOUNT_NO))
+                .thenReturn(List.of(brokerOrder("broker-native-order", "PENDING")));
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndStatusInOrderByCreatedAtDesc(
+                owner.getId(),
+                ACCOUNT_NO,
+                "TASTYTRADE",
+                List.of(
+                        OrderStatus.PENDING,
+                        OrderStatus.PARTIALLY_FILLED,
+                        OrderStatus.UNKNOWN)))
+                .thenReturn(List.of());
+
+        var preview = tradeExecutionService.previewCloseAllPositions(
+                OWNER_USERNAME, ACCOUNT_DB_ID, "a1b2c3d4e5f6478899aabbccddeeff00");
+        var cancellation = tradeExecutionService.cancelCloseAllConflicts(
+                OWNER_USERNAME,
+                ACCOUNT_DB_ID,
+                preview.clientOperationId(),
+                preview.snapshotFingerprint(),
+                preview.conflictFingerprint());
+
+        assertThat(preview.conflicts()).hasSize(1);
+        assertThat(preview.conflicts().getFirst().cancellable()).isFalse();
+        assertThat(cancellation.allTerminal()).isFalse();
+        assertThat(cancellation.results()).extracting("status").containsExactly("NOT_SUBMITTED");
+        verify(broker, never()).cancelOrder(anyString(), anyString());
     }
 
     @Test
@@ -580,11 +699,64 @@ class TradeExecutionServiceTest {
         var orders = tradeExecutionService.getLiveOrders(OWNER_USERNAME);
 
         assertThat(orders).hasSize(1);
+        assertThat(orders.get(0).getId()).isNull();
+        assertThat(orders.get(0).getOrderSource()).isEqualTo(OrderSource.BROKER);
         assertThat(orders.get(0).getStatus()).isEqualTo(OrderStatus.UNKNOWN);
         assertThat(orders.get(0).getExternalOrderId()).isEqualTo("external-order-1");
         verify(broker).getOrders(ACCOUNT_NO);
         verify(orderRepository, never()).findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
                 any(), any(), any(), any());
+    }
+
+    @Test
+    void liveOrdersExposeTheScopedLocalIdForPersistedOrders() {
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        BrokerOrder brokerOrder = BrokerOrder.builder()
+                .externalOrderId("external-order-1")
+                .symbol("AAPL")
+                .side("BUY")
+                .quantity(java.math.BigDecimal.ONE)
+                .orderType("LIMIT")
+                .price(new java.math.BigDecimal("10.00"))
+                .status("PENDING")
+                .build();
+        Order localOrder = order("external-order-1", OrderStatus.PENDING);
+        localOrder.setId(73L);
+        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of(brokerOrder));
+        when(orderRepository.findByUserIdAndAccountIdAndBrokerNameAndExternalOrderIdIn(
+                owner.getId(), ACCOUNT_NO, "TEST", List.of("external-order-1")))
+                .thenReturn(List.of(localOrder));
+
+        var orders = tradeExecutionService.getLiveOrders(OWNER_USERNAME);
+
+        assertThat(orders).singleElement()
+                .satisfies(response -> {
+                    assertThat(response.getId()).isEqualTo(73L);
+                    assertThat(response.getOrderSource()).isEqualTo(OrderSource.FLASH_TRADE);
+                });
+    }
+
+    @Test
+    void liveMarketOrderUsesAverageFillPriceInsteadOfZeroOrderPrice() {
+        when(userRepository.findByUserId(OWNER_USERNAME)).thenReturn(Optional.of(owner));
+        BrokerOrder brokerOrder = BrokerOrder.builder()
+                .externalOrderId("external-market-order")
+                .symbol("AAPL")
+                .side("BUY")
+                .quantity(java.math.BigDecimal.ONE)
+                .filledQuantity(java.math.BigDecimal.ONE)
+                .orderType("MARKET")
+                .price(java.math.BigDecimal.ZERO)
+                .averageFillPrice(new java.math.BigDecimal("10.25"))
+                .status("FILLED")
+                .build();
+        when(broker.getOrders(ACCOUNT_NO)).thenReturn(List.of(brokerOrder));
+
+        var orders = tradeExecutionService.getLiveOrders(OWNER_USERNAME);
+
+        assertThat(orders).singleElement()
+                .satisfies(response -> assertThat(response.getPrice())
+                        .isEqualByComparingTo("10.25"));
     }
 
     @Test
@@ -596,8 +768,9 @@ class TradeExecutionServiceTest {
         assertThatThrownBy(() -> tradeExecutionService.getLiveOrders(OWNER_USERNAME))
                 .isSameAs(failure);
 
-        verify(orderRepository, never()).findByUserIdAndAccountIdAndBrokerNameAndExternalOrderId(
-                any(), any(), any(), any());
+        verify(orderRepository, never())
+                .findByUserIdAndAccountIdAndBrokerNameAndExternalOrderIdIn(
+                        any(), any(), any(), any());
     }
 
     @Test

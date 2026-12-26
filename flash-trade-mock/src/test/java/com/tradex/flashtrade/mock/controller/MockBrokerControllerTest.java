@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
@@ -23,12 +24,14 @@ import com.tradex.flashtrade.mock.service.MockOrderRequestValidator;
 import com.tradex.flashtrade.mock.service.MockAccountStateStore;
 import com.tradex.flashtrade.mock.service.SchwabMockStrategy;
 import com.tradex.flashtrade.mock.service.TastytradeMockStrategy;
+import com.tradex.flashtrade.mock.service.TradierMockStrategy;
 import com.tradex.flashtrade.mock.service.TastyworksMockStrategy;
 
 @WebMvcTest(value = MockBrokerController.class, properties = "flashtrade.mock.scenarios.enabled=true")
 @Import({BrokerMockService.class, MockOrderRequestValidator.class, MockRequestExceptionHandler.class,
         EtradeMockStrategy.class, SchwabMockStrategy.class,
-        TastytradeMockStrategy.class, TastyworksMockStrategy.class, DefaultMockStrategy.class})
+        TastytradeMockStrategy.class, TradierMockStrategy.class,
+        TastyworksMockStrategy.class, DefaultMockStrategy.class})
 class MockBrokerControllerTest {
 
     @Autowired
@@ -262,6 +265,42 @@ class MockBrokerControllerTest {
                 .andExpect(jsonPath("$.quantity").value(30));
 
         mockMvc.perform(post("/mock/tastytrade/accounts/{accountId}/orders/{orderId}/cancel",
+                        accountId, orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+    }
+
+    @Test
+    void tradierMockLifecycleAndMarketShapeMatchTheTradierAdapter() throws Exception {
+        mockMvc.perform(get("/mock/tradier/accounts/tradier-lifecycle-account/balances"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.balances.cash").value("100000.00"));
+
+        mockMvc.perform(get("/mock/tradier/accounts/tradier-lifecycle-account/profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.profile.mode").value("MOCK"));
+
+        mockMvc.perform(get("/mock/tradier/watchlist"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].symbol").value("AAPL"));
+
+        mockMvc.perform(get("/mock/tradier/markets/quotes")
+                        .param("symbols", "AAPL,MSFT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.quotes.quote").isArray())
+                .andExpect(header().string("X-Ratelimit-Allowed", "120"));
+
+        String accountId = "tradier-lifecycle-account";
+        String orderId = placePartiallyFilledOrder("tradier", accountId);
+
+        mockMvc.perform(get(
+                        "/mock/tradier/accounts/{accountId}/orders/{orderId}",
+                        accountId, orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(orderId));
+
+        mockMvc.perform(post(
+                        "/mock/tradier/accounts/{accountId}/orders/{orderId}/cancel",
                         accountId, orderId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));

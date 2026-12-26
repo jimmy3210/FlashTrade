@@ -1,6 +1,7 @@
 package com.tradex.flashtrade.dto.portfolio;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -10,7 +11,8 @@ public class PositionResponse {
 
     @Schema(description = "持仓 ID", example = "1")
     private Long id;
-    @Schema(description = "账户 ID", example = "dev-account-001")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String accountId;
     @Schema(description = "股票代码", example = "AAPL")
     private String symbol;
@@ -24,7 +26,8 @@ public class PositionResponse {
     private BigDecimal marketValue;
     @Schema(description = "未实现盈亏", example = "2500.00")
     private BigDecimal unrealizedPnl;
-    @Schema(description = "券商名称", example = "SCHWAB")
+    @JsonIgnore
+    @Schema(hidden = true)
     private String brokerName;
     @Schema(description = "最后更新时间")
     private LocalDateTime updatedAt;

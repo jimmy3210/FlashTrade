@@ -16,6 +16,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @RestController
@@ -35,6 +36,14 @@ public class UserAdminController {
     @Operation(summary = "查询用户列表", description = "返回系统用户及其默认券商账户信息")
     public ResponseEntity<ApiResponse<List<UserAdminDto>>> listUsers() {
         return ResponseEntity.ok(ApiResponse.success(adminUserService.listUsers()));
+    }
+
+    @GetMapping("/default-platform-fee")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @Operation(summary = "查询系统默认平台手续费", description = "返回当前生效的美元/10,000 股默认费率")
+    public ResponseEntity<ApiResponse<BigDecimal>> getDefaultPlatformFee() {
+        return ResponseEntity.ok(
+                ApiResponse.success(adminUserService.getDefaultPlatformFeePer10000Shares()));
     }
 
     @GetMapping("/{id}")

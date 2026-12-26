@@ -10,11 +10,13 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Widget createApp({Future<void> Function()? onLogout}) => ProviderScope(
+  Widget createApp({
+    Future<void> Function()? onLogout,
+    String userId = 'trader-login-id',
+  }) => ProviderScope(
     overrides: [
       currentProfileProvider.overrideWith(
-        (ref) async =>
-            const TraderProfile(userId: 'trader-login-id', username: '交易用户'),
+        (ref) async => TraderProfile(userId: userId, username: '交易用户'),
       ),
     ],
     child: MaterialApp(
@@ -102,6 +104,60 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('两次输入的新密码不一致。'), findsOneWidget);
+  });
+
+  testWidgets('password form rejects a password containing the login ID', (
+    tester,
+  ) async {
+    await tester.pumpWidget(createApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('修改密码'));
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextFormField);
+    await tester.ensureVisible(fields.at(0));
+    await tester.enterText(fields.at(0), 'Old-password1!');
+    await tester.ensureVisible(fields.at(1));
+    await tester.enterText(fields.at(1), 'Strong-TRADER-LOGIN-ID-91!');
+    await tester.ensureVisible(fields.at(2));
+    await tester.enterText(fields.at(2), 'Strong-TRADER-LOGIN-ID-91!');
+    await tester.ensureVisible(find.text('保存新密码'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存新密码'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('密码不能与用户名或登录 ID 相同；长度至少 4 位的完整用户名或登录 ID 不能出现在密码中。'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('allows a short login ID as part of a password', (tester) async {
+    await tester.pumpWidget(createApp(userId: 'xy'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('修改密码'));
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextFormField);
+    const password = 'Strong-XY-password-91!';
+    await tester.ensureVisible(fields.at(0));
+    await tester.enterText(fields.at(0), password);
+    await tester.ensureVisible(fields.at(1));
+    await tester.enterText(fields.at(1), password);
+    await tester.ensureVisible(fields.at(2));
+    await tester.enterText(fields.at(2), password);
+    await tester.ensureVisible(find.text('保存新密码'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存新密码'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('新密码不能与当前密码相同。'), findsOneWidget);
+    expect(
+      find.text('密码不能与用户名或登录 ID 相同；长度至少 4 位的完整用户名或登录 ID 不能出现在密码中。'),
+      findsNothing,
+    );
   });
 
   testWidgets('profile load error shows a retry action', (tester) async {

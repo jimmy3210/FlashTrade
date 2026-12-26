@@ -30,6 +30,7 @@ import com.tradex.flashtrade.broker.etrade.dto.EtradePreviewOrderRequest;
 import com.tradex.flashtrade.broker.etrade.dto.EtradePreviewOrderResponse;
 import com.tradex.flashtrade.broker.etrade.dto.EtradeTransactionResponse;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerHttpResponseException;
 import com.tradex.flashtrade.service.BrokerConfigService;
 
 /**
@@ -288,6 +289,10 @@ public class EtradeRestClient {
             return new BrokerApiException(BROKER_NAME, status, "E*TRADE API 速率限制");
         }
         log.error("E*TRADE API 响应异常 status={} body={}", status, ex.getResponseBodyAsString());
+        if (status >= 500 && status < 600) {
+            return new BrokerHttpResponseException(
+                    BROKER_NAME, status, "E*TRADE API 错误: " + ex.getMessage());
+        }
         return new BrokerApiException(BROKER_NAME, status, "E*TRADE API 错误: " + ex.getMessage());
     }
 }

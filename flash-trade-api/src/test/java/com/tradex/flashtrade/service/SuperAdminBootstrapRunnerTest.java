@@ -112,6 +112,18 @@ class SuperAdminBootstrapRunnerTest {
     }
 
     @Test
+    void rejectsPasswordContainingBootstrapUsername() throws IOException {
+        Files.writeString(passwordFile, "Strong-bootstrap-user-91!\n");
+
+        assertThatThrownBy(() ->
+                runner(true, "bootstrap-user", passwordFile.toString()).run(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("must not contain the username");
+
+        verifyNoInteractions(adminUserRepository, operationLogRepository);
+    }
+
+    @Test
     void requiresUsernameWhenBootstrapIsEnabled() {
         assertThatThrownBy(() -> runner(true, " ", passwordFile.toString()).run(null))
                 .isInstanceOf(IllegalStateException.class)

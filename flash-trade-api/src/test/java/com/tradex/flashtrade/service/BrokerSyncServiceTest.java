@@ -89,7 +89,7 @@ class BrokerSyncServiceTest {
 
         User user = new User();
         user.setId(12L);
-        user.setPlatformFeePerShare(new java.math.BigDecimal("0.0025"));
+        user.setPlatformFeePer10000SharesUnits(250000L);
         UserRepository userRepository = mock(UserRepository.class);
         when(userRepository.findById(12L)).thenReturn(Optional.of(user));
 
@@ -133,6 +133,7 @@ class BrokerSyncServiceTest {
         verify(tradeRepository).save(savedTrade.capture());
         assertThat(savedTrade.getValue().getPlatformFeeRatePerShare())
                 .isEqualByComparingTo("0.0025");
+        assertThat(savedTrade.getValue().getPlatformFeeRatePer10000SharesUnits()).isEqualTo(250000L);
         assertThat(savedTrade.getValue().getPlatformFee()).isEqualByComparingTo("25");
         assertThat(savedTrade.getValue().getCommission()).isEqualByComparingTo("1.25");
     }

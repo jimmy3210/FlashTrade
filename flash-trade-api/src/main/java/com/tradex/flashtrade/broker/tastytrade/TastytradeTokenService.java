@@ -26,6 +26,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.exception.BrokerResponseException;
 import com.tradex.flashtrade.exception.BusinessException;
 import com.tradex.flashtrade.exception.ErrorCode;
 import com.tradex.flashtrade.service.TastytradeAccountOAuthCredentialStore;
@@ -213,11 +214,20 @@ public class TastytradeTokenService {
             return response;
         } catch (WebClientResponseException ex) {
             String providerErrorCode = extractOAuthErrorCode(ex);
+            int status = ex.getStatusCode().value();
             log.warn("Tastytrade OAuth token request rejected mode={} http_status={} provider_error_code={}",
                     mode,
-                    ex.getStatusCode().value(),
+                    status,
                     providerErrorCode == null ? "unavailable" : providerErrorCode);
-            if (ex.getStatusCode().value() == 429) {
+            if (status >= 500 && status < 600) {
+                throw new BrokerResponseException(
+                        ErrorCode.BROKER_UNAVAILABLE,
+                        BROKER,
+                        status,
+                        oauthFailureMessage(ex),
+                        null);
+            }
+            if (status == 429) {
                 throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
                         oauthFailureMessage(ex));
             }
@@ -275,7 +285,7 @@ public class TastytradeTokenService {
             case 404 -> "Tastytrade OAuth 接口未找到；请确认 Sandbox/Live 环境配置正确。";
             case 408 -> "Tastytrade OAuth 请求超时；请稍后检查并重试，系统未自动重放请求。";
             default -> {
-                if (status >= 500) {
+                if (status >= 500 && status < 600) {
                     yield "Tastytrade OAuth 服务暂时异常，请稍后再试。";
                 }
                 if (status >= 400) {

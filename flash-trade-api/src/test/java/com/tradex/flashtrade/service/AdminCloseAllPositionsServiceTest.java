@@ -85,7 +85,7 @@ class AdminCloseAllPositionsServiceTest {
     @Test
     void previewUsesTargetUsersCurrentlyBoundAccountAndAuditsTheOperator() {
         CloseAllPositionsPreviewResponse preview = new CloseAllPositionsPreviewResponse(
-                OPERATION_ID, FINGERPRINT, List.of());
+                OPERATION_ID, FINGERPRINT, "b".repeat(64), List.of(), List.of());
         when(tradeExecutionService.previewCloseAllPositions(
                 "trader-23", BROKER_ACCOUNT_ID, OPERATION_ID)).thenReturn(preview);
 
@@ -144,7 +144,7 @@ class AdminCloseAllPositionsServiceTest {
         account.setApiEnvironment("MOCK");
         when(brokerConfigService.getEffectiveMode("SCHWAB")).thenReturn(BrokerMode.MOCK);
         CloseAllPositionsPreviewResponse preview = new CloseAllPositionsPreviewResponse(
-                OPERATION_ID, FINGERPRINT, List.of());
+                OPERATION_ID, FINGERPRINT, "b".repeat(64), List.of(), List.of());
         when(tradeExecutionService.previewCloseAllPositions(
                 "trader-23", BROKER_ACCOUNT_ID, OPERATION_ID)).thenReturn(preview);
 

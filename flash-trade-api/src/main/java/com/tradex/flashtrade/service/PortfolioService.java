@@ -139,6 +139,7 @@ public class PortfolioService {
                 .price(t.getPrice())
                 .commission(t.getCommission())
                 .platformFee(t.getPlatformFee())
+                .platformFeeRatePer10000Shares(t.getPlatformFeeRatePer10000Shares())
                 .platformFeeRatePerShare(t.getPlatformFeeRatePerShare())
                 .brokerName(t.getBrokerName())
                 .externalTradeId(t.getExternalTradeId())

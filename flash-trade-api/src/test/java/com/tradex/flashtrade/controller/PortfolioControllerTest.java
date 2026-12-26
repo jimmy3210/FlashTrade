@@ -163,7 +163,7 @@ class PortfolioControllerTest {
 
         mockMvc.perform(get("/api/v1/portfolio/sync-status"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.broker_name").value("TASTYTRADE"))
+                .andExpect(jsonPath("$.data.broker_name").doesNotExist())
                 .andExpect(jsonPath("$.data.orders.status").value("SUCCESS"))
                 .andExpect(jsonPath("$.data.positions.status").value("RUNNING"));
     }

@@ -1,5 +1,78 @@
 <template>
   <div class="notification-page">
+    <el-card v-if="isSuperAdmin" class="incident-settings-card">
+      <template #header>
+        <div class="card-header">
+          <div>
+            <h2>自动故障通知</h2>
+            <p class="subtitle">
+              仅控制自动故障和恢复通知；关闭后仍会记录故障事件，不影响手动通知计划。
+            </p>
+          </div>
+        </div>
+      </template>
+      <el-alert
+        v-if="incidentSettingsError"
+        class="form-alert"
+        title="自动故障通知设置不可用"
+        :description="incidentSettingsError"
+        type="error"
+        show-icon
+        :closable="false"
+      />
+      <el-form label-position="top" class="incident-settings-form">
+        <el-form-item label="自动发送故障和恢复通知">
+          <el-switch
+            v-model="incidentSettings.enabled"
+            active-text="开启"
+            inactive-text="关闭"
+            :disabled="!incidentSettingsLoaded || incidentSettingsLoading || incidentSettingsSaving"
+          />
+        </el-form-item>
+        <el-form-item label="通知对象公司（可多选）">
+          <el-select
+            v-model="incidentSettings.companyIds"
+            multiple
+            filterable
+            collapse-tags
+            :max-collapse-tags="3"
+            :loading="targetsLoading || incidentSettingsLoading"
+            :disabled="!incidentSettingsLoaded || targetsLoading || incidentSettingsLoading || incidentSettingsSaving || !!targetsError"
+            placeholder="选择接收自动故障通知的公司"
+            no-data-text="暂无公司"
+          >
+            <el-option
+              v-for="company in companies"
+              :key="company.id"
+              :label="company.isActive ? company.name : `${company.name}（已停用）`"
+              :value="company.id"
+              :disabled="!company.isActive"
+            />
+          </el-select>
+        </el-form-item>
+        <p class="incident-settings-hint">
+          通知发送给所选公司中符合条件的交易用户；恢复通知沿用故障发生时记录的接收对象。
+        </p>
+        <div class="actions">
+          <el-button
+            :loading="incidentSettingsLoading"
+            :disabled="incidentSettingsSaving || targetsLoading || !!targetsError"
+            @click="loadIncidentNotificationSettings"
+          >
+            重新加载设置
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="incidentSettingsSaving"
+            :disabled="!incidentSettingsLoaded || incidentSettingsLoading || targetsLoading || !!targetsError"
+            @click="saveIncidentNotificationSettings"
+          >
+            保存自动故障通知设置
+          </el-button>
+        </div>
+      </el-form>
+    </el-card>
+
     <el-card class="compose-card">
       <template #header>
         <div class="card-header">
@@ -258,6 +331,11 @@ interface NotificationForm {
   zoneId: string
 }
 
+interface BrokerIncidentNotificationSettings {
+  enabled: boolean
+  companyIds: number[]
+}
+
 const formRef = ref<FormInstance>()
 const defaultZoneId = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const isSuperAdmin = ref(false)
@@ -271,6 +349,14 @@ const loadError = ref('')
 const saving = ref(false)
 const submitError = ref('')
 const editingCampaignId = ref<number | null>(null)
+const incidentSettings = reactive<BrokerIncidentNotificationSettings>({
+  enabled: false,
+  companyIds: []
+})
+const incidentSettingsLoading = ref(false)
+const incidentSettingsSaving = ref(false)
+const incidentSettingsLoaded = ref(false)
+const incidentSettingsError = ref('')
 
 function initialFormValues(): NotificationForm {
   return {
@@ -357,11 +443,76 @@ async function loadTargets() {
     users.value = userOptions
     isSuperAdmin.value = session.roles.includes('ROLE_SUPER_ADMIN')
     if (!isSuperAdmin.value && form.targetType === 'ALL') form.targetType = 'COMPANY'
+    if (isSuperAdmin.value) await loadIncidentNotificationSettings()
   } catch (error: unknown) {
     targetsError.value = errorMessage(error, '请检查管理端 API 服务后重试')
     throw error
   } finally {
     targetsLoading.value = false
+  }
+}
+
+const loadIncidentNotificationSettings = async () => {
+  incidentSettingsLoading.value = true
+  incidentSettingsLoaded.value = false
+  incidentSettingsError.value = ''
+  try {
+    const result = await request.get<BrokerIncidentNotificationSettings>(
+      '/api/v1/admin/notifications/broker-incident-settings'
+    )
+    if (typeof result?.enabled !== 'boolean'
+        || !Array.isArray(result.companyIds)
+        || result.companyIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      throw new Error('服务器返回的自动故障通知设置格式无效')
+    }
+    incidentSettings.enabled = result.enabled
+    incidentSettings.companyIds = [...result.companyIds]
+    incidentSettingsLoaded.value = true
+  } catch (error: unknown) {
+    incidentSettingsError.value = errorMessage(error, '请检查管理端 API 服务后重试')
+  } finally {
+    incidentSettingsLoading.value = false
+  }
+}
+
+const saveIncidentNotificationSettings = async () => {
+  if (!incidentSettingsLoaded.value
+      || incidentSettingsSaving.value
+      || incidentSettingsLoading.value) return
+  if (incidentSettings.enabled && incidentSettings.companyIds.length === 0) {
+    incidentSettingsError.value = '开启自动故障通知时，至少选择一家公司'
+    return
+  }
+  if (incidentSettings.enabled && incidentSettings.companyIds.some(id =>
+    !companies.value.find(company => company.id === id)?.isActive
+  )) {
+    incidentSettingsError.value = '请移除已停用的公司后再开启自动故障通知'
+    return
+  }
+
+  incidentSettingsSaving.value = true
+  incidentSettingsError.value = ''
+  try {
+    const result = await request.put<BrokerIncidentNotificationSettings>(
+      '/api/v1/admin/notifications/broker-incident-settings',
+      {
+        enabled: incidentSettings.enabled,
+        companyIds: incidentSettings.companyIds
+      }
+    )
+    if (typeof result?.enabled !== 'boolean'
+        || !Array.isArray(result.companyIds)
+        || result.companyIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      throw new Error('服务器返回的自动故障通知设置格式无效')
+    }
+    incidentSettings.enabled = result.enabled
+    incidentSettings.companyIds = [...result.companyIds]
+    incidentSettingsLoaded.value = true
+    ElMessage.success('自动故障通知设置已保存')
+  } catch (error: unknown) {
+    incidentSettingsError.value = errorMessage(error, '保存自动故障通知设置失败')
+  } finally {
+    incidentSettingsSaving.value = false
   }
 }
 
@@ -593,6 +744,9 @@ onMounted(async () => {
 .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .card-header h2 { margin: 0; font-size: 18px; }
 .subtitle { margin: 6px 0 0; color: var(--el-text-color-secondary); font-size: 13px; }
+.incident-settings-form { max-width: 880px; }
+.incident-settings-form :deep(.el-select) { width: 100%; }
+.incident-settings-hint { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; }
 .notification-form { max-width: 880px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
 .form-grid :deep(.el-select), .form-grid :deep(.el-date-editor) { width: 100%; }

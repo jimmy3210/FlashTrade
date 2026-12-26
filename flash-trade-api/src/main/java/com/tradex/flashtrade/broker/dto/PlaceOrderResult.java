@@ -4,12 +4,16 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tradex.flashtrade.entity.OrderStatus;
 
 /** 下单 / 撤单操作结果 DTO */
 public class PlaceOrderResult {
 
     private boolean success;
+    @JsonProperty("id")
+    private Long localOrderId;
+    @JsonIgnore
     private String  externalOrderId;  // 券商侧订单 ID
     private String  message;
     private boolean outcomeUnknown;
@@ -24,6 +28,7 @@ public class PlaceOrderResult {
 
     private PlaceOrderResult(Builder b) {
         this.success         = b.success;
+        this.localOrderId    = b.localOrderId;
         this.externalOrderId = b.externalOrderId;
         this.message         = b.message;
         this.outcomeUnknown  = b.outcomeUnknown;
@@ -38,6 +43,8 @@ public class PlaceOrderResult {
     public static Builder builder() { return new Builder(); }
 
     public boolean isSuccess()          { return success; }
+    public Long getLocalOrderId()       { return localOrderId; }
+    public void setLocalOrderId(Long v) { this.localOrderId = v; }
     public String  getExternalOrderId() { return externalOrderId; }
     public String  getMessage()         { return message; }
     @JsonIgnore
@@ -68,6 +75,7 @@ public class PlaceOrderResult {
 
     public static class Builder {
         private boolean success;
+        private Long localOrderId;
         private String  externalOrderId;
         private String  message;
         private boolean outcomeUnknown;
@@ -79,6 +87,7 @@ public class PlaceOrderResult {
         private BrokerResponseDetails responseDetails;
 
         public Builder success(boolean v)          { this.success = v;         return this; }
+        public Builder localOrderId(Long v)        { this.localOrderId = v;    return this; }
         public Builder externalOrderId(String v)   { this.externalOrderId = v; return this; }
         public Builder message(String v)           { this.message = v;         return this; }
         public Builder outcomeUnknown(boolean v)   { this.outcomeUnknown = v;  return this; }

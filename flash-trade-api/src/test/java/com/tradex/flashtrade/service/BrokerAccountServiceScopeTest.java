@@ -1,5 +1,6 @@
 package com.tradex.flashtrade.service;
 
+import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.dto.admin.BrokerAccountDto;
 import com.tradex.flashtrade.dto.admin.BrokerAccountRequest;
 import com.tradex.flashtrade.exception.BusinessException;
@@ -38,6 +39,35 @@ class BrokerAccountServiceScopeTest {
 
     @Mock
     private TenantScopeService tenantScopeService;
+
+    @Mock
+    private BrokerAccountCredentialStore credentialStore;
+
+    @Test
+    void tradierAccessTokenLookupUsesAccountEnvironmentAndCredentialType() {
+        BrokerAccountService service = new BrokerAccountService(
+                jdbc,
+                tenantScopeService,
+                null,
+                null,
+                null,
+                null,
+                credentialStore,
+                null);
+        when(credentialStore.getAccessTokenForBrokerAccount(
+                "TRADIER", "tradier-account", "SANDBOX", "ACCESS_TOKEN"))
+                .thenReturn("sandbox-account-token");
+        when(credentialStore.getAccessTokenForBrokerAccount(
+                "TRADIER", "tradier-account", "LIVE", "ACCESS_TOKEN"))
+                .thenReturn("live-account-token");
+
+        assertThat(service.getTradierAccessTokenForAccount(
+                "tradier-account", BrokerMode.SANDBOX))
+                .isEqualTo("sandbox-account-token");
+        assertThat(service.getTradierAccessTokenForAccount(
+                "tradier-account", BrokerMode.PRODUCTION))
+                .isEqualTo("live-account-token");
+    }
 
     @Test
     void accountListIsFilteredByAccountCompanyAndBindingIdentity() {
@@ -144,14 +174,79 @@ class BrokerAccountServiceScopeTest {
         when(jdbc.queryForList(contains("FROM t_broker WHERE"),
                 eq("schwab"), eq("schwab")))
                 .thenReturn(List.of(Map.of("id", 3L)));
-        when(jdbc.update(contains("UPDATE t_broker_account SET broker_id = ?"), any(Object[].class)))
+        when(jdbc.update(contains("UPDATE t_broker_account SET account_type = ?"), any(Object[].class)))
                 .thenReturn(1);
 
         service.updateAccount(91L, request);
 
         ArgumentCaptor<Object[]> updateArguments = ArgumentCaptor.forClass(Object[].class);
-        verify(jdbc).update(contains("UPDATE t_broker_account SET broker_id = ?"), updateArguments.capture());
-        assertThat(updateArguments.getValue()[1]).isEqualTo(accountNo);
+        verify(jdbc).update(contains("UPDATE t_broker_account SET account_type = ?"), updateArguments.capture());
+        assertThat(updateArguments.getValue()).containsExactly("CASH", "ACTIVE", null, 91L);
+    }
+
+    @Test
+    void accountUpdateRejectsChangingBoundBroker() {
+        BrokerAccountService service = new BrokerAccountService(jdbc, tenantScopeService);
+        BrokerAccountDto existing = account(91L, 42L, "ACTIVE");
+        existing.setAccountNo("account-actual-001");
+        BrokerAccountRequest request = updateRequest(existing, "TRADIER", "SANDBOX");
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(91L)))
+                .thenReturn(List.of(existing));
+        when(jdbc.queryForList(contains("FROM t_broker WHERE"), eq("tradier"), eq("tradier")))
+                .thenReturn(List.of(Map.of("id", 7L)));
+
+        assertThatThrownBy(() -> service.updateAccount(91L, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("创建成功后绑定的券商不可修改");
+
+        verify(jdbc, org.mockito.Mockito.never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void accountUpdateRejectsChangingBoundEnvironment() {
+        BrokerAccountService service = new BrokerAccountService(jdbc, tenantScopeService);
+        BrokerAccountDto existing = account(91L, 42L, "ACTIVE");
+        existing.setBrokerId(7L);
+        existing.setBrokerCode("TRADIER");
+        existing.setBrokerName("Tradier");
+        existing.setApiEnvironment("SANDBOX");
+        existing.setAccountNo("account-actual-001");
+        BrokerAccountRequest request = updateRequest(existing, "TRADIER", "LIVE");
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(91L)))
+                .thenReturn(List.of(existing));
+        when(jdbc.queryForList(contains("FROM t_broker WHERE"), eq("tradier"), eq("tradier")))
+                .thenReturn(List.of(Map.of("id", 7L)));
+
+        assertThatThrownBy(() -> service.updateAccount(91L, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("创建成功后绑定的 API 环境不可修改");
+
+        verify(jdbc, org.mockito.Mockito.never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void accountUpdateRejectsLegacyAccountWithMissingEnvironment() {
+        BrokerAccountService service = new BrokerAccountService(jdbc, tenantScopeService);
+        BrokerAccountDto existing = account(91L, 42L, "ACTIVE");
+        existing.setBrokerId(7L);
+        existing.setBrokerCode("TASTYTRADE");
+        existing.setBrokerName("Tastytrade");
+        existing.setApiEnvironment(null);
+        existing.setAccountNo("account-actual-001");
+        BrokerAccountRequest request = updateRequest(existing, "TASTYTRADE", "LIVE");
+        when(tenantScopeService.currentCompanyScope()).thenReturn(OptionalLong.empty());
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(), eq(91L)))
+                .thenReturn(List.of(existing));
+        when(jdbc.queryForList(contains("FROM t_broker WHERE"), eq("tastytrade"), eq("tastytrade")))
+                .thenReturn(List.of(Map.of("id", 7L)));
+
+        assertThatThrownBy(() -> service.updateAccount(91L, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("缺少有效的 API 环境");
+
+        verify(jdbc, org.mockito.Mockito.never()).update(anyString(), any(Object[].class));
     }
 
     @Test
@@ -441,7 +536,22 @@ class BrokerAccountServiceScopeTest {
         account.setId(id);
         account.setCompanyId(companyId);
         account.setBrokerId(3L);
+        account.setBrokerCode("SCHWAB");
+        account.setBrokerName("Schwab");
         account.setStatus(status);
+        account.setApiEnvironment("MOCK");
         return account;
+    }
+
+    private BrokerAccountRequest updateRequest(
+            BrokerAccountDto existing, String brokerName, String apiEnvironment) {
+        BrokerAccountRequest request = new BrokerAccountRequest();
+        request.setAccountNo(BrokerAccountDto.maskAccountNo(existing.getAccountNo()));
+        request.setBrokerName(brokerName);
+        request.setAccountType("CASH");
+        request.setStatus("ACTIVE");
+        request.setApiEnvironment(apiEnvironment);
+        request.setCompanyId(existing.getCompanyId());
+        return request;
     }
 }

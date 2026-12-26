@@ -8,6 +8,8 @@
 
 ## 接入前必须核实
 
+新增券商接入是一个完整的限流接入任务，不允许只实现“调用 API 并在收到 429 时抛错”。每个券商都必须先确认官方配额，再实现对应代码、配置、指标、测试和文档；未完成限流核验时不得启用 Production。
+
 每个券商 Adapter 至少记录以下内容，并标注官方来源和核验日期：
 
 1. REST 配额是固定值还是动态阈值；限额按凭证、用户、账户、端点或环境计算。
@@ -17,6 +19,50 @@
 5. 认证失败是否会触发 IP 封锁、封锁时长及恢复方式。
 
 官方没有公布数值时，必须明确写成“未公布固定配额/动态阈值”，不得把其他 SDK、MCP 服务或自行设置的值误写成券商 REST 配额。系统侧采用保守的本地保护值，并通过 429 日志及受控环境逐步校准。
+
+## 新券商接入流程
+
+每新增一个券商，必须按以下顺序完成并在代码评审中逐项确认：
+
+1. **确认官方契约**
+   - 核实固定配额或动态阈值；
+   - 核实限额单位、窗口起点、重置方式和计数身份；
+   - 区分读取、行情、认证、交易、Stream、分页和批量接口；
+   - 核实 Production、Sandbox、OAuth 应用或账户凭证之间是否隔离；
+   - 核实官方 `429`、`Retry-After`、剩余额度 Header 和推荐退避方式；
+   - 记录官方文档 URL、核验日期和最终确认人。
+2. **设计券商级限速器**
+   - 按凭证、环境、操作类别和券商名称建立独立限速桶；
+   - 多实例使用 Redis 等共享原子协调；
+   - 配置合理的本地 headroom，不允许超过官方已确认配额；
+   - 读取设置最大等待；超限不得无限排队；
+   - 交易写操作不得因读取流量或本地排队被延迟或拒绝；
+   - 官方配额未知时只允许保守本地保护值，不得将其标记为官方配额。
+3. **实现 Adapter 响应处理**
+   - 读取官方限额和剩余额度 Header；
+   - 读取并遵循 `Retry-After`；
+   - 区分确定性 4xx、429、5xx、网络错误和认证错误；
+   - 读取请求有限重试，交易写操作重试前先核实状态；
+   - 不得因超时或断网盲目重复下单、撤单或改单；
+   - Redis 协调不可用时明确降级，不静默放行。
+4. **实现可运维配置**
+   - 配置放在 Spring 或密钥管理系统，不写入源码；
+   - 生产、Sandbox、OAuth 和账户级凭证严格隔离；
+   - 支持本地/配置中心覆盖限额、最大等待和退避；
+   - 启动时校验配置合法性，非法或超过官方配额的配置应拒绝启动或明确告警。
+5. **补齐测试**
+   - Mock 测试官方配额、窗口、类别桶和环境隔离；
+   - 测试并发、跨实例共享、Redis 不可用和本地超限；
+   - 测试 429、`Retry-After`、5xx、网络超时、认证失败；
+   - 测试交易提交未知结果不能盲目重放；
+   - 测试真实生产密钥不会用于 Sandbox；
+   - 所有验收不得连接真实账户提交真实订单。
+6. **补齐文档与发布闸门**
+   - 更新券商接入式样文档；
+   - 更新本规则和券商请求配额表；
+   - 更新环境变量、密钥、监控和告警清单；
+   - 记录未完成项或官方未明确项；
+   - 生产发布前完成受控连接和限流验证。
 
 ## 系统侧限速与优先级
 
@@ -41,6 +87,8 @@
 日志不得包含 Token、凭证、完整请求体、账户号、订单号或不必要的证券/账户信息。操作类别应使用稳定的脱敏名称，例如 `orders.submit`、`orders.list`、`positions.read`；关键错误应有告警，且日志/指标不能成为高基数字段爆炸源。
 
 ## 验证要求
+
+以下验收要求适用于所有券商，不得只针对当前接入的券商例外：
 
 每个券商接入或限速策略变更都应覆盖：
 
@@ -80,3 +128,55 @@ Tastytrade 官方还提示，短时间内多次失败登录可能触发约 8 小
 - [Pagination & filtering](https://developer.tastytrade.com/docs/guides/pagination-and-filtering.md)
 - [Idempotency & retries](https://developer.tastytrade.com/docs/guides/idempotency-and-retries.md)
 - [Orders & order types](https://developer.tastytrade.com/docs/concepts/orders-and-order-types.md)
+
+## Tradier 当前规范（2026-12-24 官方核验）
+
+Tradier 官方文档确认限流按 access token 和一档 API 类别计算，限流窗口从该访问令牌的第一个请求开始计时，满 1 分钟后重置，不是全局固定时钟窗口。官方三类配额如下：
+
+| 类别 | 路径范围 | Production | Sandbox |
+| --- | --- | ---: | ---: |
+| Standard | `/accounts`、`/watchlists`、`/users`、`/orders`；不包括下单操作 | 120 请求/分钟 | 60 请求/分钟 |
+| Market Data | `/markets` | 120 请求/分钟 | 60 请求/分钟 |
+| Trading | 带 `trade` scope 的资源、下单等交易写操作 | 60 请求/分钟 | 60 请求/分钟 |
+
+这是官方文档确认的基准配额，不是 FlashTrade 自设配额。各类别按同一 access token 分别计数；Production 与 Sandbox 也应使用不同令牌和独立计数。限额按 app 和 user 的 access token 组合隔离，而不是按券商账户号隔离。
+
+每次适用限流的响应提供：
+
+```text
+X-Ratelimit-Allowed
+X-Ratelimit-Used
+X-Ratelimit-Available
+X-Ratelimit-Expiry
+```
+
+FlashTrade 默认预留 10% headroom，避免接近官方阈值后仍继续流量：
+
+| 类别 | Production 系统侧目标 | Sandbox 系统侧目标 |
+| --- | ---: | ---: |
+| Standard | 108 请求/分钟 | 54 请求/分钟 |
+| Market Data | 108 请求/分钟 | 54 请求/分钟 |
+| Trading | 54 请求/分钟 | 54 请求/分钟 |
+
+系统侧配置不应高于官方配额；若实际响应中的 `X-Ratelimit-*` 与本地配置不一致，以官方响应中的剩余额度为准，并增加限流和告警。遇到 HTTP 429 时：
+
+- 优先读取 `Retry-After`；当前官方文档未强制要求该 Header，但不应假设它不存在。
+- 没有 `Retry-After` 时使用指数退避加抖动。
+- Standard 和 Market Data 读取最多有限重试。
+- Trading 写操作不得因本地限速或网络超时盲目重放；请求提交结果不明确时先查询订单状态。
+- 不得对参数校验、认证、权限、明确拒绝等确定性错误重复重试。
+
+Sandbox 用于测试虚拟账户，不等同于 Production 的实时环境：
+
+- 市场数据延迟 15 分钟；
+- 不提供账户 activity 信息；
+- 不提供 streaming market data；
+- 虚拟账户资金为 $100,000；
+- 真实账户交易、密钥和生产订单必须与 Sandbox 账户和令牌严格隔离。
+
+### 官方依据
+
+- [Tradier API Access / Getting Started](https://support.tradier.com/kb/guide/en/getting-started-with-tradier-api-JYIaTkOdD1/Steps/4577201,4577212)
+- [Tradier API Documentation Portal](https://docs.tradier.com/)
+- [Tradier Rate Limits](https://docs.tradier.com/brokerage-api/getting-started/rate-limits)
+- [Tradier API Agreement](https://api.tradier.com/v2/applications/agreements?key=api_agreement)

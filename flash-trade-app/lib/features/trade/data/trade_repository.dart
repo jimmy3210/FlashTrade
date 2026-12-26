@@ -93,6 +93,30 @@ class TradeRepository {
     return CloseAllPositionsPreview.fromJson(Map<String, dynamic>.from(data));
   }
 
+  Future<CloseAllConflictCancellation> cancelCloseAllConflicts({
+    required String clientOperationId,
+    required String snapshotFingerprint,
+    required String conflictFingerprint,
+  }) async {
+    final response = await _dio.post(
+      ApiConstants.closeAllPositionsCancelConflicts,
+      data: {
+        'clientOperationId': clientOperationId,
+        'snapshotFingerprint': snapshotFingerprint,
+        'conflictFingerprint': conflictFingerprint,
+      },
+    );
+    final data = response.data;
+    if (data is! Map) {
+      throw const FormatException(
+        'Close-all conflict cancellation response is invalid',
+      );
+    }
+    return CloseAllConflictCancellation.fromJson(
+      Map<String, dynamic>.from(data),
+    );
+  }
+
   Future<CloseAllPositionsExecution> executeCloseAllPositions({
     required String clientOperationId,
     required String snapshotFingerprint,
