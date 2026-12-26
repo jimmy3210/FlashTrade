@@ -121,6 +121,7 @@ public class BrokerAccountService {
         PendingTastytradeCredentials pendingCredentials =
                 validateTastytradeCredentials(request, request.getAccountNo(), null);
         validateTradierAccessToken(request);
+        validateEtradeCredentials(request, false);
 
         try {
             jdbc.update("INSERT INTO t_broker_account " +
@@ -134,6 +135,7 @@ public class BrokerAccountService {
         BrokerAccountDto created = getLatestAccountByBrokerAndNumber(brokerId, request.getAccountNo());
         saveTastytradeCredentials(created.getId(), pendingCredentials, "CREATE", "POST");
         saveTradierAccessToken(created, request);
+        saveEtradeCredentials(created, request);
         return created;
     }
 
@@ -169,6 +171,7 @@ public class BrokerAccountService {
         PendingTastytradeCredentials pendingCredentials =
                 validateTastytradeCredentials(request, existingAccountNo, existing);
         validateTradierAccessToken(request);
+        validateEtradeCredentials(request, true);
 
         try {
             jdbc.update("UPDATE t_broker_account SET account_type = ?, status = ?, dev_account_id = ? WHERE id = ?",
@@ -183,6 +186,7 @@ public class BrokerAccountService {
             saveTastytradeCredentials(accountId, pendingCredentials, "UPDATE", "PUT");
         }
         saveTradierAccessToken(getAccount(accountId), request);
+        saveEtradeCredentials(getAccount(accountId), request);
         return getAccount(accountId);
     }
 
@@ -195,6 +199,8 @@ public class BrokerAccountService {
             for (String environment : List.of("MOCK", "SANDBOX", "LIVE")) {
                 brokerAccountCredentialStore.deleteCredential(
                         accountId, environment, "ACCESS_TOKEN");
+                brokerAccountCredentialStore.deleteCredential(
+                        accountId, environment, "TOKEN_SECRET");
             }
         }
         if (existing.getStatus() != null && existing.getStatus().equals("CLOSED")) {
@@ -300,6 +306,20 @@ public class BrokerAccountService {
         return toTastytradeMode(environments.get(0));
     }
 
+    public BrokerMode getEtradeModeForAccount(String accountNo) {
+        List<String> environments = jdbc.query(
+                "SELECT a.api_environment FROM t_broker_account a " +
+                        "JOIN t_broker b ON a.broker_id = b.id " +
+                        "WHERE b.broker_code = 'ETRADE' AND a.account_no = ?",
+                (rs, rowNum) -> rs.getString("api_environment"),
+                accountNo);
+        if (environments.size() != 1) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "E*TRADE 账户环境配置缺失或不唯一");
+        }
+        return toEtradeMode(environments.get(0));
+    }
+
     public String getTradierAccessTokenForAccount(String accountNo, BrokerMode mode) {
         if (mode != BrokerMode.SANDBOX && mode != BrokerMode.PRODUCTION) {
             throw new BusinessException(
@@ -330,6 +350,7 @@ public class BrokerAccountService {
         BrokerAccountDto account = getAccount(accountId);
         requireTastytradeMode(account.getBrokerCode(), account.getApiEnvironment());
         requireTradierMode(account.getBrokerCode(), account.getApiEnvironment());
+        requireEtradeMode(account.getBrokerCode(), account.getApiEnvironment());
 
         // 验证账户必须为 ACTIVE 状态
         if (account.getStatus() != null && !account.getStatus().equals("ACTIVE")) {
@@ -428,6 +449,7 @@ public class BrokerAccountService {
                 ? "" : request.getBrokerName().trim().toUpperCase(Locale.ROOT);
         boolean tastytrade = "TASTYTRADE".equals(brokerName);
         boolean tradier = "TRADIER".equals(brokerName);
+        boolean etrade = "ETRADE".equals(brokerName);
         if (tastytrade
                 && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
@@ -438,8 +460,14 @@ public class BrokerAccountService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "Tradier 账户必须明确指定 API 环境");
         }
+        if (etrade
+                && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "E*TRADE 账户必须明确指定 API 环境");
+        }
         String requestedEnvironment = request.getApiEnvironment();
-        if (!tastytrade && !tradier && (requestedEnvironment == null || requestedEnvironment.isBlank())) {
+        if (!tastytrade && !tradier
+                && (requestedEnvironment == null || requestedEnvironment.isBlank())) {
             requestedEnvironment = "MOCK";
         }
         String env = normalizeEnvironment(requestedEnvironment);
@@ -450,9 +478,11 @@ public class BrokerAccountService {
             requireTastytradeMode(brokerName, env);
         } else if (tradier) {
             requireTradierMode(brokerName, env);
+        } else if (etrade) {
+            requireEtradeMode(brokerName, env);
         } else if (!"MOCK".equals(env)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "当前仅 Tastytrade 和 Tradier 支持 SANDBOX/LIVE 账户环境；其他券商尚未接入");
+                    "当前仅 Tastytrade/Tradier 支持 LIVE；E*TRADE 当前仅支持 Sandbox；其他券商尚未接入");
         }
         request.setApiEnvironment(env);
 
@@ -490,6 +520,13 @@ public class BrokerAccountService {
         brokerConfigService.requireAccountMode(brokerName, toTastytradeMode(environment));
     }
 
+    private void requireEtradeMode(String brokerName, String environment) {
+        if (!"ETRADE".equalsIgnoreCase(brokerName) || brokerConfigService == null) {
+            return;
+        }
+        brokerConfigService.requireAccountMode(brokerName, toEtradeMode(environment));
+    }
+
     private void validateTradierAccessToken(BrokerAccountRequest request) {
         if (!"TRADIER".equalsIgnoreCase(request.getBrokerName())) {
             return;
@@ -505,6 +542,37 @@ public class BrokerAccountService {
         }
     }
 
+    private void validateEtradeCredentials(
+            BrokerAccountRequest request,
+            boolean allowPreserveExisting) {
+        if (!"ETRADE".equalsIgnoreCase(request.getBrokerName())) {
+            return;
+        }
+        if ("MOCK".equals(request.getApiEnvironment())) {
+            if (hasText(request.getEtradeAccessToken())
+                    || hasText(request.getEtradeTokenSecret())) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                        "MOCK 环境不接受 E*TRADE OAuth 凭证");
+            }
+            return;
+        }
+        boolean hasAccessToken = hasText(request.getEtradeAccessToken());
+        boolean hasTokenSecret = hasText(request.getEtradeTokenSecret());
+        if (allowPreserveExisting && !hasAccessToken && !hasTokenSecret) {
+            return;
+        }
+        if (hasAccessToken != hasTokenSecret) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "E*TRADE " + request.getApiEnvironment()
+                            + " 账户必须同时填写 Access Token 和 Token Secret");
+        }
+        if (!hasAccessToken) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "E*TRADE " + request.getApiEnvironment()
+                            + " 账户必须填写 Access Token 和 Token Secret");
+        }
+    }
+
     private void saveTradierAccessToken(
             BrokerAccountDto account,
             BrokerAccountRequest request) {
@@ -515,12 +583,39 @@ public class BrokerAccountService {
                 || request.getTradierAccessToken().isBlank()) {
             return;
         }
+
         brokerAccountCredentialStore.saveAccessToken(
                 account.getId(),
                 "TRADIER",
                 request.getApiEnvironment(),
                 "ACCESS_TOKEN",
                 request.getTradierAccessToken().trim(),
+                currentOperatorUsername());
+    }
+
+    private void saveEtradeCredentials(
+            BrokerAccountDto account,
+            BrokerAccountRequest request) {
+        if (brokerAccountCredentialStore == null
+                || !"ETRADE".equalsIgnoreCase(request.getBrokerName())
+                || "MOCK".equals(request.getApiEnvironment())
+                || !hasText(request.getEtradeAccessToken())
+                || !hasText(request.getEtradeTokenSecret())) {
+            return;
+        }
+        brokerAccountCredentialStore.saveAccessToken(
+                account.getId(),
+                "ETRADE",
+                request.getApiEnvironment(),
+                "ACCESS_TOKEN",
+                request.getEtradeAccessToken().trim(),
+                currentOperatorUsername());
+        brokerAccountCredentialStore.saveAccessToken(
+                account.getId(),
+                "ETRADE",
+                request.getApiEnvironment(),
+                "TOKEN_SECRET",
+                request.getEtradeTokenSecret().trim(),
                 currentOperatorUsername());
     }
 
@@ -543,6 +638,24 @@ public class BrokerAccountService {
             default -> throw new BusinessException(ErrorCode.INVALID_STATE,
                     "Tastytrade 账户 API 环境无效");
         };
+    }
+
+    private BrokerMode toEtradeMode(String environment) {
+        if (environment == null) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "E*TRADE 账户缺少 API 环境配置");
+        }
+        return switch (environment.trim().toUpperCase(Locale.ROOT)) {
+            case "MOCK" -> BrokerMode.MOCK;
+            case "SANDBOX" -> BrokerMode.SANDBOX;
+            case "LIVE" -> BrokerMode.PRODUCTION;
+            default -> throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "E*TRADE 账户 API 环境无效");
+        };
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private PendingTastytradeCredentials validateTastytradeCredentials(

@@ -1,9 +1,12 @@
 package com.tradex.flashtrade.broker.etrade;
 
 import com.tradex.flashtrade.broker.etrade.config.EtradeProperties;
+import com.tradex.flashtrade.config.BrokerMode;
 import com.tradex.flashtrade.exception.BrokerApiException;
+import com.tradex.flashtrade.service.BrokerAccountCredentialStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -37,11 +40,21 @@ public class EtradeTokenService {
 
     private final EtradeProperties props;
     private final RedisTemplate<String, String> redisTemplate;
+    private final BrokerAccountCredentialStore credentialStore;
 
     public EtradeTokenService(EtradeProperties props,
                               RedisTemplate<String, String> redisTemplate) {
+        this(props, redisTemplate, null);
+    }
+
+    @Autowired
+    public EtradeTokenService(
+            EtradeProperties props,
+            RedisTemplate<String, String> redisTemplate,
+            BrokerAccountCredentialStore credentialStore) {
         this.props         = props;
         this.redisTemplate = redisTemplate;
+        this.credentialStore = credentialStore;
     }
 
     /**
@@ -52,7 +65,23 @@ public class EtradeTokenService {
      * @throws BrokerApiException Token 不存在或已过期
      */
     public String getAccessToken(String accountId) {
-        String token = redisTemplate.opsForValue().get(tokenKey(accountId));
+        return getAccessToken(accountId, BrokerMode.PRODUCTION);
+    }
+
+    public String getAccessToken(String accountId, BrokerMode mode) {
+        String token = redisTemplate.opsForValue().get(tokenKey(accountId, mode));
+        if ((token == null || token.isBlank()) && credentialStore != null) {
+            token = credentialStore.getAccessTokenForBrokerAccount(
+                    BROKER_NAME,
+                    accountId,
+                    environment(mode),
+                    "ACCESS_TOKEN");
+            redisTemplate.opsForValue().set(
+                    tokenKey(accountId, mode),
+                    token,
+                    TOKEN_TTL_HOURS,
+                    TimeUnit.HOURS);
+        }
         if (token == null || token.isBlank()) {
             throw new BrokerApiException(BROKER_NAME, 401,
                     "E*TRADE Access Token 不存在，请先完成 OAuth 1.0a 授权");
@@ -68,7 +97,23 @@ public class EtradeTokenService {
      * @throws BrokerApiException Secret 不存在
      */
     public String getTokenSecret(String accountId) {
-        String secret = redisTemplate.opsForValue().get(secretKey(accountId));
+        return getTokenSecret(accountId, BrokerMode.PRODUCTION);
+    }
+
+    public String getTokenSecret(String accountId, BrokerMode mode) {
+        String secret = redisTemplate.opsForValue().get(secretKey(accountId, mode));
+        if ((secret == null || secret.isBlank()) && credentialStore != null) {
+            secret = credentialStore.getAccessTokenForBrokerAccount(
+                    BROKER_NAME,
+                    accountId,
+                    environment(mode),
+                    "TOKEN_SECRET");
+            redisTemplate.opsForValue().set(
+                    secretKey(accountId, mode),
+                    secret,
+                    TOKEN_TTL_HOURS,
+                    TimeUnit.HOURS);
+        }
         if (secret == null || secret.isBlank()) {
             throw new BrokerApiException(BROKER_NAME, 401,
                     "E*TRADE Token Secret 不存在，请先完成 OAuth 1.0a 授权");
@@ -84,24 +129,51 @@ public class EtradeTokenService {
      * @param tokenSecret OAuth 1.0a Token Secret
      */
     public void storeTokens(String accountId, String accessToken, String tokenSecret) {
-        redisTemplate.opsForValue().set(tokenKey(accountId), accessToken,
+        storeTokens(accountId, BrokerMode.PRODUCTION, accessToken, tokenSecret);
+    }
+
+    public void storeTokens(
+            String accountId,
+            BrokerMode mode,
+            String accessToken,
+            String tokenSecret) {
+        redisTemplate.opsForValue().set(tokenKey(accountId, mode), accessToken,
                 TOKEN_TTL_HOURS, TimeUnit.HOURS);
-        redisTemplate.opsForValue().set(secretKey(accountId), tokenSecret,
+        redisTemplate.opsForValue().set(secretKey(accountId, mode), tokenSecret,
                 TOKEN_TTL_HOURS, TimeUnit.HOURS);
-        log.info("E*TRADE Token 已写入 Redis AccountId={} TTL={}h", accountId, TOKEN_TTL_HOURS);
+        log.info("E*TRADE Token 已写入 Redis AccountId={} Mode={} TTL={}h",
+                accountId, mode, TOKEN_TTL_HOURS);
     }
 
     /** 检查 Token 是否存在 */
     public boolean hasValidToken(String accountId) {
-        String token = redisTemplate.opsForValue().get(tokenKey(accountId));
+        return hasValidToken(accountId, BrokerMode.PRODUCTION);
+    }
+
+    public boolean hasValidToken(String accountId, BrokerMode mode) {
+        String token = redisTemplate.opsForValue().get(tokenKey(accountId, mode));
         return token != null && !token.isBlank();
     }
 
     private String tokenKey(String accountId) {
-        return props.getTokenCacheKeyPrefix() + ":" + accountId + SUFFIX_TOKEN;
+        return tokenKey(accountId, BrokerMode.PRODUCTION);
     }
 
     private String secretKey(String accountId) {
-        return props.getTokenCacheKeyPrefix() + ":" + accountId + SUFFIX_SECRET;
+        return secretKey(accountId, BrokerMode.PRODUCTION);
+    }
+
+    private String tokenKey(String accountId, BrokerMode mode) {
+        String environment = mode == BrokerMode.SANDBOX ? ":SANDBOX" : "";
+        return props.getTokenCacheKeyPrefix() + ":" + accountId + environment + SUFFIX_TOKEN;
+    }
+
+    private String secretKey(String accountId, BrokerMode mode) {
+        String environment = mode == BrokerMode.SANDBOX ? ":SANDBOX" : "";
+        return props.getTokenCacheKeyPrefix() + ":" + accountId + environment + SUFFIX_SECRET;
+    }
+
+    private String environment(BrokerMode mode) {
+        return mode == BrokerMode.SANDBOX ? "SANDBOX" : "LIVE";
     }
 }

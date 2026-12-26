@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import com.tradex.flashtrade.broker.etrade.config.EtradeProperties;
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.broker.tradier.config.TradierProperties;
 import com.tradex.flashtrade.config.BrokerMode;
@@ -79,6 +80,31 @@ class BrokerConfigServiceTest {
                 .getAvailableAccountEnvironments().contains("SANDBOX"));
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.requireAccountMode("TRADIER", BrokerMode.SANDBOX));
+        assertEquals(ErrorCode.BROKER_UNAVAILABLE, exception.getErrorCode());
+    }
+
+    @Test
+    void etradeAccountEnvironmentsRequireCanonicalHosts() {
+        EtradeProperties properties = new EtradeProperties();
+        BrokerConfigService service = new BrokerConfigService(
+                new TastytradeProperties(),
+                new TradierProperties(),
+                properties,
+                null);
+
+        assertEquals(java.util.List.of("MOCK", "SANDBOX"),
+                service.getBrokerConfig("ETRADE").getAvailableAccountEnvironments());
+        service.requireAccountMode("ETRADE", BrokerMode.MOCK);
+        service.requireAccountMode("ETRADE", BrokerMode.SANDBOX);
+        BusinessException productionException = assertThrows(BusinessException.class,
+                () -> service.requireAccountMode("ETRADE", BrokerMode.PRODUCTION));
+        assertEquals(ErrorCode.BROKER_UNAVAILABLE, productionException.getErrorCode());
+
+        properties.setSandboxBaseUrl("https://attacker.example/v1");
+        assertFalse(service.getBrokerConfig("ETRADE")
+                .getAvailableAccountEnvironments().contains("SANDBOX"));
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.requireAccountMode("ETRADE", BrokerMode.SANDBOX));
         assertEquals(ErrorCode.BROKER_UNAVAILABLE, exception.getErrorCode());
     }
 

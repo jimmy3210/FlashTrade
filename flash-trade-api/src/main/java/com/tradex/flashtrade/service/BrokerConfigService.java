@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.tradex.flashtrade.config.BrokerMode;
+import com.tradex.flashtrade.broker.etrade.config.EtradeProperties;
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.broker.tradier.config.TradierProperties;
 import com.tradex.flashtrade.dto.broker.BrokerConfigResponse;
@@ -25,11 +26,13 @@ public class BrokerConfigService {
 
     private final TastytradeProperties tastytradeProperties;
     private final TradierProperties tradierProperties;
+    private final EtradeProperties etradeProperties;
     private final JdbcTemplate jdbcTemplate;
 
     public BrokerConfigService(TastytradeProperties tastytradeProperties) {
         this.tastytradeProperties = tastytradeProperties;
         this.tradierProperties = null;
+        this.etradeProperties = null;
         this.jdbcTemplate = null;
     }
 
@@ -38,16 +41,29 @@ public class BrokerConfigService {
             TradierProperties tradierProperties) {
         this.tastytradeProperties = tastytradeProperties;
         this.tradierProperties = tradierProperties;
+        this.etradeProperties = null;
         this.jdbcTemplate = null;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public BrokerConfigService(
             TastytradeProperties tastytradeProperties,
             TradierProperties tradierProperties,
             JdbcTemplate jdbcTemplate) {
         this.tastytradeProperties = tastytradeProperties;
         this.tradierProperties = tradierProperties;
+        this.etradeProperties = null;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public BrokerConfigService(
+            TastytradeProperties tastytradeProperties,
+            TradierProperties tradierProperties,
+            EtradeProperties etradeProperties,
+            JdbcTemplate jdbcTemplate) {
+        this.tastytradeProperties = tastytradeProperties;
+        this.tradierProperties = tradierProperties;
+        this.etradeProperties = etradeProperties;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -90,6 +106,18 @@ public class BrokerConfigService {
                     && !isTradierEndpointConfigured(mode)) {
                 throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                         "Tradier " + mode + " API 地址配置不可用");
+            }
+            return;
+        }
+        if ("ETRADE".equals(normalized)) {
+            if (mode == BrokerMode.PRODUCTION) {
+                throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                        "E*TRADE Production 环境尚未完成官方验收");
+            }
+            if (mode != BrokerMode.MOCK
+                    && !isEtradeEndpointConfigured(mode)) {
+                throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                        "E*TRADE " + mode + " API 地址配置不可用");
             }
             return;
         }
@@ -169,7 +197,8 @@ public class BrokerConfigService {
         }
         String lower = url.toLowerCase(Locale.ROOT);
         return lower.contains("sandbox")
-                || lower.contains("cert.");
+                || lower.contains("cert.")
+                || lower.contains("apisb.");
     }
 
     private boolean isAllowedBrokerUrl(
@@ -196,6 +225,11 @@ public class BrokerConfigService {
                 return sandbox
                         ? "api.cert.tastyworks.com".equalsIgnoreCase(host)
                         : "api.tastyworks.com".equalsIgnoreCase(host);
+            }
+            if ("ETRADE".equals(brokerName)) {
+                return sandbox
+                        ? "apisb.etrade.com".equalsIgnoreCase(host)
+                        : "api.etrade.com".equalsIgnoreCase(host);
             }
             return true;
         } catch (IllegalArgumentException exception) {
@@ -286,10 +320,39 @@ public class BrokerConfigService {
         }
     }
 
+    private boolean isEtradeEndpointConfigured(BrokerMode mode) {
+        if (etradeProperties == null) {
+            return false;
+        }
+        String baseUrl = etradeProperties.getBaseUrl(mode);
+        String expectedHost = mode == BrokerMode.PRODUCTION
+                ? "api.etrade.com" : "apisb.etrade.com";
+        try {
+            URI uri = URI.create(baseUrl);
+            String path = uri.getPath();
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    && expectedHost.equalsIgnoreCase(uri.getHost())
+                    && (uri.getPort() == -1 || uri.getPort() == 443)
+                    && uri.getUserInfo() == null
+                    && (path == null || path.isEmpty() || "/v1".equals(path))
+                    && uri.getQuery() == null
+                    && uri.getFragment() == null;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
     private List<String> availableAccountEnvironments(String brokerName) {
         if ("TRADIER".equals(brokerName)) {
             return java.util.Arrays.stream(BrokerMode.values())
                     .filter(mode -> mode == BrokerMode.MOCK || isTradierEndpointConfigured(mode))
+                    .map(mode -> mode == BrokerMode.PRODUCTION ? "LIVE" : mode.name())
+                    .toList();
+        }
+        if ("ETRADE".equals(brokerName)) {
+            return java.util.Arrays.stream(BrokerMode.values())
+                    .filter(mode -> mode == BrokerMode.MOCK
+                            || (mode == BrokerMode.SANDBOX && isEtradeEndpointConfigured(mode)))
                     .map(mode -> mode == BrokerMode.PRODUCTION ? "LIVE" : mode.name())
                     .toList();
         }
