@@ -6,6 +6,11 @@ INSERT INTO t_broker_api (
     rate_limit_per_min
 )
 VALUES
+    ('binance_stocks', 'GET_BATCH_MARKET_DATA', 'GET', 1, 60),
+    ('binance_stocks', 'GET_ORDERS', 'GET', 1, 60),
+    ('binance_stocks', 'GET_TRADES', 'GET', 1, 60),
+    ('binance_stocks', 'PLACE_ORDER', 'POST', 1, 200),
+    ('binance_stocks', 'CANCEL_ORDER', 'POST', 1, 60),
     ('schwab', 'GET_BATCH_MARKET_DATA', 'GET', 2, 120),
     ('schwab', 'GET_POSITIONS', 'GET', 2, 120),
     ('schwab', 'GET_ORDERS', 'GET', 2, 120),

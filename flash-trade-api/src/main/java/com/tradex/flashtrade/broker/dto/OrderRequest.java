@@ -37,6 +37,9 @@ public class OrderRequest {
     @DecimalMin(value = "0.00", message = "止损价必须 >= 0")
     private BigDecimal stopPrice;     // STOP / STOP_LIMIT 单时可选
 
+    @DecimalMin(value = "0.01", message = "名义金额必须 > 0")
+    private BigDecimal notional;      // BUY MARKET 单时可选，按金额下单
+
     private String timeInForce = "DAY";   // DAY / GTC / IOC / FOK
 
     @Size(max = 100, message = "幂等 ID 长度不能超过 100")
@@ -51,6 +54,7 @@ public class OrderRequest {
     public int        getQuantity()      { return quantity; }
     public BigDecimal getLimitPrice()    { return limitPrice; }
     public BigDecimal getStopPrice()     { return stopPrice; }
+    public BigDecimal getNotional()      { return notional; }
     public String     getTimeInForce()   { return timeInForce; }
     public String     getClientOrderId() { return clientOrderId; }
 
@@ -61,6 +65,7 @@ public class OrderRequest {
     public void setQuantity(int v)         { this.quantity = v; }
     public void setLimitPrice(BigDecimal v){ this.limitPrice = v; }
     public void setStopPrice(BigDecimal v) { this.stopPrice = v; }
+    public void setNotional(BigDecimal v)  { this.notional = v; }
     public void setTimeInForce(String v)   { this.timeInForce = v; }
     public void setClientOrderId(String v) { this.clientOrderId = v; }
 

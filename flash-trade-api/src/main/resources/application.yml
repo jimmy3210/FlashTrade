@@ -41,6 +41,12 @@ app:
     token-cache-key-prefix: etrade:oauth:token
     connect-timeout-ms: ${ETRADE_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${ETRADE_READ_TIMEOUT_MS:15000}
+  binance-stocks:
+    base-url: ${BINANCE_STOCKS_BASE_URL:https://api.binance.com}
+    recv-window-ms: ${BINANCE_STOCKS_RECV_WINDOW_MS:5000}
+    connect-timeout-ms: ${BINANCE_STOCKS_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${BINANCE_STOCKS_READ_TIMEOUT_MS:15000}
+    trading-enabled: ${BINANCE_STOCKS_TRADING_ENABLED:false}
   tastytrade:
     base-url: ${TASTYTRADE_PRODUCTION_BASE_URL:https://api.tastyworks.com}
     sandbox-base-url: ${TASTYTRADE_SANDBOX_BASE_URL:https://api.cert.tastyworks.com}

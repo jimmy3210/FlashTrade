@@ -122,6 +122,7 @@ public class BrokerAccountService {
                 validateTastytradeCredentials(request, request.getAccountNo(), null);
         validateTradierAccessToken(request);
         validateEtradeCredentials(request, false);
+        validateBinanceStocksCredentials(request, false);
 
         try {
             jdbc.update("INSERT INTO t_broker_account " +
@@ -136,6 +137,7 @@ public class BrokerAccountService {
         saveTastytradeCredentials(created.getId(), pendingCredentials, "CREATE", "POST");
         saveTradierAccessToken(created, request);
         saveEtradeCredentials(created, request);
+        saveBinanceStocksCredentials(created, request);
         return created;
     }
 
@@ -172,6 +174,7 @@ public class BrokerAccountService {
                 validateTastytradeCredentials(request, existingAccountNo, existing);
         validateTradierAccessToken(request);
         validateEtradeCredentials(request, true);
+        validateBinanceStocksCredentials(request, true);
 
         try {
             jdbc.update("UPDATE t_broker_account SET account_type = ?, status = ?, dev_account_id = ? WHERE id = ?",
@@ -187,6 +190,7 @@ public class BrokerAccountService {
         }
         saveTradierAccessToken(getAccount(accountId), request);
         saveEtradeCredentials(getAccount(accountId), request);
+        saveBinanceStocksCredentials(getAccount(accountId), request);
         return getAccount(accountId);
     }
 
@@ -201,6 +205,10 @@ public class BrokerAccountService {
                         accountId, environment, "ACCESS_TOKEN");
                 brokerAccountCredentialStore.deleteCredential(
                         accountId, environment, "TOKEN_SECRET");
+                brokerAccountCredentialStore.deleteCredential(
+                        accountId, environment, "API_KEY");
+                brokerAccountCredentialStore.deleteCredential(
+                        accountId, environment, "API_SECRET");
             }
         }
         if (existing.getStatus() != null && existing.getStatus().equals("CLOSED")) {
@@ -320,6 +328,20 @@ public class BrokerAccountService {
         return toEtradeMode(environments.get(0));
     }
 
+    public BrokerMode getBinanceStocksModeForAccount(String accountNo) {
+        List<String> environments = jdbc.query(
+                "SELECT a.api_environment FROM t_broker_account a " +
+                        "JOIN t_broker b ON a.broker_id = b.id " +
+                        "WHERE b.broker_code = 'BINANCE_STOCKS' AND a.account_no = ?",
+                (rs, rowNum) -> rs.getString("api_environment"),
+                accountNo);
+        if (environments.size() != 1) {
+            throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                    "Binance Stocks 账户环境配置缺失或不唯一");
+        }
+        return toBinanceStocksMode(environments.get(0));
+    }
+
     public String getTradierAccessTokenForAccount(String accountNo, BrokerMode mode) {
         if (mode != BrokerMode.SANDBOX && mode != BrokerMode.PRODUCTION) {
             throw new BusinessException(
@@ -351,6 +373,7 @@ public class BrokerAccountService {
         requireTastytradeMode(account.getBrokerCode(), account.getApiEnvironment());
         requireTradierMode(account.getBrokerCode(), account.getApiEnvironment());
         requireEtradeMode(account.getBrokerCode(), account.getApiEnvironment());
+        requireBinanceStocksMode(account.getBrokerCode(), account.getApiEnvironment());
 
         // 验证账户必须为 ACTIVE 状态
         if (account.getStatus() != null && !account.getStatus().equals("ACTIVE")) {
@@ -450,6 +473,7 @@ public class BrokerAccountService {
         boolean tastytrade = "TASTYTRADE".equals(brokerName);
         boolean tradier = "TRADIER".equals(brokerName);
         boolean etrade = "ETRADE".equals(brokerName);
+        boolean binanceStocks = "BINANCE_STOCKS".equals(brokerName);
         if (tastytrade
                 && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
@@ -465,8 +489,13 @@ public class BrokerAccountService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "E*TRADE 账户必须明确指定 API 环境");
         }
+        if (binanceStocks
+                && (request.getApiEnvironment() == null || request.getApiEnvironment().isBlank())) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Binance Stocks 账户必须明确指定 API 环境");
+        }
         String requestedEnvironment = request.getApiEnvironment();
-        if (!tastytrade && !tradier
+        if (!tastytrade && !tradier && !binanceStocks
                 && (requestedEnvironment == null || requestedEnvironment.isBlank())) {
             requestedEnvironment = "MOCK";
         }
@@ -480,9 +509,11 @@ public class BrokerAccountService {
             requireTradierMode(brokerName, env);
         } else if (etrade) {
             requireEtradeMode(brokerName, env);
+        } else if (binanceStocks) {
+            requireBinanceStocksMode(brokerName, env);
         } else if (!"MOCK".equals(env)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
-                    "当前仅 Tastytrade/Tradier 支持 LIVE；E*TRADE 当前仅支持 Sandbox；其他券商尚未接入");
+                    "当前仅 Tastytrade/Tradier 支持 LIVE；E*TRADE 当前仅支持 Sandbox；Binance Stocks 当前仅支持 LIVE；其他券商尚未接入");
         }
         request.setApiEnvironment(env);
 
@@ -525,6 +556,16 @@ public class BrokerAccountService {
             return;
         }
         brokerConfigService.requireAccountMode(brokerName, toEtradeMode(environment));
+    }
+
+    private void requireBinanceStocksMode(String brokerName, String environment) {
+        if (!"BINANCE_STOCKS".equalsIgnoreCase(brokerName)
+                || brokerConfigService == null) {
+            return;
+        }
+        brokerConfigService.requireAccountMode(
+                brokerName,
+                toBinanceStocksMode(environment));
     }
 
     private void validateTradierAccessToken(BrokerAccountRequest request) {
@@ -570,6 +611,37 @@ public class BrokerAccountService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
                     "E*TRADE " + request.getApiEnvironment()
                             + " 账户必须填写 Access Token 和 Token Secret");
+        }
+    }
+
+    private void validateBinanceStocksCredentials(
+            BrokerAccountRequest request,
+            boolean allowPreserveExisting) {
+        if (!"BINANCE_STOCKS".equalsIgnoreCase(request.getBrokerName())) {
+            return;
+        }
+        if ("MOCK".equals(request.getApiEnvironment())) {
+            if (hasText(request.getBinanceStocksApiKey())
+                    || hasText(request.getBinanceStocksSecretKey())) {
+                throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                        "MOCK 环境不接受 Binance Stocks API 凭证");
+            }
+            return;
+        }
+        boolean hasApiKey = hasText(request.getBinanceStocksApiKey());
+        boolean hasSecretKey = hasText(request.getBinanceStocksSecretKey());
+        if (allowPreserveExisting && !hasApiKey && !hasSecretKey) {
+            return;
+        }
+        if (hasApiKey != hasSecretKey) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Binance Stocks " + request.getApiEnvironment()
+                            + " 账户必须同时填写 API Key 和 Secret Key");
+        }
+        if (!hasApiKey) {
+            throw new BusinessException(ErrorCode.INVALID_ARGUMENT,
+                    "Binance Stocks " + request.getApiEnvironment()
+                            + " 账户必须填写 API Key 和 Secret Key");
         }
     }
 
@@ -619,6 +691,32 @@ public class BrokerAccountService {
                 currentOperatorUsername());
     }
 
+    private void saveBinanceStocksCredentials(
+            BrokerAccountDto account,
+            BrokerAccountRequest request) {
+        if (brokerAccountCredentialStore == null
+                || !"BINANCE_STOCKS".equalsIgnoreCase(request.getBrokerName())
+                || "MOCK".equals(request.getApiEnvironment())
+                || !hasText(request.getBinanceStocksApiKey())
+                || !hasText(request.getBinanceStocksSecretKey())) {
+            return;
+        }
+        brokerAccountCredentialStore.saveAccessToken(
+                account.getId(),
+                "BINANCE_STOCKS",
+                request.getApiEnvironment(),
+                "API_KEY",
+                request.getBinanceStocksApiKey().trim(),
+                currentOperatorUsername());
+        brokerAccountCredentialStore.saveAccessToken(
+                account.getId(),
+                "BINANCE_STOCKS",
+                request.getApiEnvironment(),
+                "API_SECRET",
+                request.getBinanceStocksSecretKey().trim(),
+                currentOperatorUsername());
+    }
+
     private String currentOperatorUsername() {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         return authentication == null || authentication.getName() == null
@@ -651,6 +749,19 @@ public class BrokerAccountService {
             case "LIVE" -> BrokerMode.PRODUCTION;
             default -> throw new BusinessException(ErrorCode.INVALID_STATE,
                     "E*TRADE 账户 API 环境无效");
+        };
+    }
+
+    private BrokerMode toBinanceStocksMode(String environment) {
+        if (environment == null) {
+            throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "Binance Stocks 账户缺少 API 环境配置");
+        }
+        return switch (environment.trim().toUpperCase(Locale.ROOT)) {
+            case "MOCK" -> BrokerMode.MOCK;
+            case "LIVE" -> BrokerMode.PRODUCTION;
+            default -> throw new BusinessException(ErrorCode.INVALID_STATE,
+                    "Binance Stocks 账户 API 环境无效");
         };
     }
 

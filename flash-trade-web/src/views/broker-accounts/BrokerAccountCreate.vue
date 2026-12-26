@@ -215,6 +215,31 @@
             />
           </el-form-item>
         </template>
+        <template v-if="isBinanceStocks && form.apiEnvironment === 'LIVE'">
+          <el-alert
+            title="填写 Binance Stocks LIVE 账户对应的 API Key 和 API Secret。凭证会由后端按账户和环境加密保存。"
+            type="info"
+            show-icon
+            :closable="false"
+            class="environment-notice"
+          />
+          <el-form-item label="API Key" required>
+            <el-input
+              v-model="form.binanceStocksApiKey"
+              type="password"
+              show-password
+              autocomplete="new-password"
+            />
+          </el-form-item>
+          <el-form-item label="API Secret" required>
+            <el-input
+              v-model="form.binanceStocksSecretKey"
+              type="password"
+              show-password
+              autocomplete="new-password"
+            />
+          </el-form-item>
+        </template>
         <el-form-item>
           <el-button @click="cancel">取消</el-button>
           <el-button
@@ -311,11 +336,15 @@ const form = ref({
   tastytradeRefreshToken: '',
   tradierAccessToken: '',
   etradeAccessToken: '',
-  etradeTokenSecret: ''
+  etradeTokenSecret: '',
+  binanceStocksApiKey: '',
+  binanceStocksSecretKey: ''
 })
 const isTastytrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'TASTYTRADE')
 const isTradier = computed(() => form.value.brokerName.trim().toUpperCase() === 'TRADIER')
 const isEtrade = computed(() => form.value.brokerName.trim().toUpperCase() === 'ETRADE')
+const isBinanceStocks = computed(() =>
+  form.value.brokerName.trim().toUpperCase() === 'BINANCE_STOCKS')
 const requiresTastytradeCredentials = computed(() => isTastytrade.value
   && ['SANDBOX', 'LIVE'].includes(form.value.apiEnvironment))
 
@@ -383,7 +412,7 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
   brokerEnvironmentError.value = ''
   tastytradeEnvironments.value = []
   externalEnvironments.value = []
-  if (!isTastytrade.value && !isTradier.value && !isEtrade.value) {
+  if (!isTastytrade.value && !isTradier.value && !isEtrade.value && !isBinanceStocks.value) {
     externalEnvironments.value = ['MOCK']
     if (resetEnvironment) form.value.apiEnvironment = 'MOCK'
     brokerEnvironmentLoading.value = false
@@ -394,7 +423,9 @@ const loadTastytradeEnvironment = async (resetEnvironment: boolean) => {
   try {
     const brokerCode = isTradier.value
       ? 'TRADIER'
-      : isEtrade.value ? 'ETRADE' : 'TASTYTRADE'
+      : isEtrade.value
+        ? 'ETRADE'
+        : isBinanceStocks.value ? 'BINANCE_STOCKS' : 'TASTYTRADE'
     const config = await request.get<BrokerRuntimeConfig>(`/admin/brokers/configs/${brokerCode}`)
     if (!Array.isArray(config?.availableAccountEnvironments)) {
       throw new Error('服务器未返回可用的券商账户环境')
@@ -432,6 +463,8 @@ watch(() => form.value.brokerName, (brokerCode, previousCode) => {
     form.value.tradierAccessToken = ''
     form.value.etradeAccessToken = ''
     form.value.etradeTokenSecret = ''
+    form.value.binanceStocksApiKey = ''
+    form.value.binanceStocksSecretKey = ''
     form.value.apiEnvironment = ''
   }
   void loadDevAccounts()
@@ -444,6 +477,8 @@ watch(() => form.value.apiEnvironment, (environment, previousEnvironment) => {
     form.value.tastytradeRefreshToken = ''
     form.value.etradeAccessToken = ''
     form.value.etradeTokenSecret = ''
+    form.value.binanceStocksApiKey = ''
+    form.value.binanceStocksSecretKey = ''
   }
 })
 
@@ -461,7 +496,8 @@ const save = async () => {
     ElMessage.warning('请选择有效公司和券商，并填写账户号')
     return
   }
-  if ((isTastytrade.value || isTradier.value || isEtrade.value) && (brokerEnvironmentLoading.value
+  if ((isTastytrade.value || isTradier.value || isEtrade.value || isBinanceStocks.value)
+      && (brokerEnvironmentLoading.value
     || Boolean(brokerEnvironmentError.value)
     || !externalEnvironments.value.includes(form.value.apiEnvironment))) {
     ElMessage.warning(brokerEnvironmentError.value || '所选券商环境当前不可用')
@@ -488,6 +524,13 @@ const save = async () => {
       && (!form.value.etradeAccessToken.trim()
         || !form.value.etradeTokenSecret.trim())) {
     ElMessage.warning('请填写 E*TRADE Sandbox 对应的 Access Token 和 Token Secret')
+    return
+  }
+  if (isBinanceStocks.value
+      && form.value.apiEnvironment === 'LIVE'
+      && (!form.value.binanceStocksApiKey.trim()
+        || !form.value.binanceStocksSecretKey.trim())) {
+    ElMessage.warning('请填写 Binance Stocks LIVE 对应的 API Key 和 API Secret')
     return
   }
 
@@ -523,6 +566,12 @@ const save = async () => {
             etradeAccessToken: form.value.etradeAccessToken.trim(),
             etradeTokenSecret: form.value.etradeTokenSecret.trim()
           }
+        : {}),
+      ...(isBinanceStocks.value
+        ? {
+            binanceStocksApiKey: form.value.binanceStocksApiKey.trim(),
+            binanceStocksSecretKey: form.value.binanceStocksSecretKey.trim()
+          }
         : {})
     }
     await request.post('/admin/broker-accounts', {
@@ -532,6 +581,8 @@ const save = async () => {
     form.value.tastytradeRefreshToken = ''
     form.value.etradeAccessToken = ''
     form.value.etradeTokenSecret = ''
+    form.value.binanceStocksApiKey = ''
+    form.value.binanceStocksSecretKey = ''
     ElMessage.success('券商账户已创建')
     await router.push({ name: 'BrokerAccountList' })
   } catch (error) {
