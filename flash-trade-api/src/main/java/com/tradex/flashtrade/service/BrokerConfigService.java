@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.tradex.flashtrade.config.BrokerMode;
+import com.tradex.flashtrade.broker.binancestocks.config.BinanceStocksProperties;
 import com.tradex.flashtrade.broker.etrade.config.EtradeProperties;
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.broker.tradier.config.TradierProperties;
@@ -22,17 +23,20 @@ import com.tradex.flashtrade.exception.ErrorCode;
 public class BrokerConfigService {
 
     private static final Set<String> SUPPORTED_BROKERS =
-            Set.of("ETRADE", "SCHWAB", "TASTYTRADE", "TASTYWORKS", "TRADIER");
+            Set.of("BINANCE_STOCKS", "ETRADE", "SCHWAB",
+                    "TASTYTRADE", "TASTYWORKS", "TRADIER");
 
     private final TastytradeProperties tastytradeProperties;
     private final TradierProperties tradierProperties;
     private final EtradeProperties etradeProperties;
+    private final BinanceStocksProperties binanceStocksProperties;
     private final JdbcTemplate jdbcTemplate;
 
     public BrokerConfigService(TastytradeProperties tastytradeProperties) {
         this.tastytradeProperties = tastytradeProperties;
         this.tradierProperties = null;
         this.etradeProperties = null;
+        this.binanceStocksProperties = null;
         this.jdbcTemplate = null;
     }
 
@@ -42,6 +46,7 @@ public class BrokerConfigService {
         this.tastytradeProperties = tastytradeProperties;
         this.tradierProperties = tradierProperties;
         this.etradeProperties = null;
+        this.binanceStocksProperties = null;
         this.jdbcTemplate = null;
     }
 
@@ -52,10 +57,10 @@ public class BrokerConfigService {
         this.tastytradeProperties = tastytradeProperties;
         this.tradierProperties = tradierProperties;
         this.etradeProperties = null;
+        this.binanceStocksProperties = null;
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public BrokerConfigService(
             TastytradeProperties tastytradeProperties,
             TradierProperties tradierProperties,
@@ -64,6 +69,21 @@ public class BrokerConfigService {
         this.tastytradeProperties = tastytradeProperties;
         this.tradierProperties = tradierProperties;
         this.etradeProperties = etradeProperties;
+        this.binanceStocksProperties = null;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public BrokerConfigService(
+            TastytradeProperties tastytradeProperties,
+            TradierProperties tradierProperties,
+            EtradeProperties etradeProperties,
+            BinanceStocksProperties binanceStocksProperties,
+            JdbcTemplate jdbcTemplate) {
+        this.tastytradeProperties = tastytradeProperties;
+        this.tradierProperties = tradierProperties;
+        this.etradeProperties = etradeProperties;
+        this.binanceStocksProperties = binanceStocksProperties;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -118,6 +138,19 @@ public class BrokerConfigService {
                     && !isEtradeEndpointConfigured(mode)) {
                 throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
                         "E*TRADE " + mode + " API 地址配置不可用");
+            }
+            return;
+        }
+        if ("BINANCE_STOCKS".equals(normalized)) {
+            if (mode != BrokerMode.MOCK
+                    && mode != BrokerMode.PRODUCTION) {
+                throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                        "Binance Stocks 不支持该账户环境");
+            }
+            if (mode == BrokerMode.PRODUCTION
+                    && !isBinanceStocksEndpointConfigured()) {
+                throw new BusinessException(ErrorCode.BROKER_UNAVAILABLE,
+                        "Binance Stocks API 地址配置不可用");
             }
             return;
         }
@@ -231,6 +264,9 @@ public class BrokerConfigService {
                         ? "apisb.etrade.com".equalsIgnoreCase(host)
                         : "api.etrade.com".equalsIgnoreCase(host);
             }
+            if ("BINANCE_STOCKS".equals(brokerName)) {
+                return "api.binance.com".equalsIgnoreCase(host);
+            }
             return true;
         } catch (IllegalArgumentException exception) {
             return false;
@@ -342,6 +378,25 @@ public class BrokerConfigService {
         }
     }
 
+    private boolean isBinanceStocksEndpointConfigured() {
+        if (binanceStocksProperties == null) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(binanceStocksProperties.getBaseUrl());
+            String path = uri.getPath();
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    && "api.binance.com".equalsIgnoreCase(uri.getHost())
+                    && (uri.getPort() == -1 || uri.getPort() == 443)
+                    && uri.getUserInfo() == null
+                    && (path == null || path.isEmpty() || "/".equals(path))
+                    && uri.getQuery() == null
+                    && uri.getFragment() == null;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
     private List<String> availableAccountEnvironments(String brokerName) {
         if ("TRADIER".equals(brokerName)) {
             return java.util.Arrays.stream(BrokerMode.values())
@@ -355,6 +410,11 @@ public class BrokerConfigService {
                             || (mode == BrokerMode.SANDBOX && isEtradeEndpointConfigured(mode)))
                     .map(mode -> mode == BrokerMode.PRODUCTION ? "LIVE" : mode.name())
                     .toList();
+        }
+        if ("BINANCE_STOCKS".equals(brokerName)) {
+            return isBinanceStocksEndpointConfigured()
+                    ? List.of("MOCK", "LIVE")
+                    : List.of("MOCK");
         }
         if (!"TASTYTRADE".equals(brokerName)) {
             return List.of();

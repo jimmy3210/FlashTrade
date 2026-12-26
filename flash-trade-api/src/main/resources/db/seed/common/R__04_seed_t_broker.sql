@@ -8,6 +8,7 @@ INSERT INTO t_broker (
     production_base_url
 )
 VALUES
+    ('binance_stocks', 'Binance Stocks', 'API_KEY', 1, NULL, NULL, 'https://api.binance.com'),
     ('etrade', 'E*TRADE', 'OAUTH1A', 1, NULL, NULL, 'https://api.etrade.com'),
     ('schwab', 'Charles Schwab', 'OAUTH2', 1, NULL, NULL, 'https://api.schwabapi.com/trader/v1'),
     ('tastytrade', 'Tastytrade', 'OAUTH2', 1, NULL, 'https://api.cert.tastyworks.com', 'https://api.tastyworks.com'),

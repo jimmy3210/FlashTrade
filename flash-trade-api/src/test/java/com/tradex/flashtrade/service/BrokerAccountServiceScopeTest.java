@@ -508,6 +508,58 @@ class BrokerAccountServiceScopeTest {
     }
 
     @Test
+    void binanceStocksLiveAccountStoresApiKeyAndSecretEncrypted() {
+        BrokerAccountService service = new BrokerAccountService(
+                jdbc,
+                tenantScopeService,
+                null,
+                null,
+                null,
+                null,
+                credentialStore,
+                null);
+        BrokerAccountRequest request = new BrokerAccountRequest();
+        request.setBrokerName("BINANCE_STOCKS");
+        request.setAccountNo("binance-stocks-account");
+        request.setCompanyId(42L);
+        request.setAccountType("CASH");
+        request.setStatus("ACTIVE");
+        request.setApiEnvironment("LIVE");
+        request.setBinanceStocksApiKey("api-key");
+        request.setBinanceStocksSecretKey("secret-key");
+        when(jdbc.queryForList(contains("FROM t_broker WHERE"),
+                eq("binance_stocks"), eq("binance_stocks")))
+                .thenReturn(List.of(Map.of("id", 9L)));
+        when(jdbc.queryForList(contains("FROM t_company WHERE id = ? AND is_active = 1"), eq(42L)))
+                .thenReturn(List.of(Map.of("id", 42L)));
+        when(jdbc.queryForObject(contains("WHERE broker_id = ? AND account_no = ?"),
+                eq(Integer.class), eq(9L), eq("binance-stocks-account")))
+                .thenReturn(0);
+        when(jdbc.update(contains("INSERT INTO t_broker_account"), any(Object[].class)))
+                .thenReturn(1);
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<BrokerAccountDto>>any(),
+                eq(9L), eq("binance-stocks-account")))
+                .thenReturn(List.of(account(94L, 42L, "ACTIVE")));
+
+        service.createAccount(request);
+
+        verify(credentialStore).saveAccessToken(
+                94L,
+                "BINANCE_STOCKS",
+                "LIVE",
+                "API_KEY",
+                "api-key",
+                "system");
+        verify(credentialStore).saveAccessToken(
+                94L,
+                "BINANCE_STOCKS",
+                "LIVE",
+                "API_SECRET",
+                "secret-key",
+                "system");
+    }
+
+    @Test
     void etradeSandboxAccountUpdatePreservesCredentialsWhenFieldsAreBlank() {
         BrokerAccountService service = new BrokerAccountService(
                 jdbc,

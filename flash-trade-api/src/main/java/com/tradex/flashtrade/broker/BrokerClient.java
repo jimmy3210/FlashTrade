@@ -158,6 +158,11 @@ public interface BrokerClient {
         throw new UnsupportedOperationException(getBrokerName() + " 暂未实现 cancelOrder");
     }
 
+    default void cancelAllOrders(String accountId) {
+        throw new UnsupportedOperationException(
+                getBrokerName() + " 暂未实现 cancelAllOrders");
+    }
+
     /**
      * 查询单笔订单状态。
      * 默认抛出 UnsupportedOperationException，各券商按实际 API 覆盖。

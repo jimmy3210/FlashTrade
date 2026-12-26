@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import com.tradex.flashtrade.broker.etrade.config.EtradeProperties;
+import com.tradex.flashtrade.broker.binancestocks.config.BinanceStocksProperties;
 import com.tradex.flashtrade.broker.tastytrade.config.TastytradeProperties;
 import com.tradex.flashtrade.broker.tradier.config.TradierProperties;
 import com.tradex.flashtrade.config.BrokerMode;
@@ -106,6 +107,31 @@ class BrokerConfigServiceTest {
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.requireAccountMode("ETRADE", BrokerMode.SANDBOX));
         assertEquals(ErrorCode.BROKER_UNAVAILABLE, exception.getErrorCode());
+    }
+
+    @Test
+    void binanceStocksOnlySupportsMockAndLive() {
+        BinanceStocksProperties properties = new BinanceStocksProperties();
+        BrokerConfigService service = new BrokerConfigService(
+                new TastytradeProperties(),
+                new TradierProperties(),
+                new EtradeProperties(),
+                properties,
+                null);
+
+        assertEquals(java.util.List.of("MOCK", "LIVE"),
+                service.getBrokerConfig("BINANCE_STOCKS")
+                        .getAvailableAccountEnvironments());
+        service.requireAccountMode("BINANCE_STOCKS", BrokerMode.MOCK);
+        service.requireAccountMode("BINANCE_STOCKS", BrokerMode.PRODUCTION);
+        assertThrows(BusinessException.class,
+                () -> service.requireAccountMode(
+                        "BINANCE_STOCKS",
+                        BrokerMode.SANDBOX));
+
+        properties.setBaseUrl("https://attacker.example");
+        assertFalse(service.getBrokerConfig("BINANCE_STOCKS")
+                .getAvailableAccountEnvironments().contains("LIVE"));
     }
 
 }

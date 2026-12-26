@@ -28,7 +28,7 @@ public class BrokerAccountRequest {
     @Schema(description = "开发者账号 ID，可选")
     private Long devAccountId;
 
-    @Schema(description = "账户 API 环境；Tastytrade 支持 MOCK/SANDBOX/LIVE，Tradier 支持 MOCK/SANDBOX/LIVE，其他券商当前仅支持 MOCK")
+    @Schema(description = "账户 API 环境；Tastytrade/Tradier 支持 MOCK/SANDBOX/LIVE，E*TRADE 支持 MOCK/SANDBOX，Binance Stocks 支持 MOCK/LIVE，其他券商当前仅支持 MOCK")
     private String apiEnvironment;
 
     @Schema(description = "Tastytrade OAuth Client Secret；仅创建/更新 Tastytrade 外部环境账户时使用",
@@ -50,6 +50,14 @@ public class BrokerAccountRequest {
     @Schema(description = "E*TRADE OAuth 1.0a Token Secret；仅保存对应 Sandbox 环境",
             accessMode = Schema.AccessMode.WRITE_ONLY)
     private String etradeTokenSecret;
+
+    @Schema(description = "Binance Stocks API Key；仅保存对应 LIVE 环境",
+            accessMode = Schema.AccessMode.WRITE_ONLY)
+    private String binanceStocksApiKey;
+
+    @Schema(description = "Binance Stocks API Secret；仅保存对应 LIVE 环境",
+            accessMode = Schema.AccessMode.WRITE_ONLY)
+    private String binanceStocksSecretKey;
 
     public Long getCompanyId() { return companyId; }
     public void setCompanyId(Long companyId) { this.companyId = companyId; }
@@ -95,5 +103,21 @@ public class BrokerAccountRequest {
     public String getEtradeTokenSecret() { return etradeTokenSecret; }
     public void setEtradeTokenSecret(String etradeTokenSecret) {
         this.etradeTokenSecret = etradeTokenSecret;
+    }
+
+    public String getBinanceStocksApiKey() {
+        return binanceStocksApiKey;
+    }
+
+    public void setBinanceStocksApiKey(String binanceStocksApiKey) {
+        this.binanceStocksApiKey = binanceStocksApiKey;
+    }
+
+    public String getBinanceStocksSecretKey() {
+        return binanceStocksSecretKey;
+    }
+
+    public void setBinanceStocksSecretKey(String binanceStocksSecretKey) {
+        this.binanceStocksSecretKey = binanceStocksSecretKey;
     }
 }
